@@ -1,5 +1,11 @@
 # Durable project knowledge
 
+- On 2026-11-02 the user approved real tools imports in Python and JavaScript to support models that naturally write import-based programs. Keep the built-in module and injected binding on the same checked bridge, document imports before optional standard-library usage, and permit direct contract retrieval for known native APIs. This approval does not authorize arbitrary host/package imports.
+
+- Python exec regression confirmed on 2026-11-02: indenting source to synthesize an async function changes multiline string literals. Preserve parsed AST statements and original source locations. For model-authored malformed payload wrappers, reject before tool execution and supply a concrete outer-exec payload example; do not guess source or bracket repairs.
+
+- On 2026-11-02 the user approved an AI tool language setting for JavaScript/Python and explicitly required auditing all language assumptions in instructions, contracts, discovery, examples and errors. Keep the chosen exec language consistent throughout the model-facing flow; distinguish browser/page JavaScript and authored source data from exec syntax.
+
 - On 2026-10-27 the user required provider-agnostic context accounting and compaction, including custom providers, requested a detailed plan file, and then approved implementing it. Keep shared scheduling/retention independent of provider counting and cache capabilities. The implementation contract and verification record are in `docs/plans/provider-agnostic-context-compaction.md`.
 
 - On 2026-10-27 the user explicitly approved separating navigation into `browser.navigate` and removing it from `browser.interact` including sequences. Keep browser tool result display structured plain text at the producer, with no fallback conversion and screenshots outside the text-scrolling area.

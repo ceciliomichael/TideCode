@@ -1,5 +1,5 @@
 import { DEFAULT_APP_SETTINGS } from '../../src/lib/defaultAppSettings'
-import { isAppAppearance, isAppLanguage, isFollowUpBehavior } from '../../src/lib/appSettings'
+import { isAiToolLanguage, isAppAppearance, isAppLanguage, isFollowUpBehavior } from '../../src/lib/appSettings'
 import { clampStoredDiffPanelWidth } from '../../src/lib/diffPanelSizing'
 import { clampStoredTerminalPanelHeight } from '../../src/lib/terminalPanelSizing'
 import { isReasoningEffort } from '../../src/lib/reasoningEffort'
@@ -12,7 +12,6 @@ import type { AppSettings, ConversationModeModelPreference } from '../../src/typ
 import type { ChatMode, SourceControlSectionId } from '../../src/types/chat'
 import { isChatProviderId as isSupportedChatProviderId } from '../providers/providerIds'
 
-const INITIAL_SETTINGS_ARG_PREFIX = '--tidecode-initial-settings='
 const SOURCE_CONTROL_SECTION_IDS: readonly SourceControlSectionId[] = ['commit', 'changes', 'history']
 
 function isChatProviderId(value: unknown): value is AppSettings['chatModelProviderId'] {
@@ -375,6 +374,7 @@ function sanitizeBootstrappedSettings(input: unknown): AppSettings {
       : isReasoningEffort(candidate?.chatReasoningEffort)
         ? candidate.chatReasoningEffort
         : DEFAULT_APP_SETTINGS.gitCommitReasoningEffort,
+    aiToolLanguage: isAiToolLanguage(candidate?.aiToolLanguage) ? candidate.aiToolLanguage : DEFAULT_APP_SETTINGS.aiToolLanguage,
     workspaceMemoryEnabled:
       typeof candidate?.workspaceMemoryEnabled === 'boolean'
         ? candidate.workspaceMemoryEnabled
@@ -448,23 +448,6 @@ function sanitizeBootstrappedSettings(input: unknown): AppSettings {
   }
 }
 
-export function serializeInitialSettingsArg(settings: AppSettings) {
-  return `${INITIAL_SETTINGS_ARG_PREFIX}${encodeURIComponent(JSON.stringify(settings))}`
-}
-
-export function parseInitialSettingsArg(argv: readonly string[]): AppSettings {
-  const serializedSettings = argv.find((value) => value.startsWith(INITIAL_SETTINGS_ARG_PREFIX))
-
-  if (!serializedSettings) {
-    return DEFAULT_APP_SETTINGS
-  }
-
-  try {
-    return resetLaunchOnlyAppSettings(
-      sanitizeBootstrappedSettings(JSON.parse(decodeURIComponent(serializedSettings.slice(INITIAL_SETTINGS_ARG_PREFIX.length)))),
-    )
-  } catch (error) {
-    console.error('Failed to parse initial settings payload', error)
-    return DEFAULT_APP_SETTINGS
-  }
+export function parseInitialSettings(input: unknown): AppSettings {
+  return resetLaunchOnlyAppSettings(sanitizeBootstrappedSettings(input))
 }

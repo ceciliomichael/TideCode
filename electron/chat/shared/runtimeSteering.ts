@@ -1,5 +1,6 @@
 import type { ModelMessage } from 'ai'
 import type { Message, QueuedMessage, StartChatStreamInput } from '../../../src/types/chat'
+import { buildSteerContinuationHiddenContext } from '../../../src/lib/hiddenUserContext'
 import { buildModelMessages, type BuildChatPromptOptions } from './messages'
 
 interface CompletedStepLike {
@@ -18,6 +19,7 @@ export function createSameTurnSteerMessages(
     attachments: queuedMessage.attachments?.map((attachment) => ({ ...attachment })),
     chatMode: startInput.chatMode,
     content: queuedMessage.content,
+    hiddenUserContext: [buildSteerContinuationHiddenContext()],
     id: queuedMessage.id,
     mentionPathMap: queuedMessage.mentionPathMap ? { ...queuedMessage.mentionPathMap } : undefined,
     modelId: startInput.modelId,

@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url'
 import { CodeModeRuntimeError, toDiagnostic, type CodeModeDiagnostic } from '../diagnostics'
 import type { CodeModeExecutionLimits } from '../types'
 import type { ToolRuntime } from '../toolRuntime'
+import type { AiToolLanguage } from '../../../../../src/lib/appSettings'
 
 export function resolveCodeModeWorker() {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   if (process.versions.electron && resourcesPath) {
     const directory = path.join(resourcesPath, 'cli')
-    const entry = path.join(directory, 'code-mode-worker.mjs')
+    const entry = path.join(directory, 'code-mode/v8/worker.mjs')
     const executable = path.join(directory, process.platform === 'win32' ? 'node.exe' : 'node')
     if (existsSync(entry) && existsSync(executable)) {
       return { entry, executable }
@@ -19,7 +20,7 @@ export function resolveCodeModeWorker() {
 
   const directory = path.dirname(fileURLToPath(import.meta.url))
   const sourceEntry = path.join(directory, 'worker.mjs')
-  const entry = existsSync(sourceEntry) ? sourceEntry : path.join(directory, 'code-mode-worker.mjs')
+  const entry = existsSync(sourceEntry) ? sourceEntry : path.join(directory, 'code-mode/v8/worker.mjs')
   if (!existsSync(entry)) {
     throw new Error(`Code Mode worker is missing: ${entry}. Rebuild the runtime.`)
   }
@@ -41,6 +42,7 @@ export interface WorkerResult {
 }
 
 export function runCodeModeProcess(options: {
+  language?: AiToolLanguage
   source: string
   payloads: Readonly<Record<string, string>>
   limits: CodeModeExecutionLimits
@@ -148,6 +150,7 @@ export function runCodeModeProcess(options: {
     })
     child.send({
       type: 'execute',
+      language: options.language ?? 'javascript',
       source: options.source,
       payloads: options.payloads,
       limits: options.limits,

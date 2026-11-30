@@ -1,4 +1,6 @@
 import type { AgentToolRegistryEntry } from '../../../../tools/registry'
+import type { AiToolLanguage } from '../../../../../../../src/lib/appSettings'
+import { toolExpression } from '../../../registry/callSyntax'
 
 type Schema = Record<string, unknown>
 
@@ -44,7 +46,7 @@ function schemaNotes(raw: unknown, prefix = '', depth = 0): string[] {
   return notes
 }
 
-export function getAvailableApi(tool: AgentToolRegistryEntry, name: string): string {
+export function getAvailableApi(tool: AgentToolRegistryEntry, name: string, language: AiToolLanguage = 'javascript'): string {
   const schema = tool.inputSchema as Schema
   const returnType = tool.namespace === 'mcp' ? 'McpValue' : 'ToolResult'
   const description = tool.description.trim()
@@ -57,9 +59,12 @@ export function getAvailableApi(tool: AgentToolRegistryEntry, name: string): str
     if (['allOf', 'not', 'if', 'then', 'else', '$ref', '$defs', 'definitions', 'dependentRequired', 'dependentSchemas', 'propertyNames', 'patternProperties', 'contains', 'unevaluatedProperties', 'minProperties', 'maxProperties', 'uniqueItems', 'prefixItems'].some((key) => object[key] !== undefined)) return true
     return Object.values(object).some((part) => needsFallback(part, depth + 1))
   }
-  const complexSchema = needsFallback(schema)
+  const complexSchema = language === 'python' || needsFallback(schema)
   const fallback = complexSchema
     ? `\n\n## Complete input schema\n\nThis JSON Schema is authoritative for required fields, alternatives, references, and validation constraints.\n\n\`\`\`json\n${JSON.stringify(schema, null, 2)}\n\`\`\`` : ''
   const simpleNotes = !complexSchema && notes.length ? `\n\n## Parameters\n\n${notes.join('\n')}` : ''
-  return `${header}\n\n## Call\n\n\`\`\`ts\nawait ${name}(input: ${describeType(schema)}): Promise<${returnType}>\n\`\`\`${simpleNotes}${fallback}`
+  const call = language === 'python'
+    ? `\`\`\`python\nresult = await ${toolExpression(name, language)}(input)\n\`\`\`\n\nPass one dictionary as input, following the JSON Schema below. Use Python True, False and None. Results are Python dictionaries/lists/scalars.`
+    : `\`\`\`ts\nawait ${name}(input: ${describeType(schema)}): Promise<${returnType}>\n\`\`\``
+  return `${header}\n\n## Call\n\n${call}${simpleNotes}${fallback}`
 }

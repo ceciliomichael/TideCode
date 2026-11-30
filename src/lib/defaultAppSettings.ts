@@ -7,6 +7,7 @@ import { DEFAULT_WORKSPACE_EXPLORER_WIDTH } from './workspaceExplorerSizing'
 import { DEFAULT_CONTEXT_COMPACTION_SETTINGS } from './contextCompactionSettings'
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  aiToolLanguage: 'javascript',
   appearance: DEFAULT_APP_APPEARANCE,
   autoDownloadUpdates: false,
   checkForUpdatesOnLaunch: true,

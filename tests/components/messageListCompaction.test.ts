@@ -149,6 +149,53 @@ test('live compaction after a finished assistant run renders the answer only onc
   assert.equal(html.match(/Compacting/g)?.length ?? 0, 1)
 })
 
+test('live compacting divider follows the final text of a completed assistant response with work', () => {
+  const html = renderTranscript([
+    {
+      content: 'Implemented V8 Powertrain Lab.',
+      id: 'assistant-final',
+      reasoningContent: 'Building the engine geometry.',
+      role: 'assistant',
+      timestamp: 2_000,
+    },
+  ], {
+    liveCompaction: {
+      afterMessageId: 'assistant-final',
+      attemptId: 'attempt-final',
+      phase: 'compacting',
+      streamId: 'compact-stream',
+    },
+  })
+
+  const answer = html.indexOf('Implemented V8 Powertrain Lab.')
+  const divider = html.indexOf('Compacting')
+  assert.ok(answer >= 0)
+  assert.ok(divider > answer, 'compacting must appear below the completed answer')
+  assert.equal(html.match(/Compacting/g)?.length ?? 0, 1)
+})
+
+test('saved compaction divider also follows the final text when the assistant response is complete', () => {
+  const html = renderTranscript([
+    { content: 'Build this.', id: 'user-1', role: 'user', timestamp: 1_000 },
+    {
+      content: 'Production build succeeded.',
+      id: 'assistant-final',
+      reasoningContent: 'Checked the build output.',
+      role: 'assistant',
+      timestamp: 2_000,
+    },
+  ], {
+    compactionMarkers: [{
+      anchorUserMessageId: 'user-1',
+      compactionId: 'compaction-final',
+      createdAt: 3_000,
+      detailSections: [],
+    }],
+  })
+
+  assert.ok(html.indexOf('Production build succeeded.') < html.indexOf('Compacted'))
+})
+
 test('live compaction stays inside one streaming working block', () => {
   const html = renderTranscript([
     {

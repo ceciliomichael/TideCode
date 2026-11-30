@@ -14,6 +14,7 @@ export const TERMINAL_SHELL_HIDDEN_CONTEXT_KIND = 'terminal_shell'
 export const WORKSPACE_INSTRUCTIONS_HIDDEN_CONTEXT_KIND = 'workspace_instructions'
 export const WORKSPACE_DURABLE_MEMORY_HIDDEN_CONTEXT_KIND = 'workspace_durable_memory'
 export const WORKSPACE_MEMORY_HIDDEN_CONTEXT_KIND = 'workspace_memory'
+const STEER_CONTINUATION_HIDDEN_CONTEXT_KIND = 'steer_continuation'
 const HIDDEN_USER_CONTEXT_PATTERN =
   /<hidden_user_context\b[^>]*>[\s\S]*?<\/hidden_user_context>/gu
 const PARSED_HIDDEN_USER_CONTEXT_PATTERN =
@@ -91,6 +92,14 @@ export function buildWorkspaceMemoryHiddenContext(): HiddenUserContext {
   return wrapHiddenUserContext(
     WORKSPACE_MEMORY_HIDDEN_CONTEXT_KIND, 'enabled',
     renderInjectedPrompt('workspaceMemoryEnabled'),
+  )
+}
+
+export function buildSteerContinuationHiddenContext(): HiddenUserContext {
+  return wrapHiddenUserContext(
+    STEER_CONTINUATION_HIDDEN_CONTEXT_KIND,
+    'active',
+    'Treat this as additional guidance for the active task, not a replacement. Address the steer, then continue unfinished original work. Do not end the turn just because the steer is complete. Stop or redirect only if the user explicitly asks.',
   )
 }
 

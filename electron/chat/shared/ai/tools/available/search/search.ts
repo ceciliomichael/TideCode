@@ -1,4 +1,6 @@
 import { discoveryToolDescription, entryNamespace, inNamespace } from '../discoveryCatalog'
+import type { AiToolLanguage } from '../../../../../../../src/lib/appSettings'
+import { formatToolCall } from '../../../registry/callSyntax'
 
 export interface AvailableApiMatch {
   path: string
@@ -52,11 +54,11 @@ export function searchAvailableApis(items: readonly AvailableApiMatch[], input: 
   return { items: page, remaining, next: remaining > 0 ? { offset: offset + page.length } : null }
 }
 
-export function formatAvailableApiSearch(result: ReturnType<typeof searchAvailableApis>, input: AvailableSearchOptions): string {
+export function formatAvailableApiSearch(result: ReturnType<typeof searchAvailableApis>, input: AvailableSearchOptions, language: AiToolLanguage = 'javascript'): string {
   const names = result.items.map(({ name, description }) => `- \`${name}\` - ${description}`)
   const heading = input.query?.trim() ? `# Tool search: ${input.query.trim()}` : '# Tool search results'
   const continuation = result.next
-    ? `More results (${result.remaining} remaining). Continue with \`tools.available.search(${JSON.stringify({ ...input, offset: result.next.offset })})\`.`
+    ? `More results (${result.remaining} remaining). Continue with \`${formatToolCall('tools.available.search', { ...input, offset: result.next.offset }, language)}\`.`
     : 'End of search results.'
   return [heading, '', `Namespace: ${input.namespace || 'all'}`, `Showing ${result.items.length} match(es)${result.remaining ? ` (${result.remaining} more)` : ''}`, '', ...(names.length ? names : ['No matching tools found.']), '', continuation].join('\n')
 }

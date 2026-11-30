@@ -90,6 +90,7 @@
     "pdfjs-dist": "^6.3.289",
     "png-to-ico": "^3.0.2",
     "prettier": "^3.9.9",
+    "pyodide": "0.29.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-icons": "^5.7.0",

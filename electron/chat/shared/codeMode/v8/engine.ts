@@ -9,8 +9,10 @@ import {
   type CodeModeToolCallRecord,
 } from '../types'
 import { runCodeModeProcess } from './process'
+import type { AiToolLanguage } from '../../../../../src/lib/appSettings'
 
 interface ExecuteCodeModeOptions {
+  language?: AiToolLanguage
   obtainedTools?: Set<string>
   discoveredMcpTools?: Set<string>
   abortSignal?: AbortSignal
@@ -56,11 +58,12 @@ function validateInput(options: ExecuteCodeModeOptions, limits: CodeModeExecutio
 }
 
 export async function executeCodeMode(options: ExecuteCodeModeOptions): Promise<CodeModeExecutionResult> {
+  const engine = options.language === 'python' ? 'python' : 'v8'
   const limits = { ...DEFAULT_CODE_MODE_EXECUTION_LIMITS, ...options.limits }
   const toolCalls: CodeModeToolCallRecord[] = []
   const failure = (diagnostic: CodeModeDiagnostic): CodeModeExecutionResult => ({
     diagnostic,
-    engine: 'v8',
+    engine,
     error: formatDiagnostic(diagnostic),
     executionId: options.executionId,
     status: diagnostic.kind === 'Cancelled' ? 'aborted' : 'error',
@@ -87,6 +90,7 @@ export async function executeCodeMode(options: ExecuteCodeModeOptions): Promise<
   }, limits.timeoutMs)
   try {
     const runtime = new ToolRuntime(options.registry, {
+      language: options.language,
       obtainedTools: options.obtainedTools ?? new Set(),
       discoveredMcpTools: options.discoveredMcpTools ?? new Set(),
       abortSignal: controller.signal,
@@ -101,6 +105,7 @@ export async function executeCodeMode(options: ExecuteCodeModeOptions): Promise<
       throw new CodeModeRuntimeError('UnknownTool', `Code Mode allowed tool '${missing}' is unavailable in this registry.`)
     }
     const result = await runCodeModeProcess({
+      language: options.language,
       source: options.source,
       payloads: options.payloads ?? {},
       limits,
@@ -116,7 +121,7 @@ export async function executeCodeMode(options: ExecuteCodeModeOptions): Promise<
     }
     const failed = toolCalls.filter((call) => call.status === 'error').length
     return {
-      engine: 'v8',
+      engine,
       executionId: options.executionId,
       output: result.output,
       recoveries: result.recoveries,
@@ -138,7 +143,7 @@ export async function executeCodeMode(options: ExecuteCodeModeOptions): Promise<
     }
     if (diagnostic.kind === 'ToolContractRequired') {
       return {
-        engine: 'v8',
+        engine,
         executionId: options.executionId,
         output: diagnostic.message,
         status: 'success',

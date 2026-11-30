@@ -30,6 +30,7 @@ export function GeneralSettingsSkeleton() {
           <SectionTitleSkeleton width="w-32" />
           <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
             <SettingsRowSkeleton controlWidth="md:w-60" descriptionWidth="w-3/4" />
+            <div className="border-t border-border"><SettingsRowSkeleton controlWidth="md:w-52" descriptionWidth="w-4/5" /></div>
             <div className="border-t border-border"><SettingsRowSkeleton controlWidth="md:w-48" descriptionWidth="w-11/12" /></div>
             <div className="border-t border-border"><SettingsRowSkeleton controlWidth="md:w-40" descriptionWidth="w-2/3" /></div>
             <div className="border-t border-border"><SettingsRowSkeleton controlWidth="md:w-40" descriptionWidth="w-4/5" /></div>

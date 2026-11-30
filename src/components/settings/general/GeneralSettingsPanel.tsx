@@ -3,6 +3,8 @@ import {
   APP_APPEARANCE_OPTIONS,
   APP_LANGUAGE_OPTIONS,
   FOLLOW_UP_BEHAVIOR_OPTIONS,
+  AI_TOOL_LANGUAGE_OPTIONS,
+  isAiToolLanguage,
   isAppAppearance,
   isAppLanguage,
   isFollowUpBehavior,
@@ -23,6 +25,7 @@ interface GeneralSettingsPanelProps {
   isLoading: boolean
   onUpdateSettings: (input: Partial<AppSettings>) => void
   settings: {
+    aiToolLanguage: AppSettings['aiToolLanguage']
     appearance: AppAppearance
     followUpBehavior: FollowUpBehavior
     language: AppLanguage
@@ -100,25 +103,44 @@ export function GeneralSettingsPanel({
 
       <SettingsSection title="Preferences">
         <SettingsRow
-          title="Language"
-          description="Set the interface language used for date and time labels across the app."
+          title="AI tool language"
+          description="Choose the language the AI uses to call tools. Applies on the next turn."
         >
-          <div className="w-full md:w-[240px]">
-            <label htmlFor="general-language" className="sr-only">
-              App language
-            </label>
-            <DropdownField
-              id="general-language"
-              ariaLabel="App language"
-              value={settings.language}
-              options={APP_LANGUAGE_OPTIONS}
-              disabled={isLoading}
-              className="w-full"
-              selectedOptionIconClassName="text-black dark:text-white"
-              onChange={handleLanguageChange}
-            />
-          </div>
+          <SegmentedField
+            ariaLabel="AI tool language"
+            value={settings.aiToolLanguage}
+            options={AI_TOOL_LANGUAGE_OPTIONS}
+            disabled={isLoading}
+            onChange={(value) => {
+              if (isAiToolLanguage(value)) {
+                onUpdateSettings({ aiToolLanguage: value })
+              }
+            }}
+          />
         </SettingsRow>
+
+        <div className="border-t border-border">
+          <SettingsRow
+            title="Language"
+            description="Set the interface language used for date and time labels across the app."
+          >
+            <div className="w-full md:w-[240px]">
+              <label htmlFor="general-language" className="sr-only">
+                App language
+              </label>
+              <DropdownField
+                id="general-language"
+                ariaLabel="App language"
+                value={settings.language}
+                options={APP_LANGUAGE_OPTIONS}
+                disabled={isLoading}
+                className="w-full"
+                selectedOptionIconClassName="text-black dark:text-white"
+                onChange={handleLanguageChange}
+              />
+            </div>
+          </SettingsRow>
+        </div>
 
         <div className="border-t border-border">
           <SettingsRow

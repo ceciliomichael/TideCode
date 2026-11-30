@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { getTideCodeRuntimeRoot } from '../../../../runtime/runtimeRoot'
 import type { ToolSet } from 'ai'
+import type { AiToolLanguage } from '../../../../../src/lib/appSettings'
 
 const AI_ROOT = 'electron/chat/shared/ai'
 const API_NAMES = new Set([
@@ -19,8 +20,8 @@ function readRequiredMarkdown(relativePath: string): string {
   return content
 }
 
-export function getExecInstructions(): string {
-  return readRequiredMarkdown('exec/exec.md')
+export function getExecInstructions(language: AiToolLanguage = 'javascript'): string {
+  return readRequiredMarkdown(language === 'python' ? 'exec/python.md' : 'exec/exec.md')
 }
 
 export function getWorkerInstructions(name: 'git-commit' | 'git-pull-request'): string {

@@ -11,6 +11,56 @@ function registry(entries: AgentToolRegistryEntry[] = []): AgentToolRegistry {
   }
 }
 
+test('V8 default, named and namespace tools imports use the existing checked bridge', async () => {
+  const inputs: unknown[] = []
+  await withExecutor(async (executor) => {
+    const first = await executor.run('import { echo } from "tools"; return await echo({value:0});')
+    assert.equal(first.summary, 'Retrieved tools')
+    assert.equal(inputs.length, 0)
+    const result = await executor.run(`import tc from "tools";
+import * as namespace from "tools";
+import { echo as send, available } from "tools";
+await available.get({name:"tools.echo"});
+const values = await Promise.all([tc.echo({value:1}), namespace.echo({value:2}), send({value:3})]);
+return {same: tc === globalThis.tools, values: values.map(value => value.body)};`)
+    assert.equal(result.status, 'success', result.error)
+    assert.deepEqual(result.output, { same: true, values: ['{"value":1}', '{"value":2}', '{"value":3}'] })
+    assert.equal(result.toolCalls.filter((call) => call.name === 'echo').length, 3)
+    assert.equal(inputs.length, 3)
+  }, [{
+    name: 'echo', namespace: 'native_files', description: 'Echo.', inputSchema: { type: 'object' },
+    execute: async (input) => {
+      inputs.push(input)
+      return { status: 'success', summary: 'Echoed', body: JSON.stringify(input) }
+    },
+  }])
+})
+
+test('V8 tools imports preserve source text and original error lines', async () => withExecutor(async (executor) => {
+  const source = 'import { available } from "tools";\nconst text = `first\n    second\nthird`;\nreturn text;'
+  const result = await executor.run(source)
+  assert.equal(result.status, 'success', result.error)
+  assert.equal(result.output, 'first\n    second\nthird')
+  const failure = await executor.run('import tools from "tools";\nthrow new Error("source line");')
+  assert.equal(failure.diagnostic?.location?.line, 2)
+  const syntax = await executor.run('import tools from "tools";\nconst broken = ;')
+  assert.equal(syntax.diagnostic?.kind, 'ParseError')
+  assert.equal(syntax.diagnostic?.location?.line, 2)
+}))
+
+test('V8 import resolution rejects host modules, paths, URLs and unavailable named APIs before execution', async () => withExecutor(async (executor) => {
+  for (const specifier of ['node:fs', 'fs', './tools', 'https://example.com/tools.js', 'data:text/javascript,export default 1']) {
+    const result = await executor.run(`await tools.available.list({});\nimport value from ${JSON.stringify(specifier)};\nreturn value;`)
+    assert.equal(result.status, 'error', specifier)
+    assert.match(result.error ?? '', /Only the built-in "tools" module/u)
+    assert.equal(result.toolCalls.length, 0)
+    assert.equal(result.diagnostic?.location?.line, 2)
+  }
+  const denied = await executor.run('import { write } from "tools"; return await write({});')
+  assert.equal(denied.status, 'error')
+  assert.equal(denied.toolCalls.length, 0)
+}))
+
 test('V8 recovers unique payload aliases and bare bindings without evaluating source text', async () => withExecutor(async (executor) => {
   const literal = 'const text = `literal ${value}`;\\path\nnext line'
   const result = await executor.run('return { normalized: payloads.patch_text, bare: patchText, exact: payloads.patchText, keys: Object.keys(payloads), copy: JSON.stringify(payloads) };', {

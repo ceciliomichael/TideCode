@@ -9,6 +9,8 @@ import { listEnabledSkills } from '../electron/skills/service'
 import { approximateTokenCount } from '../src/lib/contextUsage'
 import { configureTideCodeRuntimeRoot } from '../electron/runtime/runtimeRoot'
 import type { ToolSet } from 'ai'
+import { isAiToolLanguage } from '../src/lib/appSettings'
+import { getStoredSettings } from '../electron/settings/store'
 
 const DEFAULT_OUTPUT_FILE = 'prompt_context_audit.json'
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url))
@@ -83,6 +85,11 @@ async function run() {
   const chatMode = 'agent' as const
   const providerId = 'openai' as const
   const terminalExecutionMode = 'sandbox' as const
+  const requestedLanguage = process.argv.find((argument) => argument.startsWith('--tool-language='))?.slice('--tool-language='.length)
+  if (requestedLanguage !== undefined && !isAiToolLanguage(requestedLanguage)) {
+    throw new Error('--tool-language must be javascript or python.')
+  }
+  const language = requestedLanguage ?? (await getStoredSettings()).aiToolLanguage
   const outputPath = parseOutputPath(workspaceRootPath)
 
   const promptBreakdown = buildChatModeSystemPromptBreakdown(chatMode, workspaceRootPath, {
@@ -119,6 +126,7 @@ async function run() {
     },
     {
       chatMode,
+      language,
       enabledSkills,
       providerId,
     },
@@ -132,7 +140,7 @@ async function run() {
       webContents: mockWebContents,
       workspaceRootPath,
     },
-    { chatMode: 'plan', enabledSkills, providerId },
+    { chatMode: 'plan', language, enabledSkills, providerId },
   )
 
   const sortedTools = sortToolSet(tools)
@@ -148,6 +156,7 @@ async function run() {
     generatedAt: new Date().toISOString(),
     generator: 'scripts/dumpPromptAndToolsContext.ts',
     configuration: {
+      aiToolLanguage: language,
       chatMode,
       providerId,
       terminalExecutionMode,

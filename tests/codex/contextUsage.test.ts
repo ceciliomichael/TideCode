@@ -24,10 +24,19 @@ import { describeTools, stableStringify } from '../../electron/chat/cache/canoni
 import { applyPromptCacheBreakpoints } from '../../electron/chat/cache/providerPolicies'
 import { MODEL_IMAGE_TOKEN_ALLOWANCE } from '../../src/lib/contextUsage'
 import { DEFAULT_CONTEXT_COMPACTION_SETTINGS } from '../../src/lib/contextCompactionSettings'
-import { estimateToolEnabledContextUsage } from '../../electron/chat/shared/runtimeContextUsage'
-import { createAgentToolBundle } from '../../electron/chat/shared/tools'
+import { estimateToolEnabledContextUsage, estimateToolSchemaTokens } from '../../electron/chat/shared/runtimeContextUsage'
+import { createAgentToolBundle, createAgentToolSchemaSet } from '../../electron/chat/shared/tools'
 import { withCanonicalToolModelOutputs } from '../../electron/chat/shared/toolReplay'
 import { sortToolSet } from '../../electron/chat/shared/runtimeToolSet'
+import { getStoredSettings } from '../../electron/settings/store'
+
+test('schema-token caching distinguishes JavaScript and Python definitions', () => {
+  for (const language of ['python', 'javascript', 'python'] as const) {
+    const tools = applyPromptCacheBreakpoints(sortToolSet(createAgentToolSchemaSet('openai', language)), 'openai')
+    const expected = approximateTokenCount(stableStringify(describeTools(tools)))
+    assert.equal(estimateToolSchemaTokens('openai', language), expected)
+  }
+})
 
 test('context usage estimation tolerates a workspace deleted before the estimate runs', async () => {
   const tempRootPath = await fs.mkdtemp(path.join(tmpdir(), 'tidecode-context-usage-missing-workspace-'))
@@ -127,11 +136,12 @@ test('workspace instructions are not counted as injection before a user message'
 })
 
 test('cached lightweight tool-schema counts match runtime provider-visible schemas', async () => {
+  const language = (await getStoredSettings()).aiToolLanguage
   for (const providerId of ['openai', 'anthropic'] as const) {
     const workspaceRootPath = process.cwd()
     const toolBundle = await createAgentToolBundle(
       { workspaceRootPath },
-      { chatMode: 'agent', providerId },
+      { chatMode: 'agent', providerId, language },
     )
 
     try {

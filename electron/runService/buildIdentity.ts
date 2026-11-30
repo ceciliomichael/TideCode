@@ -28,12 +28,12 @@ function updateDirectoryHash(hash: Hash, rootPath: string, relativePath = '') {
 
 export function computeRunServiceBuildId(entryPath: string) {
   const hash = createHash('sha256')
-    .update('tidecode-run-service-bundle/v2\0')
+    .update('tidecode-run-service-bundle/v3\0')
     .update(readFileSync(entryPath))
-  const workerPath = path.join(path.dirname(entryPath), 'code-mode-worker.mjs')
-  if (existsSync(workerPath)) {
-    hash.update('\0code-mode-worker.mjs\0')
-    hash.update(readFileSync(workerPath))
+  const workerRoot = path.join(path.dirname(entryPath), 'code-mode')
+  if (existsSync(workerRoot)) {
+    hash.update('\0code-mode\0')
+    updateDirectoryHash(hash, workerRoot)
   }
   return hash.digest('hex')
 }

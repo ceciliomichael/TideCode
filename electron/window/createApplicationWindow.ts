@@ -8,7 +8,6 @@ import { openBrowserUrl } from '../browser/openBrowserUrl'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { getStoredSettings } from '../settings/store'
-import { serializeInitialSettingsArg } from '../settings/bootstrap'
 import { serializeTideCodeLaunchRequest, type TideCodeLaunchRequest } from '../../src/lib/appLaunchRequest'
 import { applyTideCodeAppIcon, getTideCodeAppIconPath } from './branding'
 import { browserFaviconCache } from '../browser/faviconCache'
@@ -216,7 +215,6 @@ export async function createApplicationWindow(input: {
     y: initialBounds.y,
     webPreferences: {
       additionalArguments: [
-        ...(initialSettings ? [serializeInitialSettingsArg(initialSettings)] : []),
         ...(input.initialLaunchRequest ? [serializeTideCodeLaunchRequest(input.initialLaunchRequest)] : []),
       ],
       preload: path.join(input.preloadDirectory, 'preload.mjs'),
@@ -234,6 +232,11 @@ export async function createApplicationWindow(input: {
   }
 
   const win = new BrowserWindow(windowOptions)
+  // Keep growing settings out of the Windows renderer command line. The snapshot
+  // is already in memory, so this synchronous reply requires no disk access.
+  win.webContents.ipc.on('settings:getInitialSettings', (event) => {
+    event.returnValue = event.senderFrame === win.webContents.mainFrame ? initialSettings : null
+  })
   applyWindowTheme(win, initialAppearance)
   applyTideCodeAppIcon(win)
 

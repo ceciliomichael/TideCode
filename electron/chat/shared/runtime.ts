@@ -232,6 +232,7 @@ export async function runToolEnabledChatStream(input: {
     workspaceRootPath = normalizeWorkspacePath(input.startInput.agentContextRootPath)
     terminalOwner = createTerminalSessionOwner(input.webContents)
     const enabledSkills = await listEnabledSkills(workspaceRootPath)
+    const initialStoredSettings = await getStoredSettings()
     const activePlanPath = getLatestCompletedPlanPresentation(input.startInput.messages)?.relativePath ?? null
     const pendingVisualModelOutputs: ToolResultOutput[] = []
     let offeredVisualModelOutputCount = 0
@@ -265,6 +266,7 @@ export async function runToolEnabledChatStream(input: {
       },
       {
         activePlanPath,
+        language: initialStoredSettings.aiToolLanguage,
         chatMode: input.startInput.chatMode,
         enabledSkills,
         providerId: input.startInput.providerId,
@@ -326,7 +328,6 @@ export async function runToolEnabledChatStream(input: {
       modelMessages = stripImageAttachmentsFromModelMessages(modelMessages)
     }
     modelMessages = applyWorkspaceInstructionsContext(modelMessages, workspaceRootPath)
-    const initialStoredSettings = await getStoredSettings().catch(() => null)
     modelMessages = await applyWorkspaceMemoryContext(
       modelMessages,
       workspaceRootPath,

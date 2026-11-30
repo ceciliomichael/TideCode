@@ -30,6 +30,35 @@ const promptsDestination = path.join(
 const aiSource = path.join(workspaceRoot, 'electron', 'chat', 'shared', 'ai')
 const aiDestination = path.join(consoleRuntimeDirectory, 'electron', 'chat', 'shared', 'ai')
 const codeModeWorkerSource = path.join(workspaceRoot, 'electron/chat/shared/codeMode/v8/worker.mjs')
+const codeModeRoot = path.join(workspaceRoot, 'electron/chat/shared/codeMode')
+
+async function copyCodeModeRuntime(destination) {
+  destination = path.join(destination, 'code-mode')
+  await mkdir(path.join(destination, 'python'), { recursive: true })
+  await mkdir(path.join(destination, 'v8'), { recursive: true })
+  await mkdir(path.join(destination, 'javascript'), { recursive: true })
+  await Promise.all([
+    build({
+      entryPoints: [path.join(codeModeRoot, 'javascript/runtime.mjs')],
+      outfile: path.join(destination, 'javascript/runtime.mjs'),
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node20',
+    }),
+    copyFile(codeModeWorkerSource, path.join(destination, 'v8/worker.mjs')),
+    copyFile(path.join(codeModeRoot, 'workerBridge.mjs'), path.join(destination, 'workerBridge.mjs')),
+    copyFile(path.join(codeModeRoot, 'python/runtime.mjs'), path.join(destination, 'python/runtime.mjs')),
+    copyFile(path.join(codeModeRoot, 'python/bootstrap.py'), path.join(destination, 'python/bootstrap.py')),
+    cp(path.join(workspaceRoot, 'node_modules/pyodide'), path.join(destination, 'python/pyodide'), {
+      recursive: true,
+      filter: (source) => {
+        const name = path.basename(source)
+        return name === 'pyodide' || ['pyodide.js', 'pyodide.asm.js', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json', 'package.json', 'README.md'].includes(name)
+      },
+    }),
+  ])
+}
 
 async function isNodePtyRuntimeFile(source) {
   const relativePath = path.relative(nodePtySource, source).split(path.sep).join('/')
@@ -114,10 +143,8 @@ await Promise.all([
   cp(promptsSource, promptsDestination, { recursive: true }),
   cp(aiSource, aiDestination, { recursive: true, filter: (source) =>
     source === aiSource || !path.extname(source) || source.endsWith('.md') }),
-  copyFile(codeModeWorkerSource, path.join(consoleRuntimeDirectory, 'code-mode-worker.mjs')),
-  copyFile(codeModeWorkerSource, path.join(workspaceRoot, 'dist-electron', 'code-mode-worker.mjs')),
-  copyFile(codeModeWorkerSource, path.join(electronOutputDirectory, 'code-mode-worker.mjs')),
-  copyFile(codeModeWorkerSource, path.join(electronRunServiceDirectory, 'code-mode-worker.mjs')),
+  ...[consoleRuntimeDirectory, path.join(workspaceRoot, 'dist-electron'), electronOutputDirectory, electronRunServiceDirectory]
+    .map(copyCodeModeRuntime),
   // isolated-vm is a build dependency shipped only with this Node runtime. It
   // must not be rebuilt against Electron or loaded into Electron's main process.
   ...['isolated-vm', 'node-gyp-build'].map((name) => cp(

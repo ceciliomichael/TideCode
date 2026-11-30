@@ -28,8 +28,10 @@ import { createTerminalInteractApi } from '../ai/tools/terminal/interact/interac
 import { createTerminalTerminateApi } from '../ai/tools/terminal/terminate/terminate'
 import { createToolContext } from './workspaceTools'
 import { createBrowserToolSet } from './browserTools'
+import type { AiToolLanguage } from '../../../../src/lib/appSettings'
 
 export interface CreateAgentToolsOptions {
+  language?: AiToolLanguage
   activePlanPath?: string | null
   chatMode?: ChatMode
   enabledSkills?: SkillSummary[]
@@ -50,8 +52,8 @@ function createAgentToolSet(execTool: ToolSet[string], providerId?: ChatProvider
   return tools
 }
 
-export function createAgentToolSchemaSet(providerId?: ChatProviderId): ToolSet {
-  return createAgentToolSet(createExecToolSchema(), providerId)
+export function createAgentToolSchemaSet(providerId?: ChatProviderId, language: AiToolLanguage = 'javascript'): ToolSet {
+  return createAgentToolSet(createExecToolSchema(language), providerId)
 }
 
 /** Code Mode is the sole TideCode provider execution boundary. */
@@ -106,6 +108,7 @@ export async function createAgentToolBundle(
   const mcp = planMode ? {} : await createConnectedMcpRegistryTools(input)
   const registry = await createAgentToolRegistry({ ...entries, ...mcp })
   const executor = new CodeModeExecutor(registry, undefined, {
+    language: options.language,
     terminalExecutionMode: planMode ? 'sandbox' : input.terminalExecutionMode,
     workspaceRootPath: input.workspaceRootPath,
     discoveryState: createToolDiscoveryState(
@@ -113,6 +116,7 @@ export async function createAgentToolBundle(
       input.workspaceRootPath,
       options.chatMode ?? 'agent',
       input.terminalExecutionMode ?? 'sandbox',
+      options.language,
     ),
   })
   const tools = createAgentToolSet(createExecTool(executor), options.providerId)

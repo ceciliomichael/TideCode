@@ -10,7 +10,7 @@ import {
   RUN_SERVICE_BUILD_ID_ENV,
 } from '../electron/runService/buildIdentity'
 
-test('run-service bundle identity includes both the service and its V8 worker', async () => {
+test('run-service bundle identity includes the service, worker and Python runtime assets', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'tidecode-run-service-build-'))
   const entry = path.join(root, 'run-service.mjs')
 
@@ -23,12 +23,17 @@ test('run-service bundle identity includes both the service and its V8 worker', 
     const second = computeRunServiceBuildId(entry)
     assert.notEqual(second, first)
 
-    const worker = path.join(root, 'code-mode-worker.mjs')
+    await mkdir(path.join(root, 'code-mode', 'v8'), { recursive: true })
+    const worker = path.join(root, 'code-mode', 'v8', 'worker.mjs')
     await writeFile(worker, 'export const worker = 1\n')
     const third = computeRunServiceBuildId(entry)
     assert.notEqual(third, second)
     await writeFile(worker, 'export const worker = 2\n')
     assert.notEqual(computeRunServiceBuildId(entry), third)
+    const fourth = computeRunServiceBuildId(entry)
+    await mkdir(path.join(root, 'code-mode', 'python'), { recursive: true })
+    await writeFile(path.join(root, 'code-mode', 'python', 'bootstrap.py'), 'runtime = 1\n')
+    assert.notEqual(computeRunServiceBuildId(entry), fourth)
   } finally {
     await rm(root, { force: true, recursive: true })
   }

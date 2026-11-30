@@ -26,6 +26,7 @@ import { applyConversationMemoryContext, applyWorkspaceMemoryContext } from './m
 import { readLatestConversationMemory } from '../history/eventStore'
 import { getStoredSettings } from '../../settings/store'
 import { assertWorkspaceDirectory, normalizeWorkspacePath } from '../../workspace/paths'
+import type { AiToolLanguage } from '../../../src/lib/appSettings'
 
 const toolSchemaTokenCounts = new Map<string, number>()
 
@@ -50,18 +51,19 @@ async function resolveAvailableWorkspaceRootPath(workspaceRootPath: string | nul
   }
 }
 
-export function estimateToolSchemaTokens(providerId: StartChatStreamInput['providerId']) {
-  const cachedTokenCount = toolSchemaTokenCounts.get(providerId)
+export function estimateToolSchemaTokens(providerId: StartChatStreamInput['providerId'], language: AiToolLanguage = 'javascript') {
+  const cacheKey = `${providerId}:${language}`
+  const cachedTokenCount = toolSchemaTokenCounts.get(cacheKey)
   if (cachedTokenCount !== undefined) {
     return cachedTokenCount
   }
 
   const tools = applyPromptCacheBreakpoints(
-    sortToolSet(createAgentToolSchemaSet(providerId)),
+    sortToolSet(createAgentToolSchemaSet(providerId, language)),
     providerId,
   )
   const tokenCount = approximateTokenCount(stableStringify(describeTools(tools)))
-  toolSchemaTokenCounts.set(providerId, tokenCount)
+  toolSchemaTokenCounts.set(cacheKey, tokenCount)
   return tokenCount
 }
 
@@ -77,6 +79,7 @@ export async function estimateToolEnabledContextUsage(input: {
   webContents?: WebContents | ChatStreamEventTarget | null
 }): Promise<ContextUsageEstimate> {
   const contextCompaction = normalizeContextCompactionSettings(input.contextCompaction)
+  const settings = await getStoredSettings()
   const conversationId = input.conversationId?.trim()
   const modelId = input.modelId?.trim()
   const [normalizedWorkspaceRootPath, includeImageAttachments, canonicalHistory] = await Promise.all([
@@ -122,13 +125,12 @@ export async function estimateToolEnabledContextUsage(input: {
   }
   const systemPrompt = prompt.system
   const toolSchemaTokens = normalizedWorkspaceRootPath
-    ? estimateToolSchemaTokens(input.providerId)
+    ? estimateToolSchemaTokens(input.providerId, settings.aiToolLanguage)
     : 0
   const systemPromptTokens = approximateTokenCount(systemPrompt)
   const maximumOutputTokens = await resolveStoredOutputMaximum(input.providerId, input.modelId ?? '')
 
   if (normalizedWorkspaceRootPath && modelMessages.some((message) => message.role === 'user')) {
-    const settings = await getStoredSettings().catch(() => null)
     modelMessages = await applyWorkspaceMemoryContext(
       modelMessages, normalizedWorkspaceRootPath, settings?.workspaceMemoryEnabled ?? true,
     )

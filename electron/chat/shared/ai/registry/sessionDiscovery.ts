@@ -12,9 +12,10 @@ export function createToolDiscoveryState(
   workspaceRootPath: string,
   chatMode: string,
   executionMode: string,
+  language = 'javascript',
 ): ToolDiscoveryState {
   if (!conversationId) return { obtainedTools: new Set(), discoveredMcpTools: new Set() }
-  const key = JSON.stringify([conversationId, workspaceRootPath, chatMode, executionMode])
+  const key = JSON.stringify([conversationId, workspaceRootPath, chatMode, executionMode, language])
   const existing = sessions.get(key)
   if (existing) {
     sessions.delete(key)

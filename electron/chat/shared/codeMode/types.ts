@@ -41,7 +41,7 @@ export interface CodeModeExecutionResult {
     message: string
     suggestions?: string[]
   }
-  engine?: 'v8'
+  engine?: 'v8' | 'python'
   executionId: string
   error?: string
   output?: unknown

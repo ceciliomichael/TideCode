@@ -470,16 +470,24 @@ export function MessageList({
 
       const presentation = splitFinishedAssistantRun(assistantRun);
       const lastMessageIndex = assistantRunStartIndex + assistantRun.length - 1;
+      // A boundary after the entire completed response belongs below its
+      // final text, not inside the work group preceding that text.
+      const trailingBoundaries = assistantRunBoundaries.filter(
+        (boundary) => boundary.afterMessageCount >= assistantRun.length,
+      );
+      const workBoundaries = assistantRunBoundaries.filter(
+        (boundary) => boundary.afterMessageCount < assistantRun.length,
+      );
 
       if (presentation.workingMessages.length > 0) {
         const timeline = buildAssistantWorkTimeline(
           presentation.workingMessages,
           assistantRunStartIndex,
-          assistantRunBoundaries,
+          workBoundaries,
         );
-        const inlineBoundaryCount = assistantRunBoundaries.length - timeline.overflowBoundaries.length;
+        const inlineBoundaryCount = workBoundaries.length - timeline.overflowBoundaries.length;
         const inlineBoundaries = inlineBoundaryCount > 0
-          ? assistantRunBoundaries.filter((boundary) => boundary.afterMessageCount <= presentation.workingMessages.length)
+          ? workBoundaries.filter((boundary) => boundary.afterMessageCount <= presentation.workingMessages.length)
           : [];
         const timelineEndTime = getTimelineEndTime(presentation.workingMessages, inlineBoundaries);
 
@@ -499,6 +507,9 @@ export function MessageList({
         });
 
         for (const boundary of timeline.overflowBoundaries) {
+          pushCompactionBoundary(boundary);
+        }
+        for (const boundary of trailingBoundaries) {
           pushCompactionBoundary(boundary);
         }
       } else {

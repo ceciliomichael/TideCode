@@ -91,6 +91,7 @@ export function SettingsInterface({
       isLoading: isSettingsLoading,
       onUpdateSettings: handleUpdateSettings,
       settings: {
+        aiToolLanguage: settings.aiToolLanguage,
         appearance: settings.appearance,
         followUpBehavior: settings.followUpBehavior,
         language: settings.language,
@@ -102,6 +103,7 @@ export function SettingsInterface({
       handleUpdateSettings,
       isSettingsLoading,
       settings.appearance,
+      settings.aiToolLanguage,
       settings.followUpBehavior,
       settings.language,
       settings.sendMessageOnEnter,

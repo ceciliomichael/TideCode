@@ -66,7 +66,7 @@ function isSafeUserMessage(message: string, rawMessage: string): boolean {
   if (!message || message.length > 240) return false
   if (/^Error invoking remote method/iu.test(rawMessage)) return false
   if (/^(?:Error|TypeError|SyntaxError|ReferenceError|RangeError):/iu.test(rawMessage)) return false
-  if (/(?:\bERR_[A-Z0-9_]+|\bE(?:ACCES|EXIST|PERM|NOENT|CONNREFUSED|CONNRESET|PIPE|TIMEDOUT|NOSPC)\b)/u.test(message)) return false
+  if (/(?:\bERR_[A-Z0-9_]+|\bE(?:ACCES|BUSY|TXTBSY|EXIST|PERM|NOENT|CONNREFUSED|CONNRESET|PIPE|TIMEDOUT|NOSPC)\b)/u.test(message)) return false
   if (/(?:[A-Za-z]:\\|\/(?:Users|home|tmp|var|opt)\/|node_modules\/|\.tsx?:\d+|\.js:\d+)/u.test(message)) return false
   if (/(?:traceback|stack trace|exception|ipcmain|rpc|internal server error|failed to invoke|invalid token|api[_-]?key\s*[:=]|authorization\s*[:=])/iu.test(message)) return false
   if (/[{}\r\n]/u.test(message)) return false
@@ -99,6 +99,14 @@ export function resolveAppError(
 
   if (normalized.includes('already exists') || normalized.includes('eexist') || code === 'EEXIST') {
     return friendlyDuplicate(message, operation, options.itemKind)
+  }
+
+  if (
+    code === 'EBUSY' ||
+    code === 'ETXTBSY' ||
+    /\bebusy\b|\betxtbsy\b|resource busy|sharing violation|(?:file|item) is in use|being used by another (?:process|program)/iu.test(message)
+  ) {
+    return getAppError('filesystem.inUse')
   }
 
   if (code === 'EACCES' || code === 'EPERM' || /permission denied|operation not permitted|eacces|eperm/iu.test(message)) {

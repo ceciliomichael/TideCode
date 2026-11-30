@@ -7,7 +7,7 @@ Workspace memory index. Detailed entries live under `details/`. Treat entries as
 - [system-overview.md](details/architecture/system-overview.md) - Metadata required: add name and description frontmatter before using this memory.
 
 ## details/chat
-- [runtime-and-history.md](details/chat/runtime-and-history.md) - Metadata required: add name and description frontmatter before using this memory.
+- [chat-runtime-and-history](details/chat/runtime-and-history.md) - Chat runtime, canonical replay, compaction, and same-turn steering behavior.
 
 ## details/cli
 - [terminal-rendering.md](details/cli/terminal-rendering.md) - Metadata required: add name and description frontmatter before using this memory.

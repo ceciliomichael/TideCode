@@ -3,6 +3,8 @@ import { formatExplicitCodeModeOutput, formatImplicitCodeModeToolResults } from 
 import type { AgentToolExecutionResult } from '../../toolTypes'
 import type { CodeModeExecutor } from '../../codeMode/executor'
 import { getApiInstructions, getExecInstructions } from '../registry/documentation'
+import type { AiToolLanguage } from '../../../../../src/lib/appSettings'
+import { formatToolCall } from '../registry/callSyntax'
 
 const EXEC_INPUT_SCHEMA = {
   type: 'object',
@@ -11,7 +13,7 @@ const EXEC_INPUT_SCHEMA = {
     code: {
       type: 'string',
       minLength: 1,
-      description: 'Must be valid JavaScript after JSON decoding. Any non-JavaScript syntax in the executable program will fail to parse before any tools run. Executed in an isolated V8 runtime, with host access through documented tools.* APIs. Pass literal multiline source and replacement text as payloads; string data can contain any language.',
+      description: 'Must be valid JavaScript after JSON decoding. Static default, named and namespace imports from the built-in "tools" module are supported; tools and payloads are also supplied automatically. Executed in isolated V8, with host access only through documented tools.* APIs. Other modules are unavailable. Pass literal multiline source and replacement text as payloads; string data can contain any language.',
     },
     payloads: {
       type: 'object',
@@ -31,10 +33,24 @@ interface ExecInput {
 
 const MAX_NESTED_DISPLAY_BODY_CHARS = 64_000
 
-function createExecToolDefinition() {
+function createExecToolDefinition(language: AiToolLanguage) {
+  const schema = language === 'python' ? {
+    ...EXEC_INPUT_SCHEMA,
+    properties: {
+      ...EXEC_INPUT_SCHEMA.properties,
+      code: {
+        ...EXEC_INPUT_SCHEMA.properties.code,
+        description: 'Python program in an isolated WebAssembly interpreter. import tools and from tools import read are supported; tools and payloads are also supplied automatically. Top-level await and return are supported. Call tools with one dictionary argument. Put exact multiline source in the outer exec payloads field next to code and read payloads["key"]. Never pass payloads as a second tools.* argument. After a parse error, correct the program before retrying.',
+      },
+      payloads: {
+        ...EXEC_INPUT_SCHEMA.properties.payloads,
+        description: 'Outer exec field alongside code, never an argument to tools.write/edit/patch. Exact opaque string data, accessed with payloads["key"]. Use for multiline file contents, replacements, patches and documents instead of nesting source in Python triple-quoted strings or f-strings. Extra top-level strings are merged; conflicts and ambiguous aliases reject. Bare payload bindings are unavailable in Python.',
+      },
+    },
+  } : EXEC_INPUT_SCHEMA
   return {
-    description: buildExecDescription(),
-    inputSchema: jsonSchema<ExecInput>(EXEC_INPUT_SCHEMA as unknown as Parameters<typeof jsonSchema>[0]),
+    description: buildExecDescription(language),
+    inputSchema: jsonSchema<ExecInput>(schema as unknown as Parameters<typeof jsonSchema>[0]),
   }
 }
 
@@ -48,18 +64,19 @@ function displayReceipt(body: string | undefined) {
   }
 }
 
-export function buildExecDescription() {
-  const authority = 'The host enforces current workspace and mode permissions. Sandbox restricts paths; Full Access may broaden authorized paths. Neither mode enables imports, Node globals or ambient host authority.'
+export function buildExecDescription(language: AiToolLanguage = 'javascript') {
+  const authority = 'The host enforces current workspace and mode permissions. Sandbox restricts paths; Full Access may broaden authorized paths. Neither mode grants ambient host authority to the exec program.'
   const listing = getApiInstructions('available.list')
   const discovery = getApiInstructions('available.search')
   const getContract = getApiInstructions('available.get')
   return [
-    getExecInstructions(),
+    getExecInstructions(language),
+    'The tools module exists inside TideCode exec. Use it to create and verify the requested files; generated programs should depend on TideCode only when the user requests that integration.',
     authority,
-    'Start with tools.available.list({}) to discover authorized native and connected MCP namespaces. Namespaces are discovery categories, not callable prefixes: native_files tools use names like tools.list. List a namespace and retrieve an exact contract before calling it. Unfiltered search remains MCP-focused.',
-    'tools.available.list({ namespace?: string, page?: number }): Promise<string> // Markdown: authorized native and MCP namespaces at root, exact tool names within a namespace',
-    'tools.available.search({ query?: string, namespace?: string, limit?: number, offset?: number }): Promise<string> // Markdown names-only results with continuation',
-    'tools.available.get({ name: string }): Promise<string> // Markdown contract with typed arguments',
+    'Use tools.available.list({}) to discover unknown native and connected MCP capabilities. For a known native API, retrieve its exact contract directly. Namespaces are discovery categories, not callable prefixes or import names: native_files tools use names like tools.list. Discover MCP capabilities before retrieving their contracts. Unfiltered search remains MCP-focused.',
+    `Discovery: await ${formatToolCall('tools.available.list', { namespace: 'native_files', page: 1 }, language)} returns Markdown names.`,
+    `Search: await ${formatToolCall('tools.available.search', { query: 'capability', namespace: 'native_files', limit: 10, offset: 0 }, language)} returns Markdown names and continuation.`,
+    `Contract: await ${formatToolCall('tools.available.get', { name: 'tools.read' }, language)} returns full Markdown instructions and the argument contract.`,
     listing,
     discovery,
     getContract,
@@ -67,15 +84,15 @@ export function buildExecDescription() {
   ].join('\n\n')
 }
 
-export function createExecToolSchema() {
-  return tool(createExecToolDefinition())
+export function createExecToolSchema(language: AiToolLanguage = 'javascript') {
+  return tool(createExecToolDefinition(language))
 }
 
 export function createExecTool(
   executor: CodeModeExecutor,
 ) {
   return tool({
-    ...createExecToolDefinition(),
+    ...createExecToolDefinition(executor.language),
     execute: async (input, executionOptions): Promise<AgentToolExecutionResult> => {
       const code = input.code
       if (typeof code !== 'string' || code.trim().length === 0) {

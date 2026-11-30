@@ -11,7 +11,7 @@ import {
   type SharedAppSettings,
   type SurfaceAppSettings,
 } from '../../src/lib/appSettingsScopes'
-import { isAppAppearance, isAppLanguage, isFollowUpBehavior } from '../../src/lib/appSettings'
+import { isAiToolLanguage, isAppAppearance, isAppLanguage, isFollowUpBehavior } from '../../src/lib/appSettings'
 import { clampStoredDiffPanelWidth } from '../../src/lib/diffPanelSizing'
 import { clampStoredTerminalPanelHeight } from '../../src/lib/terminalPanelSizing'
 import { isReasoningEffort } from '../../src/lib/reasoningEffort'
@@ -697,6 +697,7 @@ function sanitizeSettings(input: Partial<AppSettings> | null | undefined): AppSe
     gitCommitModelProviderId,
     gitCommitModelLabel,
     gitCommitReasoningEffort,
+    aiToolLanguage: isAiToolLanguage(input?.aiToolLanguage) ? input.aiToolLanguage : DEFAULT_APP_SETTINGS.aiToolLanguage,
     workspaceMemoryEnabled,
     conversationModelPreferences,
     diffPanelWidth,

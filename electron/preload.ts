@@ -1,6 +1,6 @@
 import { ipcRenderer, contextBridge, webUtils } from 'electron'
 import { parseTideCodeLaunchRequest } from '../src/lib/appLaunchRequest'
-import { parseInitialSettingsArg } from './settings/bootstrap'
+import { parseInitialSettings } from './settings/bootstrap'
 import type {
   AppendConversationMessagesInput,
   ApiKeyProviderId,
@@ -160,7 +160,7 @@ const historyApi: TideCodeHistoryApi = {
 }
 
 const settingsApi: TideCodeSettingsApi = {
-  getInitialSettings: () => parseInitialSettingsArg(process.argv),
+  getInitialSettings: () => parseInitialSettings(ipcRenderer.sendSync('settings:getInitialSettings')),
 getSettings: (surface?: AppSettingsSurface) => ipcRenderer.invoke('settings:get', surface),
   onRemoteChange: (listener) => {
     const wrappedListener = (_event: unknown, payload: Parameters<typeof listener>[0]) => listener(payload)

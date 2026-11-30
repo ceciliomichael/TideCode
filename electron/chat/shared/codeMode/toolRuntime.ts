@@ -9,6 +9,7 @@ import { copyBoundaryValue } from './values'
 import { formatAvailableApiSearch, searchAvailableApis } from '../ai/tools/available/search/search'
 import { getAvailableApi } from '../ai/tools/available/get/get'
 import { formatAvailableApiList, listAvailableApis } from '../ai/tools/available/list/list'
+import type { AiToolLanguage } from '../../../../src/lib/appSettings'
 
 const HIDDEN_MODEL_SEMANTIC_KEYS = new Set([
   'active',
@@ -85,6 +86,7 @@ export interface ToolSearchInput {
 }
 
 export interface ToolRuntimeOptions {
+  language?: AiToolLanguage
   obtainedTools: Set<string>
   discoveredMcpTools: Set<string>
   abortSignal: AbortSignal
@@ -323,14 +325,14 @@ export class ToolRuntime {
     for (const item of result.items) {
       if (item.name.startsWith('tools.mcp.')) this.options.discoveredMcpTools.add(item.name)
     }
-    return formatAvailableApiSearch(result, { query, namespace, limit, offset })
+    return formatAvailableApiSearch(result, { query, namespace, limit, offset }, this.options.language)
   }
 
   private list(input: unknown) {
     const raw = input === undefined ? {} : copyBoundaryValue(input, 'Available list input')
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)
       || Object.keys(raw).some((key) => key !== 'page' && key !== 'namespace')) {
-      throw new CodeModeRuntimeError('InvalidToolArguments', 'tools.available.list expects { namespace?: string, page?: number }.')
+      throw new CodeModeRuntimeError('InvalidToolArguments', 'tools.available.list expects one object with optional namespace (string) and page (positive integer).')
     }
     const page = (raw as { page?: unknown }).page ?? 1
     if (!Number.isSafeInteger(page) || Number(page) < 1) {
@@ -346,7 +348,7 @@ export class ToolRuntime {
     for (const item of result.items) {
       if (item.name.startsWith('tools.mcp.')) this.options.discoveredMcpTools.add(item.name)
     }
-    return formatAvailableApiList(result)
+    return formatAvailableApiList(result, this.options.language)
   }
 
   private get(input: unknown): string {
@@ -354,7 +356,7 @@ export class ToolRuntime {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)
       || Object.keys(raw).some((key) => key !== 'name')
       || typeof (raw as Record<string, unknown>).name !== 'string') {
-      throw new CodeModeRuntimeError('InvalidToolArguments', 'tools.available.get requires exactly { name: string }.')
+      throw new CodeModeRuntimeError('InvalidToolArguments', 'tools.available.get requires one object containing only name (string).')
     }
     const name = (raw as { name: string }).name
     const tool = [...this.projectedByPath.values()].find((item) => item.expression === name)
@@ -363,7 +365,7 @@ export class ToolRuntime {
       throw new CodeModeRuntimeError('PermissionDenied', `Discover MCP API ${name} using tools.available.list or tools.available.search before get.`)
     }
     this.options.obtainedTools.add(tool.path.join('.'))
-    return getAvailableApi(tool.entry, tool.expression)
+    return getAvailableApi(tool.entry, tool.expression, this.options.language)
   }
 
   private async mutationKeys(tool: ProjectedTool, input: unknown): Promise<string[]> {

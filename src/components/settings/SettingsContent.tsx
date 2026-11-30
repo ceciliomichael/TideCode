@@ -33,6 +33,7 @@ interface GeneralSettingsViewModel {
   isLoading: boolean
   onUpdateSettings: (input: Partial<AppSettings>) => void
   settings: {
+    aiToolLanguage: AppSettings['aiToolLanguage']
     appearance: AppAppearance
     followUpBehavior: FollowUpBehavior
     language: AppLanguage

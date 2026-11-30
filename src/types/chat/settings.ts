@@ -1,4 +1,4 @@
-import type { AppAppearance, AppLanguage, FollowUpBehavior } from '../../lib/appSettings'
+import type { AiToolLanguage, AppAppearance, AppLanguage, FollowUpBehavior } from '../../lib/appSettings'
 import type { ContextCompactionSettings } from '../../lib/contextCompactionSettings'
 import type { ChatMode } from './conversations'
 import type { ChatProviderId, ReasoningEffort } from './providers'
@@ -32,6 +32,7 @@ export interface ConversationModelPreference extends ConversationModeModelPrefer
 }
 
 export interface AppSettings {
+  aiToolLanguage: AiToolLanguage
   appearance: AppAppearance
   autoDownloadUpdates: boolean
   chatModelId: string

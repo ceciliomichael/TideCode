@@ -3,6 +3,12 @@ import path from 'node:path'
 import { createDocxPreviewDataUrl, isDocxPreviewablePath } from '../../src/lib/docx-preview'
 import { createImagePreviewDataUrl, getImagePreviewMimeType } from '../../src/lib/image-preview'
 import { createPdfPreviewDataUrl, isPdfPreviewablePath } from '../../src/lib/pdf-preview'
+import {
+  copyExplorerDirectory,
+  copyExplorerFile,
+  removeExplorerEntry,
+  retryTransientExplorerOperation,
+} from './explorerFilesystem'
 import { notifyWorkspaceExplorerChange } from './explorerNotifications'
 import {
   isGitignored,
@@ -186,36 +192,13 @@ function shouldLoadGitignoreMatchers(visibility: WorkspaceEntryVisibility) {
 }
 
 async function statIfExists(targetPath: string) {
-  return fs.stat(targetPath).catch((error: unknown) => {
+  return retryTransientExplorerOperation(() => fs.stat(targetPath)).catch((error: unknown) => {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT') {
       return null
     }
     throw error
   })
-}
-
-async function copyDirectoryRecursively(sourcePath: string, targetPath: string) {
-  await fs.mkdir(targetPath, { recursive: true })
-  const entries = await fs.readdir(sourcePath, { withFileTypes: true })
-
-  await Promise.all(entries.map(async (entry) => {
-    if (entry.isSymbolicLink()) {
-      return
-    }
-
-    const sourceEntryPath = path.join(sourcePath, entry.name)
-    const targetEntryPath = path.join(targetPath, entry.name)
-
-    if (entry.isDirectory()) {
-      await copyDirectoryRecursively(sourceEntryPath, targetEntryPath)
-      return
-    }
-
-    if (entry.isFile()) {
-      await fs.copyFile(sourceEntryPath, targetEntryPath)
-    }
-  }))
 }
 
 function isNestedWithinDirectory(parentAbsolutePath: string, targetAbsolutePath: string) {
@@ -269,7 +252,7 @@ export async function listWorkspaceDirectory(input: WorkspaceExplorerListDirecto
   const visibility = input.visibility ?? 'workspace'
   await assertWorkspaceDirectory(workspaceRootPath)
   const target = getSafeWorkspaceTargetPath(workspaceRootPath, input.relativePath)
-  const targetStats = await fs.stat(target.absolutePath).catch((error: unknown) => {
+  const targetStats = await retryTransientExplorerOperation(() => fs.stat(target.absolutePath)).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new Error(`Directory does not exist: ${target.relativePath}`)
     }
@@ -279,7 +262,8 @@ export async function listWorkspaceDirectory(input: WorkspaceExplorerListDirecto
     throw new Error(`Expected a directory: ${target.relativePath}`)
   }
 
-  const directoryEntries = await fs.readdir(target.absolutePath, { withFileTypes: true })
+  const directoryEntries = await retryTransientExplorerOperation(() =>
+    fs.readdir(target.absolutePath, { withFileTypes: true }))
   const gitignoreMatchers = shouldLoadGitignoreMatchers(visibility)
     ? await loadGitignoreMatchers(workspaceRootPath, target.absolutePath)
     : []
@@ -440,7 +424,7 @@ export async function readWorkspaceFile(input: WorkspaceExplorerReadFileInput): 
   const workspaceRootPath = normalizeWorkspacePath(input.workspaceRootPath)
   await assertWorkspaceDirectory(workspaceRootPath)
   const target = getSafeWorkspaceTargetPath(workspaceRootPath, input.relativePath)
-  const targetStats = await fs.stat(target.absolutePath).catch((error: unknown) => {
+  const targetStats = await retryTransientExplorerOperation(() => fs.stat(target.absolutePath)).catch((error: unknown) => {
     if (isMissingFileError(error)) {
       return null
     }
@@ -456,7 +440,7 @@ export async function readWorkspaceFile(input: WorkspaceExplorerReadFileInput): 
   try {
     const binaryProbe = Buffer.alloc(Math.min(targetStats.size, 1024))
     if (binaryProbe.length > 0) {
-      const fileHandle = await fs.open(target.absolutePath, 'r')
+      const fileHandle = await retryTransientExplorerOperation(() => fs.open(target.absolutePath, 'r'))
       try {
         await fileHandle.read(binaryProbe, 0, binaryProbe.length, 0)
       } finally {
@@ -492,7 +476,7 @@ export async function readWorkspaceFile(input: WorkspaceExplorerReadFileInput): 
         }
       }
 
-      const previewBuffer = await fs.readFile(target.absolutePath)
+      const previewBuffer = await retryTransientExplorerOperation(() => fs.readFile(target.absolutePath))
       return {
         content: '',
         isBinary: true,
@@ -530,7 +514,7 @@ export async function readWorkspaceFile(input: WorkspaceExplorerReadFileInput): 
     const bytesToRead = isTruncated ? MAX_TEXT_FILE_BYTES : targetStats.size
     const fileBuffer = Buffer.alloc(bytesToRead)
     if (bytesToRead > 0) {
-      const fileHandle = await fs.open(target.absolutePath, 'r')
+      const fileHandle = await retryTransientExplorerOperation(() => fs.open(target.absolutePath, 'r'))
       try {
         await fileHandle.read(fileBuffer, 0, bytesToRead, 0)
       } finally {
@@ -561,8 +545,8 @@ export async function writeWorkspaceFile(input: WorkspaceExplorerWriteFileInput)
   const workspaceRootPath = normalizeWorkspacePath(input.workspaceRootPath)
   await assertWorkspaceDirectory(workspaceRootPath)
   const target = getSafeWorkspaceTargetPath(workspaceRootPath, input.relativePath)
-  await fs.mkdir(path.dirname(target.absolutePath), { recursive: true })
-  await fs.writeFile(target.absolutePath, input.content, 'utf8')
+  await retryTransientExplorerOperation(() => fs.mkdir(path.dirname(target.absolutePath), { recursive: true }))
+  await retryTransientExplorerOperation(() => fs.writeFile(target.absolutePath, input.content, 'utf8'))
   const writtenStats = await fs.stat(target.absolutePath)
 
   notifyWorkspaceExplorerChange(workspaceRootPath)
@@ -594,11 +578,12 @@ export async function createWorkspaceEntry(
     throw new Error(`Entry already exists: ${target.relativePath}`)
   }
 
-  await fs.mkdir(path.dirname(target.absolutePath), { recursive: true })
+  await retryTransientExplorerOperation(() => fs.mkdir(path.dirname(target.absolutePath), { recursive: true }))
   if (input.isDirectory) {
-    await fs.mkdir(target.absolutePath)
+    await retryTransientExplorerOperation(() => fs.mkdir(target.absolutePath))
   } else {
-    await fs.writeFile(target.absolutePath, '', { encoding: 'utf8', flag: 'wx' })
+    await retryTransientExplorerOperation(() =>
+      fs.writeFile(target.absolutePath, '', { encoding: 'utf8', flag: 'wx' }))
   }
 
   notifyWorkspaceExplorerChange(workspaceRootPath)
@@ -650,8 +635,10 @@ export async function renameWorkspaceEntry(
     throw new Error(`Entry already exists: ${destinationTarget.relativePath}`)
   }
 
-  await fs.mkdir(path.dirname(destinationTarget.absolutePath), { recursive: true })
-  await fs.rename(sourceTarget.absolutePath, destinationTarget.absolutePath)
+  await retryTransientExplorerOperation(() =>
+    fs.mkdir(path.dirname(destinationTarget.absolutePath), { recursive: true }))
+  await retryTransientExplorerOperation(() =>
+    fs.rename(sourceTarget.absolutePath, destinationTarget.absolutePath))
 
   notifyWorkspaceExplorerChange(workspaceRootPath)
 
@@ -712,26 +699,15 @@ export async function deleteWorkspaceEntry(
     throw new Error(`Unsupported entry type: ${target.relativePath}`)
   }
 
-  if (targetStats.isDirectory() && isDisposableDirectory(target.relativePath)) {
-    await fs.rm(target.absolutePath, {
-      force: true,
-      maxRetries: 3,
-      recursive: true,
-      retryDelay: 100,
-    })
-  } else {
-    try {
+  await removeExplorerEntry(
+    target.absolutePath,
+    targetStats.isDirectory(),
+    targetStats.isDirectory() && isDisposableDirectory(target.relativePath),
+    async (itemPath) => {
       const { shell } = await import('electron')
-      await shell.trashItem(target.absolutePath)
-    } catch {
-      await fs.rm(target.absolutePath, {
-        force: true,
-        maxRetries: 3,
-        recursive: targetStats.isDirectory(),
-        retryDelay: 100,
-      })
-    }
-  }
+      await shell.trashItem(itemPath)
+    },
+  )
 
   notifyWorkspaceExplorerChange(workspaceRootPath)
 
@@ -805,16 +781,13 @@ export async function transferWorkspaceEntry(
 
   if (input.mode === 'copy') {
     if (sourceStats.isDirectory()) {
-      await fs.cp(sourceTarget.absolutePath, destinationTarget.absolutePath, {
-        errorOnExist: true,
-        force: false,
-        recursive: true,
-      })
+      await copyExplorerDirectory(sourceTarget.absolutePath, destinationTarget.absolutePath)
     } else {
-      await fs.copyFile(sourceTarget.absolutePath, destinationTarget.absolutePath)
+      await copyExplorerFile(sourceTarget.absolutePath, destinationTarget.absolutePath)
     }
   } else {
-    await fs.rename(sourceTarget.absolutePath, destinationTarget.absolutePath)
+    await retryTransientExplorerOperation(() =>
+      fs.rename(sourceTarget.absolutePath, destinationTarget.absolutePath))
   }
 
   notifyWorkspaceExplorerChange(workspaceRootPath)
@@ -868,9 +841,9 @@ export async function importWorkspaceEntry(input: {
   )
 
   if (sourceStats.isDirectory()) {
-    await copyDirectoryRecursively(sourcePath, destinationTarget.absolutePath)
+    await copyExplorerDirectory(sourcePath, destinationTarget.absolutePath)
   } else {
-    await fs.copyFile(sourcePath, destinationTarget.absolutePath)
+    await copyExplorerFile(sourcePath, destinationTarget.absolutePath)
   }
 
   notifyWorkspaceExplorerChange(workspaceRootPath)

@@ -481,6 +481,113 @@ test('exec writes exact payload content without direct provider mutation tools',
   await bundle.codeModeExecutor.dispose()
 }))
 
+test('Python exec runs its documented example and real write, read, edit and patch APIs', async () => withWorkspace(async (workspaceRootPath) => {
+  await fs.mkdir(path.join(workspaceRootPath, 'src'))
+  await fs.writeFile(path.join(workspaceRootPath, 'src/example.ts'), 'const offset = 6\n')
+  const bundle = await createAgentToolBundle({ workspaceRootPath }, { chatMode: 'agent', language: 'python' })
+  try {
+    const { getExecInstructions } = await import('../../electron/chat/shared/ai/registry/documentation')
+    const exampleText = getExecInstructions('python').match(/```json\r?\n([\s\S]*?)\r?\n```/u)?.[1]
+    assert.ok(exampleText)
+    const example = JSON.parse(exampleText)
+    example.code = 'await tools.available.get({"name": "tools.edit"})\n' + example.code
+    const api = bundle.tools.exec as { execute: (input: unknown, options: unknown) => Promise<{ status: string; body?: string }> }
+    const edited = await api.execute(example, { messages: [], toolCallId: 'python-example' })
+    assert.equal(edited.status, 'success', edited.body)
+    assert.equal(await fs.readFile(path.join(workspaceRootPath, 'src/example.ts'), 'utf8'), 'const offset = 8\n')
+
+    const exact = 'const text = `literal ${value}`;\r\n""" Unicode: café 日本語 \\folder\r\n'
+    const written = await execute(bundle, 'await tools.available.get({"name": "tools.write"})\nreturn await tools.write({"path": "exact.txt", "content": payloads["text"]})', { text: exact })
+    assert.equal(written.status, 'success', written.body)
+    assert.equal(await fs.readFile(path.join(workspaceRootPath, 'exact.txt'), 'utf8'), exact)
+    assert.equal(written.semantics?.tool_calls?.at(-1)?.name, 'write')
+    const read = await execute(bundle, 'await tools.available.get({"name": "tools.read"})\nreturn await tools.read({"path": "exact.txt"})')
+    assert.equal(read.status, 'success', read.body)
+    assert.match(read.body ?? '', /日本語/u)
+    const patched = await execute(bundle, 'await tools.available.get({"name": "tools.patch"})\nreturn await tools.patch({"patch": payloads["patch"]})', {
+      patch: '*** Begin Patch\n*** Update File: src/example.ts\n@@\n-const offset = 8\n+const offset = 9\n*** End Patch',
+    })
+    assert.equal(patched.status, 'success', patched.body)
+    assert.equal(await fs.readFile(path.join(workspaceRootPath, 'src/example.ts'), 'utf8'), 'const offset = 9\n')
+    const invalid = await execute(bundle, 'return await tools.read({"path": "exact.txt", "invented": True})')
+    assert.equal(invalid.status, 'error')
+    assert.match(invalid.body ?? '', /Invalid arguments/u)
+  } finally {
+    await bundle.codeModeExecutor.dispose()
+  }
+}))
+
+test('Python Plan Mode creates plans and rejects terminal execution and source mutations', async () => withWorkspace(async (workspaceRootPath) => {
+  const bundle = await createAgentToolBundle({ workspaceRootPath }, { chatMode: 'plan', language: 'python' })
+  try {
+    const created = await execute(bundle, 'await tools.available.get({"name": "tools.plan.create"})\nreturn await tools.plan.create({"content": payloads["plan"], "title": "Python plan"})', { plan: '# Goal\n\nImplement the requested change.\n' })
+    assert.equal(created.status, 'success', created.body)
+    for (const program of [
+      'return await tools.terminal.execute({"command": "whoami"})',
+      'return await tools.write({"path": "forbidden.txt", "content": "blocked"})',
+      'await tools.available.get({"name": "tools.patch"})\nreturn await tools.patch({"patch": payloads["patch"]})',
+    ]) {
+      const blocked = await execute(bundle, program, { patch: '*** Begin Patch\n*** Add File: forbidden.txt\n+blocked\n*** End Patch' })
+      assert.equal(blocked.status, 'error', blocked.body)
+    }
+    await assert.rejects(fs.access(path.join(workspaceRootPath, 'forbidden.txt')))
+  } finally {
+    await bundle.codeModeExecutor.dispose()
+  }
+}))
+
+test('Python exec rejects misplaced payload syntax and writes exact source after the corrected retry', async () => withWorkspace(async (workspaceRootPath) => {
+  const bundle = await createAgentToolBundle({ workspaceRootPath }, { chatMode: 'agent', language: 'python' })
+  try {
+    const invalid = await execute(bundle, 'return await tools.write({"path": "program.py", "content": payloads["source"]}, {"payloads": {"source": """print("example")\n"""})')
+    assert.equal(invalid.status, 'error')
+    assert.match(invalid.body ?? '', /No tools ran/u)
+    assert.match(invalid.body ?? '', /outer exec JSON/u)
+    await assert.rejects(fs.access(path.join(workspaceRootPath, 'program.py')))
+
+    const source = '"""A source document.\nKeep this line unindented.\n"""\n\nprint("example")\n'
+    const corrected = await execute(bundle, 'await tools.available.get({"name": "tools.write"})\nreturn await tools.write({"path": "program.py", "content": payloads["source"]})', { source })
+    assert.equal(corrected.status, 'success', corrected.body)
+    assert.equal(await fs.readFile(path.join(workspaceRootPath, 'program.py'), 'utf8'), source)
+
+    const inline = await execute(bundle, 'return await tools.write({"path": "literal.txt", "content": """first\nsecond\n    third\n"""})')
+    assert.equal(inline.status, 'success', inline.body)
+    assert.equal(await fs.readFile(path.join(workspaceRootPath, 'literal.txt'), 'utf8'), 'first\nsecond\n    third\n')
+  } finally {
+    await bundle.codeModeExecutor.dispose()
+  }
+}))
+
+test('imported tools perform real writes and reads in both languages and remain restricted in Plan Mode', async () => withWorkspace(async (workspaceRootPath) => {
+  const content = '"""Exact source.\nUnindented text.\n"""\nprint("verified")\n'
+  for (const language of ['python', 'javascript'] as const) {
+    const bundle = await createAgentToolBundle({ workspaceRootPath }, { chatMode: 'agent', language })
+    try {
+      const program = language === 'python'
+        ? 'import tools\nfrom tools import write, read\nfrom tools.available import get\nawait get({"name": "tools.write"})\nawait get({"name": "tools.read"})\nawait write({"path": "imported.py", "content": payloads["source"]})\nreturn await read({"path": "imported.py"})'
+        : 'import tools from "tools";\nimport { write, read, available } from "tools";\nawait available.get({name:"tools.write"});\nawait available.get({name:"tools.read"});\nawait write({path:"imported.py", content:payloads.source});\nreturn await read({path:"imported.py"});'
+      const result = await execute(bundle, program, { source: content })
+      assert.equal(result.status, 'success', result.body)
+      assert.equal(await fs.readFile(path.join(workspaceRootPath, 'imported.py'), 'utf8'), content)
+      assert.match(result.body ?? '', /Unindented text/u)
+      assert.deepEqual(result.semantics?.tool_calls?.filter((call) => ['write', 'read'].includes(call.name)).map((call) => call.name), ['write', 'read'])
+    } finally {
+      await bundle.codeModeExecutor.dispose()
+    }
+    const plan = await createAgentToolBundle({ workspaceRootPath }, { chatMode: 'plan', language })
+    try {
+      const program = language === 'python'
+        ? 'from tools import write\nreturn await write({"path": "forbidden.txt", "content": "blocked"})'
+        : 'import { write } from "tools";\nreturn await write({path:"forbidden.txt",content:"blocked"});'
+      const denied = await execute(plan, program)
+      assert.equal(denied.status, 'error')
+      await assert.rejects(fs.access(path.join(workspaceRootPath, 'forbidden.txt')))
+    } finally {
+      await plan.codeModeExecutor.dispose()
+    }
+  }
+}))
+
 test('Plan Mode exposes plan.create and blocks terminal and ordinary workspace writes', async () => withWorkspace(async (workspaceRootPath) => {
   const bundle = await createAgentToolBundle({ workspaceRootPath }, { chatMode: 'plan' })
   assert.deepEqual(Object.keys(bundle.tools), ['exec'])

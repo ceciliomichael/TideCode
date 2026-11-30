@@ -15,6 +15,17 @@ export const FOLLOW_UP_BEHAVIOR_OPTIONS = [
   { value: 'steer', label: 'Steer' },
 ] as const
 
+export const AI_TOOL_LANGUAGE_OPTIONS = [
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'python', label: 'Python' },
+] as const
+
+export type AiToolLanguage = (typeof AI_TOOL_LANGUAGE_OPTIONS)[number]['value']
+
+export function isAiToolLanguage(value: unknown): value is AiToolLanguage {
+  return value === 'javascript' || value === 'python'
+}
+
 export type AppLanguageOption = (typeof APP_LANGUAGE_OPTIONS)[number]
 export type AppLanguage = AppLanguageOption['value']
 export type AppAppearanceOption = (typeof APP_APPEARANCE_OPTIONS)[number]

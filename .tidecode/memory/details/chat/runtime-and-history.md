@@ -1,3 +1,8 @@
+---
+name: chat-runtime-and-history
+description: Chat runtime, canonical replay, compaction, and same-turn steering behavior.
+---
+
 # TideCode Chat Runtime and Long-Running Work
 
 ## User-visible flow
@@ -28,6 +33,12 @@ The renderer listens to `chat:stream:event` and updates streaming state, message
 16. Terminate all background terminal sessions owned by the turn.
 
 History writes are queued per turn and failures are logged without replacing the user-visible stream result. This keeps chat usable while making persistence best-effort at individual write points, with explicit terminal records when the runtime itself fails.
+
+## Same-turn steering
+
+- Steer messages are consumed at completed tool boundaries within the active run; they do not start a separate run.
+- Each consumed steer carries hidden model context that frames it as additional guidance, then directs the model to resume unfinished work from the original request.
+- An explicit user redirect or cancellation takes precedence. The visible steer text remains unchanged.
 
 ## Provider separation
 

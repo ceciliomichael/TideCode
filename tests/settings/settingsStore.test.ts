@@ -79,6 +79,19 @@ test('writeJsonFileAtomic replaces an existing file without leaving a partial wr
   }
 })
 
+test('AI tool language persists as a shared preference', async () => {
+  await withSettingsHome(async ({ configDirectoryPath }) => {
+    await fs.writeFile(path.join(configDirectoryPath, 'settings.json'), JSON.stringify({ aiToolLanguage: 'python' }))
+    const { getStoredSettings, updateStoredSettings } = await import('../../electron/settings/store')
+    assert.equal((await getStoredSettings('desktop')).aiToolLanguage, 'python')
+    assert.equal((await getStoredSettings('web')).aiToolLanguage, 'python')
+    await updateStoredSettings({ aiToolLanguage: 'javascript' }, 'desktop')
+    assert.equal((await getStoredSettings('cli')).aiToolLanguage, 'javascript')
+    const saved = JSON.parse(await fs.readFile(path.join(configDirectoryPath, 'settings.json'), 'utf8'))
+    assert.equal(saved.aiToolLanguage, 'javascript')
+  })
+})
+
 test('legacy settings migrate into independent desktop, web, and cli surface files', async () => {
   await withSettingsHome(async ({ configDirectoryPath }) => {
     const legacySettings = buildLegacySettings()

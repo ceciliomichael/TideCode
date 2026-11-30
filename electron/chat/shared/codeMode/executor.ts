@@ -5,8 +5,10 @@ import type { AgentToolRegistry } from '../tools/registry'
 import type { CodeModeExecutionLimits, CodeModeExecutionResult } from './types'
 import { executeCodeMode } from './v8/engine'
 import type { ToolDiscoveryState } from '../ai/registry/sessionDiscovery'
+import type { AiToolLanguage } from '../../../../src/lib/appSettings'
 
 export class CodeModeExecutor {
+  public readonly language: AiToolLanguage
   private readonly activeExecutions = new Set<AbortController>()
   private readonly workspaceRootPath: string
   private readonly discoveryState: ToolDiscoveryState
@@ -15,11 +17,13 @@ export class CodeModeExecutor {
     private readonly registry: AgentToolRegistry,
     _preloadedToolNames?: readonly string[],
     options: {
+      language?: AiToolLanguage
       terminalExecutionMode?: AppTerminalExecutionMode
       workspaceRootPath?: string
       discoveryState?: ToolDiscoveryState
     } = {},
   ) {
+    this.language = options.language ?? 'javascript'
     this.workspaceRootPath = path.resolve(options.workspaceRootPath ?? process.cwd())
     this.discoveryState = options.discoveryState ?? { obtainedTools: new Set(), discoveredMcpTools: new Set() }
   }
@@ -42,6 +46,7 @@ export class CodeModeExecutor {
     this.activeExecutions.add(controller)
     try {
       return await executeCodeMode({
+        language: this.language,
         abortSignal: controller.signal,
         allowedToolNames: options.allowedToolNames,
         executionId: randomUUID(),
