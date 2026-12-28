@@ -7,7 +7,7 @@ const { registerHooks } = require('node:module')
 registerHooks({ resolve(specifier, context, next) {
   return next(specifier.startsWith('.') && !path.extname(specifier) ? specifier + '.ts' : specifier, context)
 } })
-const { chooseMention, mentionTrigger, nativeDraftEdit, messageWithFilePaths } = require('../src/shared/composerMentions.ts')
+const { chooseMention, mentionTrigger, nativeDraftEdit, messageWithFilePaths, insertAttachmentMentions } = require('../src/shared/composerMentions.ts')
 const { createMentionFileFinder } = require('../electron/projects/projectMentionFiles.ts')
 const plain = text => ({ text, mentions: [] })
 
@@ -72,4 +72,22 @@ test('lookup ranks real filenames (including images), excludes generated or link
   await assert.rejects(find(root,'/absolute',signal))
   await assert.rejects(find(root,'C:\\outside\\file',signal))
   assert.ok((await find(root,'',signal)).entries.length <= 8)
+})
+
+test('attachment aliases serialize once, preserve UTF-16 ranges, and safely share file mention labels', () => {
+  const prefix = '📎 review'
+  const placed = insertAttachmentMentions(plain(prefix + ' after'), prefix.length, ['@attachments/cat.png','@attachments/dog.png'])
+  assert.equal(placed.draft.text, prefix + ' @cat.png @dog.png after')
+  assert.equal(messageWithFilePaths(placed.draft), prefix + ' @attachments/cat.png @attachments/dog.png after')
+  assert.equal(placed.draft.mentions.every(item => placed.draft.text.slice(item.start,item.end)===item.label),true)
+  assert.equal(placed.draft.text.slice(placed.caret),'after')
+  const workspace = chooseMention(plain('😄 @ca'),3,6,'src/cat.png').draft
+  const both = insertAttachmentMentions(workspace, workspace.text.length, ['@attachments/cat.png']).draft
+  assert.deepEqual(both.mentions.map(item=>item.label),['@src/cat.png','@attachments/cat.png'])
+  assert.equal(messageWithFilePaths(both),'😄 @src/cat.png @attachments/cat.png ')
+  assert.equal(both.mentions.every(item=>both.text.slice(item.start,item.end)===item.label),true)
+  // A clicked caret inside a bound token must not split its stored reference.
+  const inserted = insertAttachmentMentions(both,both.mentions[0].start+2,['@attachments/test.png']).draft
+  assert.equal(messageWithFilePaths(inserted),'😄 @src/cat.png @attachments/test.png @attachments/cat.png ')
+  assert.equal(inserted.mentions.every(item=>inserted.text.slice(item.start,item.end)===item.label),true)
 })

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { ComposerDraft } from '../../../src/shared/composerMentions.ts'
 import type { Stats } from 'node:fs'
 import { chmod, link, lstat, mkdir, mkdtemp, open, opendir, realpath, rmdir, unlink, utimes } from 'node:fs/promises'
 import path from 'node:path'
@@ -13,11 +14,11 @@ export type SnapshotEntry = {
 }
 export type Snapshot = SnapshotEntry[]
 export interface RollbackOperation { path: string; before: Snapshot; after: Snapshot }
-export interface RollbackChange { path: string; original: Snapshot; reverted: Snapshot }
+export interface RollbackChange { path: string; original: Snapshot; reverted: Snapshot; redoTarget?: Snapshot; undoDisplace?: boolean; redoSource?: Snapshot; redoPrepared?: true }
 export interface RollbackSession {
   id: string; threadId: string; turnId: string; tailId: string; projectId: string
   root: string | null; changes: RollbackChange[]
-  state: 'undoing' | 'preview' | 'redoing' | 'blocked'; inflight: string | null; ownerPid?: number
+  state: 'undoing' | 'preview' | 'redoing' | 'blocked'; inflight: string | null; ownerPid?: number; draft?: ComposerDraft
 }
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
@@ -95,8 +96,22 @@ function sameContent(a:Snapshot,b:Snapshot){
 }
 const subtree = (entries: Snapshot, target: string) => entries.filter(entry => within(entry.path,target))
 
-/** Preflight the entire chain in reverse, then collapse it to one exact change
- * per disjoint root. No filesystem operation happens during planning. */
+/** Snapshot live roots, then reverse the selected thread's exact before
+ * snapshots. Newer work is intentionally displaced by explicit Revert, never
+ * by an automatic recovery or an unjournaled overwrite. */
+function validateTopology(relative:string, snapshot:Snapshot) {
+  if(!snapshot.length)return
+  const entries=new Map(snapshot.map(entry=>[key(entry.path),entry]))
+  if(entries.size!==snapshot.length||!entries.has(key(relative)))throw conflict(relative)
+  for(const entry of snapshot) {
+    checked(entry.path)
+    if(!within(entry.path,relative))throw conflict(relative)
+    if(key(entry.path)!==key(relative)){
+      const parent=entry.path.slice(0,entry.path.lastIndexOf('/'))
+      if(entries.get(key(parent))?.kind!=='directory')throw conflict(relative)
+    }
+  }
+}
 export async function planRollback(root: string, operations: RollbackOperation[]): Promise<RollbackChange[]> {
   if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+op.before.length+op.after.length,0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   const roots: string[] = []
@@ -112,13 +127,33 @@ export async function planRollback(root: string, operations: RollbackOperation[]
     const snapshot = await captureSnapshot(root,relative)
     originals.set(relative,snapshot); state.push(...snapshot)
   }
+  const displaced = new Set<string>()
   for (const op of [...operations].reverse()) {
-    if (!sameSnapshot(subtree(state,op.path),op.after)) throw conflict(op.path)
+    validateTopology(op.path,op.before);validateTopology(op.path,op.after)
+    if (!sameSnapshot(subtree(state,op.path),op.after)) {
+      const affected=roots.find(relative=>within(op.path,relative))
+      if(affected)displaced.add(affected)
+    }
     state = [...state.filter(entry => !within(entry.path, op.path)), ...op.before]
   }
-  const changes = roots.map(relative => ({path:relative,original:originals.get(relative)!,reverted:subtree(state,relative)}))
-  const result = changes.filter(change=>!sameSnapshot(change.original,change.reverted))
-  if (Buffer.byteLength(JSON.stringify(result)) > maxBytes || result.reduce((n,c)=>n+c.original.length+c.reverted.length,0)>maxEntries)
+  // A chat's redo restores its own historical after-snapshot, not whichever
+  // version happened to exist on disk when its Revert was requested.
+  let historicalAfter=state
+  for(const op of operations) historicalAfter=[...historicalAfter.filter(entry=>!within(entry.path,op.path)),...op.after]
+  const changes:RollbackChange[] = roots.map(relative => {
+    const original=originals.get(relative)!,reverted=subtree(state,relative),after=subtree(historicalAfter,relative)
+    return {path:relative,original,reverted,...(!sameSnapshot(original,after)?{redoTarget:after}:{}),...(displaced.has(relative)?{undoDisplace:true}:{})}
+  })
+  const result = changes.filter(change=>!sameSnapshot(change.original,change.reverted)||!sameSnapshot(change.redoTarget??change.original,change.reverted))
+  for(const change of result){
+    validateTopology(change.path,change.reverted)
+    validateTopology(change.path,change.redoTarget??change.original)
+    if(change.reverted.length||change.redoTarget?.length){
+      const parent=await inspectProjectTarget(root,checked(change.path).slice(0,-1))
+      if(!parent.info.isDirectory())throw conflict(change.path)
+    }
+  }
+  if (Buffer.byteLength(JSON.stringify(result)) > maxBytes || result.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0),0)>maxEntries)
     throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   return result
 }
@@ -178,19 +213,80 @@ async function publishAbsent(root: string, relative: string, desired: Snapshot) 
   }
 }
 
+/** Capture the exact current state of every affected root before an explicit
+ * redo. Persist this plan atomically before touching any of those roots.
+ * Only this user-authorized redo may displace newer workspace entries. */
+export async function planRedo(session: RollbackSession): Promise<RollbackChange[]> {
+  if(session.state!=='preview'||session.inflight!==null)throw new WorkspaceAccessError('The revert preview is not ready.')
+  if(!session.root)return []
+  const changes: RollbackChange[]=[]
+  for(const change of session.changes) {
+    const redoSource=await captureSnapshot(session.root,change.path)
+    changes.push({...change,redoPrepared:true,...(!sameSnapshot(redoSource,change.reverted)?{redoSource}:{})})
+  }
+  if(Buffer.byteLength(JSON.stringify(changes))>maxBytes || changes.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0)+(c.redoSource?.length??0),0)>maxEntries)
+    throw new WorkspaceAccessError('Redo snapshot exceeds its backup limit.')
+  return changes
+}
+
 export async function verifyRollback(root: string, changes: RollbackChange[], reverted: boolean) {
   for (const change of changes) {
-    if (!sameSnapshot(await captureSnapshot(root,change.path),reverted?change.reverted:change.original)) throw conflict(change.path)
+    if (!sameSnapshot(await captureSnapshot(root,change.path),reverted?change.reverted:change.redoTarget??change.original)) throw conflict(change.path)
   }
 }
 
-/** Each effect is journaled by the caller before publication. Recycle never
- * permanently deletes. A failed insertion retains recoverable original bytes. */
-async function applyChange(root: string, change: RollbackChange, current: Snapshot, desired: Snapshot, recycle: (target:string)=>Promise<void>) {
+/** Ordinary snapshot checkout removes a verified, already journaled entry
+ * from the workspace. It is not a user Delete or Recycle Bin operation. Stage
+ * first on the same volume; only clean exact known staged entries, never a
+ * recursive path or an unverified file. A failed cleanup leaves a backup. */
+async function withdrawJournaledEntry(root:string,change:RollbackChange,current:Snapshot) {
+  const parts=checked(change.path)
+  const target=await inspectProjectTarget(root,parts)
+  const parent=await inspectProjectTarget(root,parts.slice(0,-1))
+  const stage=await mkdtemp(path.join(parent.target,'.tidecode-save-rollback-'))
+  const stageIdentity=await lstat(stage), material=path.join(stage,'entry')
+  const reveal=hideActiveSaveStage(stage)
+  try {
+    if(!sameSnapshot(await captureSnapshot(root,change.path),current))throw conflict(change.path)
+    const latest=await inspectProjectTarget(root,parts)
+    if(!sameEntry(target.info,latest.info)||!sameEntry(parent.info,(await inspectProjectTarget(root,parts.slice(0,-1))).info)||
+        !sameEntry(stageIdentity,await lstat(stage)))throw conflict(change.path)
+    if(latest.info.isDirectory()) await moveDirectoryWithoutReplacing(latest.target,material)
+    else {
+      await link(latest.target,material)
+      if(!sameEntry(latest.info,await lstat(material))||!sameEntry(latest.info,await lstat(latest.target)))throw conflict(change.path)
+      await unlink(latest.target)
+    }
+    const rootEntry=current.find(entry=>key(entry.path)===key(change.path))!
+    const expected=current.map(entry=>({...entry,path:'entry'+entry.path.slice(rootEntry.path.length)}))
+    const staged=await captureSnapshot(stage,'entry')
+    // A racing write or move must leave the unexpected staged entry intact.
+    if(!sameSnapshot(staged,expected))throw conflict(change.path)
+    const identities=new Map<string,Stats>()
+    for(const entry of staged) identities.set(entry.path,await lstat(path.join(stage,...entry.path.split('/'))))
+    for(const entry of [...staged].sort((a,b)=>b.path.split('/').length-a.path.split('/').length)){
+      try {
+        if(!sameEntry(stageIdentity,await lstat(stage)))break
+        const filename=path.join(stage,...entry.path.split('/'))
+        const info=await lstat(filename)
+        if(!sameEntry(identities.get(entry.path)!,info)||info.isSymbolicLink())continue
+        if(entry.kind==='directory'){if(info.isDirectory())await rmdir(filename)}
+        else if(info.isFile()&&sameSnapshot(await captureSnapshot(stage,entry.path),[entry]))await unlink(filename)
+      }catch{ /* Leave a recoverable staged copy instead of deleting unknown content. */ }
+    }
+  }finally{
+    if(await lstat(stage).then(info=>sameEntry(info,stageIdentity),()=>false))await rmdir(stage).catch(()=>undefined)
+    reveal()
+  }
+}
+
+/** Each effect is journaled before publication. Only conflicting newer work
+ * uses the Recycle Bin; ordinary backed-up entries use snapshot checkout. */
+async function applyChange(root: string, change: RollbackChange, current: Snapshot, desired: Snapshot, recycle: (target:string)=>Promise<void>, displace=false) {
   if (sameSnapshot(current,desired)) return
   const now=await captureSnapshot(root,change.path)
   if (!sameSnapshot(now,current)) throw conflict(change.path)
-  if(current.length===1 && desired.length===1 && current[0].kind==='file' && desired[0].kind==='file' && current[0].path===desired[0].path) {
+  if(!displace && current.length===1 && desired.length===1 && current[0].kind==='file' && desired[0].kind==='file' && current[0].path===desired[0].path) {
     const before=Buffer.from(current[0].bytes!,'base64'), after=Buffer.from(desired[0].bytes!,'base64')
     let text=true
     try { decodeProjectText(before); decodeProjectText(after) } catch { text=false }
@@ -207,10 +303,12 @@ async function applyChange(root: string, change: RollbackChange, current: Snapsh
     }
   }
   if(current.length) {
-    const entry=current.find(e=>key(e.path)===key(change.path))!
-    const captured=entry.kind==='directory'?await captureProjectFolder(root,entry.path):await captureProjectFile(root,entry.path)
-    if(!sameSnapshot(await captureSnapshot(root,change.path),current)) throw conflict(change.path)
-    await recycleProjectEntry(root,captured,recycle)
+    if(displace){
+      const entry=current.find(e=>key(e.path)===key(change.path))!
+      const captured=entry.kind==='directory'?await captureProjectFolder(root,entry.path):await captureProjectFile(root,entry.path)
+      if(!sameSnapshot(await captureSnapshot(root,change.path),current)) throw conflict(change.path)
+      await recycleProjectEntry(root,captured,recycle)
+    }else await withdrawJournaledEntry(root,change,current)
     if((await captureSnapshot(root,change.path)).length) throw conflict(change.path)
   }
   if(desired.length) await publishAbsent(root,change.path,desired)
@@ -226,15 +324,20 @@ export async function executeRollback(session: RollbackSession, redo: boolean, r
   const planned: {change:RollbackChange;current:Snapshot;desired:Snapshot}[]=[]
   for(const change of ordered) {
     const current=await captureSnapshot(root,change.path)
-    const from=redo?change.reverted:change.original, desired=redo?change.original:change.reverted
-    if(!sameSnapshot(current,from) && !(recover && (sameSnapshot(current,desired) || (allowAbsent && (sameContent(current,from)||sameContent(current,desired)||(!current.length && session.inflight===change.path)))))) throw conflict(change.path)
+    const from=redo?(change.redoSource??change.reverted):change.original
+    // Automatic recovery of interrupted undo restores actual pre-undo bytes.
+    // Explicit redo (including restart midway through a journaled redo) uses
+    // this chat's historical after snapshot instead.
+    const desired=redo?((!recover||change.redoPrepared)?change.redoTarget??change.original:change.original):change.reverted
+    const journaledMidpoint=redo&&(session.state==='redoing'||session.state==='undoing')&&session.inflight===change.path&&!current.length
+    if(!sameSnapshot(current,from) && !(recover && (sameSnapshot(current,desired) || journaledMidpoint || (allowAbsent && (sameContent(current,from)||sameContent(current,desired)||(!current.length && session.inflight===change.path)))))) throw conflict(change.path)
     planned.push({change,current,desired})
   }
   const state=redo?'redoing':'undoing'
   for(const {change,current,desired} of planned) {
     if(sameSnapshot(current,desired)) continue
     await mark(state,change.path)
-    await applyChange(root,change,current,desired,recycle)
+    await applyChange(root,change,current,desired,recycle,redo?(change.redoSource!==undefined&&!sameSnapshot(change.redoSource,change.reverted)):!!change.undoDisplace)
     if(!sameSnapshot(await captureSnapshot(root,change.path),desired)) throw conflict(change.path)
     await mark(state,null)
   }

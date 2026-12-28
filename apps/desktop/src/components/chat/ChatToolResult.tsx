@@ -1,6 +1,7 @@
 import { DiffViewer } from '../ui/components/diff-viewer/DiffViewer'
 import type { PreviewFileDiff } from './FileDiffPreview'
 import styles from './ChatActivity.module.css'
+import type { DiscoveryReceiptEntry } from '../../shared/ai'
 
 export type DeletedFile =
   | { kind: 'text'; path: string; before: string; removedLines: number }
@@ -11,9 +12,10 @@ export function deletedFileDiff(file: Extract<DeletedFile, { kind: 'text' }>): P
 }
 
 export type ToolResult =
-  | { kind: 'discovery'; entries: {name:string;description:string}[] }
-  | { kind: 'list'; path: string; entries: string[] }
+  | { kind: 'discovery'; entries: DiscoveryReceiptEntry[] }
+  | { kind: 'list'; path: string; entries: string[]; limited?: boolean }
   | { kind: 'read'; path: string; startLine: number; endLine: number; text: string }
+  | { kind: 'image'; path: string; mediaType: string; width?: number; height?: number; byteLength: number }
   | { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] }
   | { kind: 'diff'; summary: string; file: PreviewFileDiff; addedLines: number; removedLines: number }
   | ({ kind: 'delete'; summary: string; path: string } &
@@ -35,14 +37,21 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
     </div>
   }
   if (result.kind === 'discovery') return <div className={styles.result}>
-    {result.entries.length ? <ul aria-label="Tool discovery results">{result.entries.map(entry=><li key={entry.name}><code>{entry.name}</code><span>{entry.description}</span></li>)}</ul> : <p>No matching tools</p>}
+    {result.entries.length ? <ul className={styles.discoveryListing} aria-label="Tool discovery results">{result.entries.map(entry=><li key={entry.name}>
+      <code>{entry.name}</code>
+      {entry.parameters ? <ul aria-label={entry.name + ' parameters'}>{Object.entries(entry.parameters).map(([name,type])=><li key={name}><code>{name}: {type}</code></li>)}</ul> : <p>Parameters not recorded.</p>}
+    </li>)}</ul> : <p>No matching tools</p>}
   </div>
 
-  if (result.kind === 'list') return <ul className={styles.directoryListing} role="list" aria-label="Directory contents">
+  if (result.kind === 'list') return result.entries.length ? <ul className={styles.directoryListing} role="list" aria-label="Directory contents">
     {result.entries.map(entry => <li key={entry}>{entry}</li>)}
-  </ul>
+  </ul> : <div className={styles.result}><p>{result.limited ? 'No entries returned.' : 'Directory is empty.'}</p></div>
 
   if (result.kind === 'read') return <div className={styles.result}><pre>{result.text}</pre></div>
+  if (result.kind === 'image') return <div className={styles.result} aria-label="Image read result">
+    <code>{result.path}</code>
+    <p>Image read · {result.mediaType.replace('image/', '').toUpperCase()}{result.width && result.height ? ' · '+result.width+' × '+result.height : ''} · {Math.max(1,Math.round(result.byteLength/1024))} KB</p>
+  </div>
 
   if (result.kind === 'delete') {
     const files = result.folder ? result.entries : [result.file]

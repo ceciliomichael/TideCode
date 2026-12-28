@@ -1,8 +1,9 @@
+import { attachmentName, isAttachmentAlias } from './chatAttachments.ts'
 import { messageWithFilePaths, type ComposerDraft, type FileMention } from '../../src/shared/composerMentions.ts'
 
 // IPC input is untrusted. Record only actual bound ranges whose label and
 // canonical project-relative path agree with the exact sent text.
-export function validateChatDraft(input: unknown, sent: string): ComposerDraft | undefined {
+export function validateChatDraft(input: unknown, sent?: string): ComposerDraft | undefined {
   if (input === undefined) return undefined
   const invalid = () => new Error('Invalid chat draft references.')
   if (!input || typeof input !== 'object') throw invalid()
@@ -19,13 +20,17 @@ export function validateChatDraft(input: unknown, sent: string): ComposerDraft |
         mention.path.split('/').some(segment => !segment || segment === '.' || segment === '..') ||
         mention.kind !== 'file' && mention.kind !== 'directory' ||
         typeof mention.label !== 'string' || text.slice(mention.start, mention.end) !== mention.label ||
-        mention.label !== '@' + mention.path && mention.label !== '@' + mention.path.slice(mention.path.lastIndexOf('/') + 1)) throw invalid()
+        (isAttachmentAlias(mention.path) ? mention.label !== mention.path : mention.label !== '@' + mention.path) && mention.label !== '@' + mention.path.slice(mention.path.lastIndexOf('/') + 1)) throw invalid()
+    if(isAttachmentAlias(mention.path)){
+      if(mention.kind!=='file')throw invalid()
+      try{attachmentName(mention.path)}catch{throw invalid()}
+    }
     validated.push({start: mention.start,end: mention.end,path: mention.path,kind: mention.kind,label: mention.label})
     expandedLength += 1 + mention.path.length - mention.label.length
     if (expandedLength > 4_000_000) throw invalid()
     end = mention.end
   }
   const result = {text, mentions: validated}
-  if (messageWithFilePaths(result).trim() !== sent) throw invalid()
+  if (sent !== undefined && messageWithFilePaths(result).trim() !== sent) throw invalid()
   return result
 }

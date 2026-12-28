@@ -20,6 +20,7 @@ interface MonacoCodeViewProps {
   wrap: boolean;
   highlight: boolean;
   maxHeight: number;
+  releaseOffscreen?: boolean;
   children: ReactNode;
 }
 
@@ -36,16 +37,18 @@ export const MonacoCodeView = function MonacoCodeView(
     wrap,
     highlight,
     maxHeight,
+    releaseOffscreen = false,
     children,
   } = props;
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<{
-    engine: typeof Monaco;
+    engine: Pick<typeof Monaco, "editor" | "Range">;
     editor: Monaco.editor.IStandaloneCodeEditor;
     model: Monaco.editor.ITextModel;
     decorations: Monaco.editor.IEditorDecorationsCollection;
   } | null>(null);
   const [height, setHeight] = useState(24);
+  const scrollPosition = useRef({ scrollTop: 0, scrollLeft: 0 });
   const sources = useMemo(() => [code], [code]);
   const status = useViewerEngine(host, highlight ? language : "plaintext", sources, (engine, element, lang) => {
     const model = engine.editor.createModel(code, lang);
@@ -61,9 +64,11 @@ export const MonacoCodeView = function MonacoCodeView(
       setHeight(event.contentHeight);
     });
     setHeight(editor.getContentHeight());
+    editor.setScrollPosition(scrollPosition.current);
     return {
       models: [model],
       dispose() {
+        scrollPosition.current = { scrollTop: editor.getScrollTop(), scrollLeft: editor.getScrollLeft() };
         size.dispose();
         scrollbars.dispose();
         editor.dispose();
@@ -71,7 +76,7 @@ export const MonacoCodeView = function MonacoCodeView(
         instance.current = null;
       },
     };
-  });
+  }, releaseOffscreen);
   useEffect(() => {
     const view = instance.current;
     if (status !== "ready" || !view || !host.current) return;

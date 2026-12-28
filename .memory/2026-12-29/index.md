@@ -1,0 +1,4 @@
+# 2026-12-29 (PH)
+
+- [Local Qwen Code Mode reliability](qwen-code-mode-reliability.md): real LM Studio trials, concise first-turn examples, actual missing-return result recovery, verification and remaining limits.
+- [Queue, Steer, project instructions and deleted-file tabs](follow-ups-and-project-instructions.md): real follow-up turns, V1-inspired compact queue, persisted project-aware prefix, safe tab deletion and credential lock recovery.

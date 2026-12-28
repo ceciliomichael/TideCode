@@ -2,6 +2,7 @@ import { Activity, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { createPortal } from 'react-dom'
 import { ChevronRight, Code, FileDiff, Eye, Files, FolderOpen, GitBranch, History, Layers, PanelRight, Search, Settings, SquarePen, Terminal } from 'lucide-react'
 import { useEditorProjectFiles } from '../../hooks/useEditorProjectFiles'
+import { useOpenFileReconciliation, type OpenFileProbe } from '../../hooks/useOpenFileReconciliation'
 import { useExplorerSelection } from '../../hooks/useExplorerSelection'
 import { useExplorerGrammarWarmup } from '../../hooks/useExplorerGrammarWarmup'
 import { useProjectDocument } from '../../hooks/useProjectDocument'
@@ -20,6 +21,7 @@ import { ActivityBar } from '../ui/components/activity-bar/ActivityBar'
 import { EditorTabs } from '../ui/components/editor-tabs/EditorTabs'
 import { FileExplorer, type FileExplorerHandle, type FileExplorerNode } from '../ui/components/file-explorer/FileExplorer'
 import { WorkspaceCodeEditor } from './WorkspaceCodeEditor'
+import { loadEditorEngine } from '../ui/components/code-editor/editorEngine'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { EmptyState } from '../ui/components/empty-state/EmptyState'
 import { Dialog } from '../ui/components/dialog/Dialog'
@@ -397,9 +399,17 @@ export function EditorWorkspace({
     return state
   }
   const foldDiffContext = activeDiffTab?.hideUnchanged ?? true
+  const diffFilePath = (tab: typeof diffTabs[number]) => tab.kind === 'git' ? tab.request.path : tab.file.filename
+  const checkMissingFiles = useRef<(id: string) => void>(() => undefined)
+  const openWatchPaths = diffProjectId ? [
+    ...(projectTabs.find(session => session.projectId === diffProjectId)?.tabs ?? []),
+    ...visibleDiffTabs.map(diffFilePath),
+  ] : []
+  const watchProjectId = openProjectId ?? (openWatchPaths.length ? diffProjectId : null)
   const { directories, expanded, loadMore, tabs, active, content, image, openFile, closeFile, toggleFolder, expandFolder, expandToEntry, root, treeReady, revealPath, retry, fileMoved,
     entryCreated, fileRecycled, fileRestored, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories, invalidateEntryPaths, beginExplorerBatch, finishExplorerBatch } = useEditorProjectFiles(
     openProjectId, section === 'explorer', projectTabs, onChangeProjectTabs, refreshExplorerGit, !activeDiagram && !activeDiffTab && !maximized,
+    watchProjectId, openWatchPaths, id => checkMissingFiles.current(id),
   )
   useExplorerGrammarWarmup(directories)
   const previews = useFilePreviewTabs(openProjectId, tabs, active)
@@ -534,6 +544,7 @@ export function EditorWorkspace({
   }, [breadcrumbFile, breadcrumbReveal, openProjectId, section, tree, expanded])
 
   function selectFile(id: string) {
+    if (!rasterMediaType(id)) void loadEditorEngine().catch(() => undefined)
     setSearchJump(undefined)
     setActiveDiagram(undefined)
     setActiveDiff(undefined)
@@ -550,13 +561,14 @@ export function EditorWorkspace({
       const preview = previews.tabs.find(tab => tab.source === id)
       previews.close(id); setRasterPage(id, id); selection.replace(id); closeFile(id)
       selectNextAfterClose(preview ? [id, filePreviewTabId(preview)] : [id])
-    }, onOpen: selectFile, onReload: reloadDocument })
+    }, onOpen: selectFile, onReload: () => { reloadDocument(); if (openProjectId) checkMissingFiles.current(openProjectId) } })
   const aiMutationLock=useRef<{id:string;lock:NonNullable<typeof renameLock>}|undefined>(undefined)
   const aiDraftGuard=useRef(file.hasProjectDraft)
   const explorerBatch=useRef({beginExplorerBatch,finishExplorerBatch})
   const refreshWorkspaceChanges = useCallback((id: string, paths?: string[]) => {
     invalidateDocuments(id, paths ?? tabs)
     invalidateEntryPaths(id, paths)
+    checkMissingFiles.current(id)
     if (openProjectId === id) refreshExplorerGit(true)
   }, [invalidateDocuments, invalidateEntryPaths, tabs, openProjectId, refreshExplorerGit])
   const aiChanged = useRef((id: string, paths: string[]) => refreshWorkspaceChanges(id, paths))
@@ -573,7 +585,7 @@ export function EditorWorkspace({
       if(aiMutationLock.current?.id!==id)return
       const lock=aiMutationLock.current.lock
       aiMutationLock.current=undefined
-      if(renameLockRef.current===lock){renameLockRef.current=undefined;setRenameLock(undefined)}
+      if(renameLockRef.current===lock){renameLockRef.current=undefined;setRenameLock(undefined);checkMissingFiles.current(lock.projectId)}
     }
     const guard=bridge.onMutationGuard(request=>{
       if(renameLockRef.current||aiDraftGuard.current(request.projectId,request.paths,request.folder))return false
@@ -588,7 +600,7 @@ export function EditorWorkspace({
   },[])
   const hasGitDraft = (paths?: readonly string[]) => !!project && file.hasProjectDraft(project.id, paths)
   function refreshAfterGit(paths?: string[]) {
-    if (openProjectId) refreshWorkspaceChanges(openProjectId, paths)
+    if (diffProjectId) refreshWorkspaceChanges(diffProjectId, paths)
   }
   async function applyProjectReplace(request: ProjectReplaceRequest, paths: string[]) {
     const projectId = openProjectId
@@ -786,6 +798,67 @@ export function EditorWorkspace({
     if (preview) { previews.close(preview.source); selectNextAfterClose([id]) }
     else void file.close(id)
   }
+  // File tabs are checked even when retained in another view/project; historical
+  // Git/AI diff tabs deliberately opened after a deletion remain inspectable.
+  const probeEntries: OpenFileProbe[] = [
+    ...projectTabs.flatMap(session => session.tabs.map(path => ({
+      projectId: session.projectId, path, key: JSON.stringify(['file', session.projectId, path]),
+    }))),
+    ...diffTabs.flatMap(tab => tab.projectId ? [{
+      projectId: tab.projectId, path: diffFilePath(tab), key: tab.id, retainUntilPresent: true,
+    }] : []),
+  ]
+  const reconcileMissingFiles = useOpenFileReconciliation(diffProjectId, probeEntries,
+    id => renameLockRef.current?.projectId === id,
+    (id, missing) => {
+      // A draft may have appeared during the metadata probe. Never remove its
+      // source tab or preview; the save conflict remains visible to the user.
+      const clean = missing.filter(entry => !file.hasProjectDraft(id, [entry.path]))
+      const removedFiles = new Set(clean.filter(entry => !entry.retainUntilPresent).map(entry => entry.path))
+      const removedDiffs = new Set(clean.filter(entry => entry.retainUntilPresent).map(entry => entry.key))
+      if (!removedFiles.size && !removedDiffs.size) return
+      if (removedFiles.size) {
+        const removedPreviews = previews.allTabs.filter(tab => tab.projectId === id && removedFiles.has(tab.source))
+        previews.closeProjectPaths(id, removedFiles)
+        invalidateDocuments(id, [...removedFiles])
+        onChangeProjectTabs(id, session => {
+          const remaining = session.tabs.filter(path => !removedFiles.has(path))
+          if (remaining.length === session.tabs.length) return session
+          const activeIndex = session.active ? session.tabs.indexOf(session.active) : -1
+          const next = session.tabs.slice(activeIndex + 1).find(path => !removedFiles.has(path)) ??
+            session.tabs.slice(0, Math.max(0, activeIndex)).reverse().find(path => !removedFiles.has(path))
+          return { ...session, tabs: remaining, active: session.active && removedFiles.has(session.active) ? next ?? null : session.active }
+        })
+        if (openProjectId === id) {
+          for (const path of removedFiles) selection.replace(path)
+          selectNextAfterClose([...removedFiles, ...removedPreviews.map(filePreviewTabId), ...removedDiffs])
+        }
+        setRasterPages(previous => {
+          const next = new Map(previous)
+          for (const path of removedFiles) next.delete(JSON.stringify([id,path]))
+          return next.size === previous.size ? previous : next
+        })
+      }
+      if (removedDiffs.size) {
+        setDiffTabs(previous => previous.filter(tab => !removedDiffs.has(tab.id)))
+        for (const tab of removedDiffs) diffStates.current.delete(tab)
+        setDiffBytes(previous => {
+          const next = { ...previous }
+          for (const tab of removedDiffs) delete next[tab]
+          return next
+        })
+        setActiveDiff(previous => previous && removedDiffs.has(previous) ? undefined : previous)
+        if (diffProjectId === id) {
+          if (!removedFiles.size || openProjectId !== id) selectNextAfterClose([...removedDiffs])
+          if (!enabled && chatDiffOpen && visibleDiffTabs.every(tab => removedDiffs.has(tab.id))) onCloseChatDiffPanel()
+        }
+      }
+    },
+  )
+  useLayoutEffect(() => { checkMissingFiles.current = reconcileMissingFiles }, [reconcileMissingFiles])
+  // A lock's release can unblock a probe invalidated by an in-flight rename.
+  useEffect(() => { if (!renameLock && diffProjectId) reconcileMissingFiles(diffProjectId) }, [renameLock, diffProjectId, reconcileMissingFiles])
+
   const terminalLabel = terminalVisible ? 'Hide terminal' : 'Open terminal'
   const terminalToggle = <Tooltip content={terminalLabel} side="bottom">
     <IconButton label="Terminal" size="sm" variant="ghost" aria-pressed={terminalVisible}
@@ -852,6 +925,7 @@ export function EditorWorkspace({
               onRemoved={(id,folder) => {
                 setRecentEntries(previous => previous.filter(entry => entry.projectId !== openProjectId || (entry.relative !== id && !(folder && entry.relative.startsWith(id+'/')))))
                 previews.close(id,folder); selection.replace(id,undefined,folder); fileRecycled(id,folder)
+                if (openProjectId) checkMissingFiles.current(openProjectId)
               }} hasDraft={file.isDirty}
               onRestored={id => { fileRestored(id); refreshExplorerGit(true) }}
               lockRename={lockRename} lockPaths={lockPaths} renamePending={Boolean(renameLock)}>

@@ -209,3 +209,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Large offscreen chat fences keep a single selectable text node until the
+   virtual viewer is actually needed. Its capped height remains stable. */
+.pre[data-raw-code] code {
+  white-space: pre;
+  padding-inline: var(--ss-code-padding-inline);
+}
+.block[data-wrap] .pre[data-raw-code] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

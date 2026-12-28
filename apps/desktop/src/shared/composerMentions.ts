@@ -42,10 +42,15 @@ export function nativeDraftEdit(draft: ComposerDraft, text: string, caret: numbe
   return spliceDraft(draft, start, oldEnd, text.slice(start, newEnd))
 }
 
+// Chat attachment aliases already carry the reference marker. Workspace paths
+// remain relative and receive the traditional marker on serialization.
+export function isAttachmentPath(path: string) { return path.startsWith('@attachments/') }
+function pathReference(path: string) { return isAttachmentPath(path) ? path : '@' + path }
+
 export function chooseMention(draft: ComposerDraft, start: number, caret: number, path: string, kind: ProjectMentionEntry['kind'] = 'file') {
   const name = path.slice(path.lastIndexOf('/') + 1)
   const collision = draft.mentions.some(item => item.path !== path && item.path.slice(item.path.lastIndexOf('/') + 1) === name)
-  const label = '@' + (collision ? path : name)
+  const label = collision ? pathReference(path) : '@' + name
   let end = caret
   while (end < draft.text.length && !/\s/.test(draft.text[end])) end++
   const trailing = draft.text[end] === ' ' ? '' : ' '
@@ -59,7 +64,7 @@ export function chooseMention(draft: ComposerDraft, start: number, caret: number
     const segments: string[] = []
     next.mentions = next.mentions.map(item => {
       const prefix = next.text.slice(cursor, item.start)
-      const full = item.label === '@' + name ? '@' + item.path : item.label
+      const full = item.label === '@' + name ? pathReference(item.path) : item.label
       segments.push(prefix, full)
       length += prefix.length
       const updated = { ...item, start: length, end: length + full.length, label: full }
@@ -73,12 +78,31 @@ export function chooseMention(draft: ComposerDraft, start: number, caret: number
   return { draft: next, caret: nextCaret }
 }
 
+// Insert attachment references without consuming adjacent draft text. Preserve
+// existing bound mentions, keeping all ranges in native UTF-16 offsets.
+export function insertAttachmentMentions(draft: ComposerDraft, position: number, paths: readonly string[]) {
+  let next = draft, caret = Math.max(0, Math.min(draft.text.length, position))
+  for (const path of paths) {
+    if (!isAttachmentPath(path)) continue
+    const bound = next.mentions.find(item => caret > item.start && caret < item.end)
+    if (bound) caret = bound.end
+    const leading = caret > 0 && !/\s/u.test(next.text[caret - 1]) ? ' ' : ''
+    const trailing = next.text[caret] === ' ' ? '' : ' '
+    const start = caret + leading.length
+    const inserted = spliceDraft(next, caret, caret, leading + '@' + trailing)
+    const selected = chooseMention(inserted, start, start + 1, path)
+    next = selected.draft
+    caret = selected.caret
+  }
+  return { draft: next, caret }
+}
+
 // Path references are plain visible message text, not automatic content reads.
 export function messageWithFilePaths(draft: ComposerDraft) {
   let cursor = 0, result = ''
   for (const item of draft.mentions) {
     if (draft.text.slice(item.start, item.end) !== item.label) continue
-    result += draft.text.slice(cursor, item.start) + '@' + item.path
+    result += draft.text.slice(cursor, item.start) + pathReference(item.path)
     cursor = item.end
   }
   return result + draft.text.slice(cursor)

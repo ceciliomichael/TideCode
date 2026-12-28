@@ -1,8 +1,6 @@
-import { advanceReasoning, type ReasoningSegment } from '../../src/shared/reasoningTimeline'
-import { captureSnapshot, snapshotHash, planRollback, executeRollback, verifyRollback, type RollbackSession } from './codeMode/rollback'
+import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
+import { captureSnapshot, snapshotHash, planRollback, executeRollback, planRedo, type RollbackSession } from './codeMode/rollback'
 import type { ModelMessage } from 'ai'
-import { runCodeMode } from './codeMode/loop'
-import { createWorkspaceRegistry } from './codeMode/registry'
 import { appliedReceipt, type PreparedMutation } from './codeMode/mutations'
 import { approvalModes } from '../../src/shared/ai'
 import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
@@ -10,8 +8,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { readProjectBytes, WorkspaceAccessError, workspaceErrorMessage } from '../projects/projectFilesystem'
 import type { AiModel, AiProviderState, AiResult, AiContextEstimate, AiRunEvent, MutationGuardRequest, MutationPreview, WorkspaceToolReceipt, AiRunRequest, AiTextMessage, GitMessageRequest } from '../../src/shared/ai'
-import type { ChatStartRequest } from '../../src/shared/chatHistory'
+import type { ChatStartRequest, FollowUpEntry } from '../../src/shared/chatHistory'
 import type { ChatStore } from '../chat/chatStore'
+import { validateChatDraft } from '../chat/chatDraft'
+import type { ComposerDraft } from '../../src/shared/composerMentions'
 import { CredentialStore, type AccountData, type Profile } from './providers/chatgpt/credentials'
 import { authorize, OAuthError, planEnabled, refresh, revoke } from './providers/chatgpt/oauth'
 import { listModels, reconcileModels } from './providers/chatgpt/models'
@@ -54,7 +54,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   let serial = Promise.resolve()
   const customRefreshes = new Map<string, { controller: AbortController; promise: Promise<AiProviderState> }>()
   let closing = false
-  const runs = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; threadId: string; withdrawEmpty: boolean }>()
+  const runs = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; threadId: string; withdrawEmpty: boolean; start:ChatStartRequest; ready?:Promise<unknown> }>()
   const gitRuns = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; projectId: string }>()
   const reviews=new Map<string,{owner:WebContents;proposalId:string;resolve:(approved:boolean)=>void}>()
   const draftGuards=new Map<string,{owner:WebContents;resolve:(safe:boolean)=>void}>()
@@ -255,20 +255,28 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   handle('manage-usage', async () => { await shell.openExternal('https://chatgpt.com/settings/usage') })
   // Chat visibility and task availability are distinct. A task model may be
   // unchecked in the composer, but must still belong to a connected catalog.
-  const resolveConnection = (profileId: string, modelId: string, effort: string | undefined, requireEnabled: boolean) => exclusive(async () => {
-    await load()
-    const customProfile = custom().find(profile => profile.id === profileId)
+  const resolveConnection = async (profileId: string, modelId: string, effort: string | undefined, requireEnabled: boolean) => {
+    // Custom providers need no token rotation or settings writes. Read the
+    // latest atomically published encrypted snapshot directly, without queuing
+    // behind a credential mutation or taking the cross-process write lock.
+    // Do not replace the mutation queue's in-memory state with this snapshot.
+    const published = await store.load()
+    const customProfile = published.customProviders?.find(profile => profile.id === profileId)
     if (customProfile) {
       const model = customProfile.models.find(item => item.id === modelId && (!requireEnabled || item.enabled))
       if (!model || (effort && !publicModel(customProfile, model).efforts.includes(effort))) throw new Error('Choose a supported custom model and reasoning setting.')
       return { kind: 'custom' as const, profile: customProfile, model, context: model.contextWindowTokens ?? defaultCustomContextWindowTokens }
     }
-    const profile = active()
-    const model = snapshot().models.find(m => m.profileId === profileId && m.id === modelId && (!requireEnabled || m.enabled))
-    if (!profile || profile.id !== profileId || !model || (effort && !model.efforts.includes(effort))) throw new Error('Choose a model from your connected account.')
-    return { kind: 'chatgpt' as const, token: await access(profile),
-      context: getOpenAiModelMetadata(modelId)?.tidecodeDefaultContextWindowTokens ?? 4096 }
-  })
+    // ChatGPT access may refresh and rotate credentials. Re-read under the
+    // exclusive lock and validate the actual current account and selection.
+    return exclusive(async () => {
+      const profile = active()
+      const model = snapshot().models.find(m => m.profileId === profileId && m.id === modelId && (!requireEnabled || m.enabled))
+      if (!profile || profile.id !== profileId || !model || (effort && !model.efforts.includes(effort))) throw new Error('Choose a model from your connected account.')
+      return { kind: 'chatgpt' as const, token: await access(profile),
+        context: getOpenAiModelMetadata(modelId)?.tidecodeDefaultContextWindowTokens ?? 4096 }
+    })
+  }
   handle('generate-git-message', async (event, raw) => {
     const input = raw as GitMessageRequest
     const selection = input?.selection
@@ -344,11 +352,30 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     if(!session.ownerPid||session.ownerPid===process.pid)return false
     try{process.kill(session.ownerPid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=='ESRCH'}
   }
+  const verifiedPreviews = new Set<string>()
+  const pendingDrafts = new Map<string,ComposerDraft>()
+  let draftTimer:ReturnType<typeof setTimeout>|undefined
+  let draftWrites=Promise.resolve()
+  function flushRevertDrafts(){
+    clearTimeout(draftTimer);draftTimer=undefined
+    draftWrites=draftWrites.then(async()=>{
+      const drafts=[...pendingDrafts];pendingDrafts.clear()
+      for(const [id,draft] of drafts){
+        if(!verifiedPreviews.has(id))continue
+        try{await history.saveRevertDraft(id,draft)}
+        catch{if(!pendingDrafts.has(id)&&verifiedPreviews.has(id))pendingDrafts.set(id,draft)}
+      }
+    })
+    return draftWrites
+  }
+  const forgetPreview=(id:string)=>{verifiedPreviews.delete(id);pendingDrafts.delete(id)}
   const publicRevert=(session:RollbackSession):import('../../src/shared/ai').RevertPreview=>({
     id:session.id,threadId:session.threadId,turnId:session.turnId,tailId:session.tailId,projectId:session.projectId,
-    paths:session.changes.map(change=>change.path),state:session.state
+    paths:session.changes.map(change=>change.path),state:session.state,
+    resumable:session.state==='preview'&&verifiedPreviews.has(session.id),
+    draft:verifiedPreviews.has(session.id)?session.draft:undefined
   })
-  const affectedPaths=(session:RollbackSession)=>[...new Set(session.changes.flatMap(change=>[change.path,...change.original.map(entry=>entry.path),...change.reverted.map(entry=>entry.path)]))]
+  const affectedPaths=(session:RollbackSession)=>[...new Set(session.changes.flatMap(change=>[change.path,...change.original.map(entry=>entry.path),...change.reverted.map(entry=>entry.path),...(change.redoSource??[]).map(entry=>entry.path),...(change.redoTarget??[]).map(entry=>entry.path)]))]
   async function runRollback(session:RollbackSession,redo:boolean,recover:boolean,owner?:WebContents){
     if(otherLiveOwner(session))throw new WorkspaceAccessError('This revert is active in another TideCode process.')
     if(mutatingProjects.has(session.projectId))throw new WorkspaceAccessError('Another project change is running. Retry after it finishes.')
@@ -357,8 +384,16 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     try{
       if(session.root&&path.relative(session.root,await rootForProject(session.projectId))!=='')throw new WorkspaceAccessError('The project location changed.')
       if(owner)guardId=await guardPaths(owner,session.projectId,session.changes.map(change=>change.path),true,new AbortController().signal,true)
+      if(redo&&!recover&&owner){
+        // Snapshot any changes made since the stable preview. The journal
+        // contains both the new source and exact original before recycling.
+        const changes=await planRedo(session)
+        await history.prepareRedo(session,changes)
+        forgetPreview(session.id)
+        session={...session,changes,state:'redoing',inflight:null}
+      }
       await executeRollback(session,redo,recover,(state,inflight)=>history.markRollback(session.id,state,inflight),target=>shell.trashItem(target),!!owner)
-      if(redo)await history.clearRollback(session.id)
+      if(redo){await history.clearRollback(session.id);forgetPreview(session.id)}
     }finally{
       if(owner&&!owner.isDestroyed()){
         if(guardId)owner.send('tidecode:ai:mutation-guard-release',guardId)
@@ -367,18 +402,44 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       mutatingProjects.delete(session.projectId)
     }
   }
-  // An interrupted or abandoned preview is redone on restart only when every
-  // path is in a verified state. Otherwise keep its journal for explicit retry.
+  // A fully published preview is intentional, including across app exit.
+  // Transfer ownership only after the former process has exited; verify without
+  // modifying the workspace. Interrupted transactions still recover to the
+  // original state, while a conflict remains blocked for explicit recovery.
   const recovery=(async()=>{
     for(const session of await history.reverts()){
-      if(otherLiveOwner(session))continue
-      try{await runRollback(session,true,true)}
-      catch{const current=(await history.reverts()).find(item=>item.id===session.id);if(current)await history.markRollback(current.id,'blocked',current.inflight)}
+      if(otherLiveOwner(session)||!await history.claimRollback(session.id))continue
+      const owned={...session,ownerPid:process.pid}
+      if(owned.state==='blocked')continue
+      try{
+        if(owned.state==='preview'&&owned.inflight===null){
+          if(owned.root){
+            if(path.relative(owned.root,await rootForProject(owned.projectId))!=='')throw new WorkspaceAccessError('The project location changed.')
+            await planRedo(owned) // Read-only validation; later workspace changes are legal.
+          }
+          verifiedPreviews.add(owned.id)
+        }else await runRollback(owned,true,true)
+      }catch{
+        const current=(await history.reverts()).find(item=>item.id===owned.id)
+        if(current)await history.markRollback(current.id,'blocked',current.inflight)
+      }
     }
   })().catch(()=>undefined)
-  handle('pending-reverts',async()=>{await recovery;return (await history.reverts()).map(publicRevert)})
-  handle('preview-revert',async(event,threadId,turnId,tailId)=>trackRollback(async()=>{
+  handle('pending-reverts',async()=>{
+    await recovery;await flushRevertDrafts()
+    return (await history.reverts()).map(session=>publicRevert({...session,draft:pendingDrafts.get(session.id)??session.draft}))
+  })
+  handle('save-revert-draft',async(_event,id,input)=>{
+    if(!validId(id)||!verifiedPreviews.has(id))throw new Error('The revert preview is no longer active.')
+    const draft=validateChatDraft(input)
+    if(!draft)throw new Error('Invalid revert draft.')
+    pendingDrafts.set(id,draft)
+    clearTimeout(draftTimer)
+    draftTimer=setTimeout(()=>void flushRevertDrafts(),300)
+  })
+  handle('preview-revert',async(event,threadId,turnId,tailId,input)=>trackRollback(async()=>{
     if(!validId(threadId)||!validId(turnId)||!validId(tailId))throw new Error('Invalid revert target.')
+    const draft=validateChatDraft(input)
     await recovery
     const source=await history.rollbackSource(threadId,turnId,tailId)
     if(mutatingProjects.has(source.projectId))throw new Error('Another project change is running.')
@@ -390,7 +451,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       if(root&&source.roots.some(original=>path.relative(root,original)!==''))throw new Error('The project location changed since the original edits.')
       const changes=root?await planRollback(root,source.operations):[]
       guardId=await guardPaths(event.sender,source.projectId,changes.map(change=>change.path),true,new AbortController().signal,true)
-      const preparedSession:RollbackSession={id:randomUUID(),threadId,turnId,tailId,projectId:source.projectId,root,changes,state:'undoing',inflight:null,ownerPid:process.pid}
+      const preparedSession:RollbackSession={id:randomUUID(),threadId,turnId,tailId,projectId:source.projectId,root,changes,state:'undoing',inflight:null,ownerPid:process.pid,draft}
       session=preparedSession
       await history.createRollback(preparedSession)
       try{
@@ -405,6 +466,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         }
         throw error
       }
+      verifiedPreviews.add(preparedSession.id)
       return publicRevert({...preparedSession,state:'preview'})
     }finally{
       if(!event.sender.isDestroyed()){
@@ -419,23 +481,59 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     await recovery
     const session=(await history.reverts()).find(item=>item.id===id)
     if(!session)return
-    if(otherLiveOwner(session))throw new Error('This revert is active in another TideCode process.')
-    try{await runRollback(session,true,session.state!=='preview',event.sender)}
-    catch(error){const current=(await history.reverts()).find(item=>item.id===id);if(current)await history.markRollback(current.id,'blocked',current.inflight);throw error}
+    if(otherLiveOwner(session)||!await history.claimRollback(id))throw new Error('This revert is active in another TideCode process.')
+    try{await runRollback({...session,ownerPid:process.pid},true,session.state!=='preview',event.sender)}
+    catch(error){
+      const current=(await history.reverts()).find(item=>item.id===id)
+      // A refused editor guard or preflight has not modified the workspace.
+      // Preserve the stable preview so the user can resolve and retry.
+      if(current&&current.state!=='preview'){
+        forgetPreview(id);await history.markRollback(current.id,'blocked',current.inflight)
+      }
+      throw error
+    }
   }))
   handle('read-tool-diff',async(_event,runId,receiptId,relative)=>{
     if(!validId(runId)||!validId(receiptId)||typeof relative!=='string'||relative.length>4096)throw new Error('Invalid change reference.')
     return history.readToolDiff(runId,receiptId,relative)
   })
+  handle('follow-ups', async()=>history.followUps())
+  handle('remove-follow-up',async(_event,id)=>{
+    if(!validId(id))throw new Error('Invalid pending message.')
+    await history.removeFollowUp(id)
+  })
+  handle('move-follow-up',async(_event,id,beforeId)=>{
+    if(!validId(id)||(beforeId!==null&&!validId(beforeId)))throw new Error('Invalid pending message order.')
+    await history.moveFollowUp(id,beforeId)
+  })
+  handle('enqueue-follow-up',async(event,runId,raw)=>{
+    const run=validId(runId)?runs.get(runId):undefined
+    const input=raw as Parameters<import('../../src/shared/ai').AiBridge['enqueueFollowUp']>[1]
+    if(closing||!run||run.owner!==event.sender||run.controller.signal.aborted||!input||!validId(input.id)||
+      typeof input.text!=='string'||!input.text.trim()||input.text.length>2_000_000||!['queue','steer'].includes(input.behavior)||
+      (input.approvalMode!==undefined&&!approvalModes.includes(input.approvalMode))||
+      (input.model!==undefined&&!validId(input.model))||(input.effort!==undefined&&(typeof input.effort!=='string'||input.effort.length>32)))throw new Error('Invalid follow-up message.')
+    const draft=validateChatDraft(input.draft,input.text)
+    if(!draft)throw new Error('Invalid follow-up draft.')
+    await run.ready
+    const queued=input.behavior==='queue'
+    const entry:FollowUpEntry={id:input.id,runId:run.start.id,threadId:run.threadId,projectId:run.start.projectId,text:input.text,draft,behavior:input.behavior,profileId:run.profileId,
+      model:queued?(input.model??run.start.model):run.start.model,effort:queued&&input.model?input.effort:run.start.effort,approvalMode:queued?(input.approvalMode??run.start.approvalMode??'Manual'):(run.start.approvalMode??'Manual')}
+    const canonical=await absoluteMentionText({...run.start,text:entry.text,draft},rootForProject,(id,alias)=>history.validateAttachment(id,alias))
+    if(run.controller.signal.aborted)throw new Error('Response stopped before the follow-up was queued.')
+    await history.enqueueFollowUp(entry,canonical.text)
+    return entry
+  })
   handle('start', async (event, input) => {
     const start = input as ChatStartRequest
     if (!start || !validId(start.id) || !validId(start.threadId) || !validId(start.projectId) || !validId(start.profileId) || !validId(start.model) || typeof start.title !== 'string' || !start.title.trim() || start.title.length > 500 || typeof start.text !== 'string' || !start.text.trim() || start.text.length > 2_000_000 || (start.effort !== undefined && typeof start.effort !== 'string') || runs.has(start.id) || [...runs.values()].some(run => run.threadId === start.threadId)) throw new Error('Invalid chat request.')
     if(start.approvalMode!==undefined&&!approvalModes.includes(start.approvalMode))throw new Error('Invalid approval mode.')
+    if(start.followUpId!==undefined&&(!validId(start.followUpId)||start.replace||start.switchFromProfileId))throw new Error('Invalid queued message.')
     // Reserve synchronously: a Stop click can arrive while SQLite is opening,
     // and must be seen even before the user's turn has reached disk.
     const owner = event.sender, controller = new AbortController()
     if (start.switchFromProfileId !== undefined && !validId(start.switchFromProfileId)) throw new Error('Invalid provider switch.')
-    const run = { owner, controller, profileId: start.profileId, threadId: start.threadId, withdrawEmpty: false }
+    const run: { owner:WebContents;controller:AbortController;profileId:string;threadId:string;withdrawEmpty:boolean;start:ChatStartRequest;ready?:Promise<unknown> } = { owner, controller, profileId: start.profileId, threadId: start.threadId, withdrawEmpty: false,start }
     runs.set(start.id, run)
     const cancel = () => controller.abort()
     const navigation = (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) cancel() }
@@ -451,20 +549,21 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const prepare = (async () => {
       await recovery
       const pending=(await history.reverts()).find(item=>item.projectId===start.projectId)
+      const finalizing=!!(pending&&start.replace&&pending.id===start.replace.revertId&&pending.threadId===start.threadId&&pending.turnId===start.replace.turnId&&pending.tailId===start.replace.expectedTailId)
       if(pending){
-        if(!start.replace||pending.threadId!==start.threadId||pending.turnId!==start.replace.turnId||pending.tailId!==start.replace.expectedTailId||pending.state!=='preview')
+        if(pending.state!=='preview'||pending.inflight!==null||pending.ownerPid!==process.pid||!verifiedPreviews.has(pending.id)||
+            (!finalizing&&pending.threadId===start.threadId))
           throw new Error('Resolve the pending workspace revert before sending another message.')
-        if(pending.root)await verifyRollback(pending.root,pending.changes,true)
       }
-      const canonical = await absoluteMentionText(start, rootForProject)
+      const canonical = await absoluteMentionText(start, rootForProject,(id,alias)=>history.validateAttachment(id,alias))
       canonicalText = canonical.text
       // Check account/model access before committing destructive conversation
       // replacement. Ordinary sends still persist immediately.
-      if (start.replace || start.switchFromProfileId) {
+      if (start.replace || start.switchFromProfileId || start.followUpId) {
         connectionBeforeReplacement = await untilCancelled(getConnection(), controller.signal)
         controller.signal.throwIfAborted()
       }
-      if(!pending)return history.begin({...start,draft:canonical.draft},start.replace||start.switchFromProfileId?controller.signal:undefined,canonicalText,codeModeHistory)
+      if(!pending||!finalizing)return history.begin({...start,draft:canonical.draft},start.replace||start.switchFromProfileId||start.followUpId?controller.signal:undefined,canonicalText,codeModeHistory)
       if(mutatingProjects.has(start.projectId))throw new Error('Another project change is running.')
       mutatingProjects.add(start.projectId)
       let guardId:string|undefined
@@ -472,38 +571,41 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         guardId=await guardPaths(owner,start.projectId,pending.changes.map(change=>change.path),true,controller.signal)
         if(pending.root){
           if(path.relative(pending.root,await rootForProject(start.projectId))!=='')throw new Error('The project location changed.')
-          await verifyRollback(pending.root,pending.changes,true)
+          // Resend finalizes the preview; newer workspace edits are preserved.
         }
-        return await history.begin({...start,draft:canonical.draft},controller.signal,canonicalText,codeModeHistory)
+        const messages=await history.begin({...start,draft:canonical.draft},controller.signal,canonicalText,codeModeHistory)
+        forgetPreview(pending.id)
+        return messages
       }finally{
         if(guardId&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',guardId)
         mutatingProjects.delete(start.projectId)
       }
     })()
-    pendingStarts.add(prepare)
+    run.ready=prepare;pendingStarts.add(prepare)
     let messages: AiTextMessage[]
     try { messages = await prepare }
     catch (error) { cleanup(); throw error }
     finally { pendingStarts.delete(prepare) }
-    const request: AiRunRequest = { id: start.id, profileId: start.profileId, model: start.model, effort: start.effort, messages, codeModeHistory }
+    const request: AiRunRequest = { id: start.id, profileId: start.profileId, model: start.model, effort: start.effort, messages, codeModeHistory, codeModeExample: await history.threadExample(start.threadId) }
     const deliver = (part: AiRunEvent) => { if (!owner.isDestroyed() && owner.mainFrame.url === url) owner.send('tidecode:ai:run-event', part) }
     let contextEstimate: AiContextEstimate | undefined
-    let reasoningSegments:ReasoningSegment[]=[], receiptCount=0
+    let reasoningSegments:ReasoningSegment[]=[], textSegments:AssistantTextSegment[]=[], receiptCount=0
     let text = '', reasoning = '', textAt: number | null = null, thinkingAt: number | null = null
     let timer: ReturnType<typeof setTimeout> | undefined, checkpoint = Promise.resolve(), checkpointFailed = false
     let withdrawal: { removed: boolean; threadRemoved: boolean } | undefined
     function save(terminal?: Extract<AiRunEvent,{ type: 'completed' | 'cancelled' | 'error' }>) {
       if(terminal)reasoningSegments=advanceReasoning(reasoningSegments,terminal,reasoning.length,receiptCount,Date.now())
-      const snapshot = { text, reasoning, reasoningSegments, textAt, thinkingAt, contextEstimate }
+      const snapshot = { text, reasoning, reasoningSegments, textSegments, textAt, thinkingAt, contextEstimate }
       checkpoint = checkpoint.then(async () => {
         const result = await history.checkpoint(request.id,snapshot.text,snapshot.reasoning,snapshot.textAt,snapshot.thinkingAt,terminal,
-          !checkpointFailed && terminal?.type === 'cancelled' && run.withdrawEmpty && !start.replace && !snapshot.text, snapshot.contextEstimate,snapshot.reasoningSegments)
+          !checkpointFailed && terminal?.type === 'cancelled' && run.withdrawEmpty && !start.replace && !snapshot.text, snapshot.contextEstimate,snapshot.reasoningSegments,snapshot.textSegments)
         if (result.removed) withdrawal = result
       }).catch(() => { checkpointFailed = true; controller.abort() })
       return checkpoint
     }
     function emit(part: AiRunEvent) {
       const at=Date.now()
+      textSegments=advanceAssistantText(textSegments,part,text.length,receiptCount,reasoningSegments.length)
       reasoningSegments=advanceReasoning(reasoningSegments,part,reasoning.length,receiptCount,at)
       if (part.type === 'text') { text += part.delta; textAt ??= at }
       else if (part.type === 'reasoning') { reasoning += part.delta; thinkingAt ??= at }
@@ -560,7 +662,9 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           let guardId:string|undefined
           try{
             if(path.relative(prepared.root,await rootForProject(start.projectId))!=='')throw new WorkspaceAccessError('The project location changed.')
-            if(await history.hasProjectRevert(start.projectId))throw new WorkspaceAccessError('Resolve the pending workspace revert before modifying files.')
+            const pending=await history.projectRevertStatus(start.projectId)
+            if(pending&&(pending.state!=='preview'||pending.inflight!==null||pending.ownerPid!==process.pid||!verifiedPreviews.has(pending.id)||pending.threadId===start.threadId))
+              throw new WorkspaceAccessError('Resolve the pending workspace revert before modifying files.')
             guardId=await checkDraft(prepared,signal)
             signal.throwIfAborted()
             const success=appliedReceipt(prepared.preview)
@@ -600,7 +704,10 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
             return {status:applied.changed?'applied':'unchanged',path:prepared.preview.path,revision:applied.revision}
           }finally{if(guardId&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',guardId);mutatingProjects.delete(start.projectId)}
         }
-        const registry=createWorkspaceRegistry(()=>rootForProject(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)})
+        const [{ runCodeMode }, { createWorkspaceRegistry }] = await Promise.all([import('./codeMode/loop'), import('./codeMode/registry')])
+        controller.signal.throwIfAborted()
+        const discoveryBudget=Math.min(8192,Math.max(768,Math.floor(connection.context/(connection.kind==='custom'?4:2))))
+        const registry=createWorkspaceRegistry(()=>rootForProject(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)},discoveryBudget,(alias,signal)=>history.readAttachment(start.threadId,alias,signal))
         const dispatch:typeof registry.dispatch=async(...args)=>{
           activeDispatches++
           try{return await registry.dispatch(...args)}
@@ -610,8 +717,15 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           async (stepRequest, signal, deliverStep, step) => connection.kind === 'custom'
             ? (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, stepRequest, signal, deliverStep, fetch, step)
             : (await import('./providers/chatgpt/client')).streamChat(connection.token, stepRequest, signal, deliverStep, fetch, step),
-          providerMessages => history.saveProviderHistory(request.id, request.profileId, providerMessages),registry.runtime)
-        result = { id: request.id, type: 'completed', usage }
+          providerMessages => history.saveProviderHistory(request.id, request.profileId, providerMessages),
+          async()=>history.prioritizeSteering(request.id,controller.signal),{
+            saveImage:(bytes,mediaType,signal)=>history.saveReadImage(start.threadId,bytes,mediaType,signal),
+            readImage:(id,signal)=>history.readReadImage(start.threadId,id,signal),
+          })
+        // If no tool boundary remained, the steering message still becomes
+        // the next actual turn rather than being silently left behind.
+        const steered=await history.prioritizeSteering(request.id,controller.signal)
+        result = { id: request.id, type: 'completed', usage, ...(steered?{steered:true}:{}) }
       } catch (error) {
         result = controller.signal.aborted ? { id: request.id, type: 'cancelled' } : { id: request.id, type: 'error', message: safeError(error) }
       } finally { if (timer) clearTimeout(timer) }
@@ -624,14 +738,14 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       } finally { cleanup() }
     })()
     pendingRuns.add(task); void task.finally(() => pendingRuns.delete(task)).catch(() => undefined)
-    return { text: canonicalText }
+    return { text: canonicalText, codeModeExample: request.codeModeExample }
   })
   handle('cancel', async (event, id, withdrawEmpty) => {
     if (withdrawEmpty !== undefined && typeof withdrawEmpty !== 'boolean') throw new Error('Invalid cancellation.')
     const run = typeof id === 'string' ? runs.get(id) : undefined
     if (!run || run.owner !== event.sender || run.controller.signal.aborted) return
-    run.withdrawEmpty = withdrawEmpty !== false
+    run.withdrawEmpty = withdrawEmpty === true
     run.controller.abort()
   })
-  return async () => { closing = true; for (const refresh of customRefreshes.values()) refresh.controller.abort(); pendingSignIn?.abort(); stopRuns(); await serial; await Promise.allSettled([...pendingStarts]); await Promise.allSettled([...pendingRuns]); await Promise.allSettled([...pendingGit]); await recovery; await Promise.allSettled([...rollbackTasks]) }
+  return async () => { closing = true; for (const refresh of customRefreshes.values()) refresh.controller.abort(); pendingSignIn?.abort(); stopRuns(); await serial; await Promise.allSettled([...pendingStarts]); await Promise.allSettled([...pendingRuns]); await Promise.allSettled([...pendingGit]); await recovery; await Promise.allSettled([...rollbackTasks]); await flushRevertDrafts(); if(pendingDrafts.size)await flushRevertDrafts() }
 }

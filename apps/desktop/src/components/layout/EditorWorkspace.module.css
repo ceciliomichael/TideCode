@@ -44,9 +44,11 @@
   --ss-icon-button-radius: 10px;
   min-width: 0; flex: none; background: var(--ss-panel-2);
   box-sizing: border-box; padding-inline-end: 8px;
-  /* The main Chat header reserves this same physical divider pixel. */
-  border-block-end: 1px solid transparent;
+  /* Let the selected tab cover the header divider, just like file tabs. */
+  border-block-end: 0;
 }
+/* Preserve alignment with the adjacent Chat header without shortening tabs. */
+.chatDiffTabs > .chatSideActions { margin-block-end: 1px; }
 .chatSideActions { display: flex; align-items: center; gap: 2px; flex: none; margin-inline-start: auto; --ss-control-height-sm: 26px; --ss-icon-size-sm: 16px; --ss-icon-button-radius: 10px; }
 .chatDiffPath { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--ss-panel); font-size: 12px; color: var(--ss-muted); }
 .chatDiffPath > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

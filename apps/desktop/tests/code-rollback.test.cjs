@@ -1,7 +1,7 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const {registerHooks}=require('node:module')
-const {mkdtemp,mkdir,writeFile,readFile,rename,rm,realpath,lstat}=require('node:fs/promises')
+const {mkdtemp,mkdir,writeFile,readFile,rename,rm,realpath,lstat,readdir}=require('node:fs/promises')
 const {tmpdir}=require('node:os')
 const path=require('node:path')
 const {randomUUID,createHash}=require('node:crypto')
@@ -14,7 +14,7 @@ async function fixture(t){
  const parent=await realpath(tmpdir()), temp=await mkdtemp(path.join(parent,'tidecode-rollback-')), root=path.join(temp,'project'), bin=path.join(temp,'bin')
  await mkdir(root);await mkdir(bin)
  t.after(async()=>{assert.equal(path.dirname(await realpath(temp)),parent);assert.ok(path.basename(temp).startsWith('tidecode-rollback-'));await rm(temp,{recursive:true,force:true})})
- return {root,temp,recycle:target=>rename(target,path.join(bin,randomUUID()))}
+ return {root,temp,bin,recycle:target=>rename(target,path.join(bin,randomUUID()))}
 }
 const request=(id,threadId='thread')=>({id,threadId,projectId:'project',title:'Rollback fixture',profileId:'profile',model:'test',text:'Edit'})
 const existence=async target=>lstat(target).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e})
@@ -52,26 +52,53 @@ test('net rollback and redo preserve raw mixed-EOL BOM bytes, binary data, and e
  assert.equal(await readFile(path.join(root,'created.txt'),'utf8'),'created')
  assert.match(await readFile(file,'utf8'),/changed twice/)
 })
-test('rollback refuses conflicting external bytes before touching any other file; blocked redo can retry',async t=>{
- const {root,recycle}=await fixture(t)
+test('undoing creation and redoing deletion use the snapshot journal, not Recycle Bin',async t=>{
+ const {root,bin,recycle}=await fixture(t)
  const {captureSnapshot,planRollback,executeRollback}=await rollback
+ await writeFile(path.join(root,'created.txt'),'created contents')
+ const created=await captureSnapshot(root,'created.txt')
+ await mkdir(path.join(root,'deletedFolder','empty'),{recursive:true})
+ await writeFile(path.join(root,'deletedFolder','binary.bin'),Buffer.from([0,255,7]))
+ const deleted=await captureSnapshot(root,'deletedFolder')
+ await recycle(path.join(root,'deletedFolder'))
+ const initialBin=await readdir(bin)
+ const s=session(root,await planRollback(root,[{path:'created.txt',before:[],after:created},{path:'deletedFolder',before:deleted,after:[]}]))
+ const noRecycle=async()=>{throw Error('Ordinary rollback must not recycle a journaled entry')}
+ await executeRollback(s,false,false,mark(s),noRecycle)
+ assert.equal(await existence(path.join(root,'created.txt')),false)
+ assert.deepEqual(await readFile(path.join(root,'deletedFolder','binary.bin')),Buffer.from([0,255,7]))
+ await executeRollback(s,true,false,mark(s),noRecycle)
+ assert.equal(await readFile(path.join(root,'created.txt'),'utf8'),'created contents')
+ assert.equal(await existence(path.join(root,'deletedFolder')),false)
+ assert.deepEqual(await readdir(bin),initialBin)
+ assert.deepEqual(await readdir(root),['created.txt'])
+})
+test('explicit Revert recycles newer external bytes, preserves unrelated files, and still refuses a post-plan race',async t=>{
+ const {root,bin,recycle}=await fixture(t)
+ const {captureSnapshot,planRollback,executeRollback,planRedo}=await rollback
  await writeFile(path.join(root,'a.txt'),'old a');await writeFile(path.join(root,'b.txt'),'old b')
  const a=await captureSnapshot(root,'a.txt'),b=await captureSnapshot(root,'b.txt')
  await writeFile(path.join(root,'a.txt'),'new a');await writeFile(path.join(root,'b.txt'),'new b')
  const aa=await captureSnapshot(root,'a.txt'),bb=await captureSnapshot(root,'b.txt')
  const ops=[{path:'a.txt',before:a,after:aa},{path:'b.txt',before:b,after:bb}]
  await writeFile(path.join(root,'b.txt'),'manual b')
- await assert.rejects(planRollback(root,ops),/Rollback conflict: b.txt/)
+ await writeFile(path.join(root,'unrelated.txt'),'preserve this')
+ const stale=session(root,await planRollback(root,ops))
+ assert.equal(stale.changes.find(c=>c.path==='b.txt').undoDisplace,true)
+ await writeFile(path.join(root,'b.txt'),'racing b')
+ await assert.rejects(executeRollback(stale,false,false,mark(stale),recycle),/Rollback conflict: b.txt/)
  assert.equal(await readFile(path.join(root,'a.txt'),'utf8'),'new a')
- await writeFile(path.join(root,'b.txt'),'new b')
- // Read the new exact revision to construct an independent valid fixture.
- ops[1].after=await captureSnapshot(root,'b.txt')
+ assert.equal(await readFile(path.join(root,'b.txt'),'utf8'),'racing b')
  const s=session(root,await planRollback(root,ops))
  await executeRollback(s,false,false,mark(s),recycle)
- await writeFile(path.join(root,'b.txt'),'manual after preview')
- await assert.rejects(executeRollback(s,true,false,mark(s),recycle),/Rollback conflict: b.txt/)
  assert.equal(await readFile(path.join(root,'a.txt'),'utf8'),'old a')
- assert.equal(await readFile(path.join(root,'b.txt'),'utf8'),'manual after preview')
+ assert.equal(await readFile(path.join(root,'b.txt'),'utf8'),'old b')
+ assert.equal(await readFile(path.join(root,'unrelated.txt'),'utf8'),'preserve this')
+ assert.ok((await Promise.all((await readdir(bin)).map(name=>readFile(path.join(bin,name),'utf8')))).includes('racing b'))
+ s.changes=await planRedo(s)
+ await executeRollback(s,true,false,mark(s),recycle)
+ assert.equal(await readFile(path.join(root,'a.txt'),'utf8'),'new a')
+ assert.equal(await readFile(path.join(root,'b.txt'),'utf8'),'new b')
 })
 test('journaled partial rollback recovers verified original/reverted states without overwriting conflicts',async t=>{
  const {root,recycle}=await fixture(t)
@@ -93,7 +120,7 @@ test('journaled partial rollback recovers verified original/reverted states with
  await verifyRollback(root,s.changes,false)
 })
 test('durable backup and rollback session guard replacement, inherited branch, and restart',async t=>{
- const {root,temp,recycle}=await fixture(t)
+ const {root,temp,bin,recycle}=await fixture(t)
  const {ChatStore}=await storeModule
  const {captureSnapshot,planRollback,executeRollback}=await rollback
  const home=path.join(temp,'home');await mkdir(home)
@@ -121,18 +148,75 @@ test('durable backup and rollback session guard replacement, inherited branch, a
    assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'initial')
    await store.close();store=new ChatStore(home,async()=>root)
    const pending=(await store.reverts())[0];assert.equal(pending.state,'preview')
-   await assert.rejects(store.begin(request('unrelated','other')),/pending workspace revert/)
-   await executeRollback(pending,true,true,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
+   // Stable previews no longer lock the project. The owning thread still
+   // requires finalization, and another thread may create files independently.
+   await assert.rejects(store.begin(request('owner-extra')),/pending workspace revert/)
+   // An ordinary edit in B must never consume A's pending revert journal.
+   await store.begin(request('plain','other'))
+   await store.checkpoint('plain','original plain reply','',1,null,{id:'plain',type:'completed'})
+   await store.begin({...request('plain-edited','other'),text:'Edited plain message',replace:{turnId:'plain',expectedTailId:'plain'}})
+   await store.checkpoint('plain-edited','replacement reply','',1,null,{id:'plain-edited',type:'completed'})
+   assert.equal((await store.read('other'))[0].text,'Edited plain message')
+   assert.equal((await store.reverts())[0].id,s.id)
+   assert.equal((await store.read('thread')).length,2)
+   assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'initial')
+   await assert.rejects(store.begin({...request('wrong-preview','other'),replace:{turnId:'plain-edited',expectedTailId:'plain-edited',revertId:s.id}}),/preview is no longer active/)
+   await store.begin(request('unrelated','other'))
+   const unrelatedPreview={id:'independent',kind:'create',path:'independent.txt',summary:'Independent file',files:[],diffs:[]}
+   const unrelatedReceipt={id:'independent',kind:'mutation',action:'create',path:'independent.txt',label:'Created independent.txt',files:[],addedLines:1,removedLines:0}
+   await store.beginMutation('unrelated',root,unrelatedPreview,null,hash('keep me'),unrelatedReceipt,[])
+   await writeFile(path.join(root,'independent.txt'),'keep me')
+   await store.finishMutation('unrelated','independent','applied',unrelatedReceipt,await captureSnapshot(root,'independent.txt'))
+   await store.checkpoint('unrelated','done','',1,null,{id:'unrelated',type:'completed'})
+   await assert.rejects(store.begin({...request('unsafe-edit','other'),replace:{turnId:'unrelated',expectedTailId:'unrelated'}}),/Finish the workspace revert in the other conversation/)
+   await assert.rejects(store.begin({...request('unsafe-earlier-edit','other'),replace:{turnId:'plain-edited',expectedTailId:'unrelated'}}),/Finish the workspace revert in the other conversation/)
+   assert.equal((await store.reverts())[0].id,s.id)
+   assert.equal((await store.read('other')).length,4)
+   assert.equal(await readFile(path.join(root,'independent.txt'),'utf8'),'keep me')
+   const {planRedo}=await rollback
+   await writeFile(path.join(root,'file.txt'),'later conflicting work')
+   await store.prepareRedo(pending,await planRedo(pending))
+   await store.close();store=new ChatStore(home,async()=>root)
+   const redrawing=(await store.reverts())[0]
+   assert.equal(redrawing.state,'redoing')
+   assert.equal(Buffer.from(redrawing.changes[0].redoSource[0].bytes,'base64').toString(),'later conflicting work')
+   await assert.rejects(store.begin(request('blocked-during-redo','third')),/pending workspace revert/)
+   await executeRollback(redrawing,true,false,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
    await store.clearRollback(s.id)
    assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'changed')
+   assert.equal(await readFile(path.join(root,'independent.txt'),'utf8'),'keep me')
+   assert.ok((await Promise.all((await readdir(bin)).map(name=>readFile(path.join(bin,name),'utf8')))).includes('later conflicting work'))
    assert.equal((await store.read('thread')).length,2)
+   // An independent AI chat changed the original thread's path after its turn.
+   // Revert restores the earlier owned snapshot and redo restores the actual newer work.
+   await store.begin(request('later-overlap','other'))
+   const laterBefore=await captureSnapshot(root,'file.txt')
+   const laterPreview={...preview,id:'other-overlap'}
+   const laterReceipt={...receipt,id:'other-overlap'}
+   await store.beginMutation('later-overlap',root,laterPreview,hash('changed'),hash('later chat'),laterReceipt,laterBefore)
+   await writeFile(path.join(root,'file.txt'),'later chat')
+   await store.finishMutation('later-overlap','other-overlap','applied',laterReceipt,await captureSnapshot(root,'file.txt'))
+   await store.checkpoint('later-overlap','done','',1,null,{id:'later-overlap',type:'completed'})
+   const laterSource=await store.rollbackSource('thread','one','one')
+   const overlap={...session(root,await planRollback(root,laterSource.operations)),tailId:'one'}
+   await store.createRollback(overlap)
+   await executeRollback(overlap,false,false,(state,inflight)=>store.markRollback(overlap.id,state,inflight),recycle)
+   assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'initial')
+   const pendingOverlap=(await store.reverts())[0]
+   await store.prepareRedo(pendingOverlap,await planRedo(pendingOverlap))
+   const redoOverlap=(await store.reverts())[0]
+   await executeRollback(redoOverlap,true,false,(state,inflight)=>store.markRollback(overlap.id,state,inflight),recycle)
+   await store.clearRollback(overlap.id)
+   assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'changed','Redo restores the original chat after-snapshot')
+   assert.ok((await Promise.all((await readdir(bin)).map(name=>readFile(path.join(bin,name),'utf8')))).includes('later chat'))
    const again=await store.rollbackSource('thread','one','one')
    const final={...session(root,await planRollback(root,again.operations)),tailId:'one'}
    await store.createRollback(final);await executeRollback(final,false,false,(state,inflight)=>store.markRollback(final.id,state,inflight),recycle)
+   await writeFile(path.join(root,'file.txt'),'new user work after preview')
    await store.begin({...request('replacement'),text:'Revised',replace:{turnId:'one',expectedTailId:'one',revertId:final.id}})
    assert.deepEqual(await store.reverts(),[])
    assert.equal((await store.read('thread'))[0].text,'Revised')
-   assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'initial')
+   assert.equal(await readFile(path.join(root,'file.txt'),'utf8'),'new user work after preview')
  }finally{await store.close()}
 })
 
@@ -177,5 +261,124 @@ test('abrupt process exit during undo leaves durable session and safely restores
    assert.equal(await readFile(path.join(root,'b.txt'),'utf8'),'new')
    assert.deepEqual(await store.reverts(),[])
    assert.equal((await store.read('thread')).length,2)
+ }finally{await store.close()}
+})
+
+
+test('explicit redo displaces later text, recreated files and folders without touching unrelated entries; interrupted midpoint recovers',async t=>{
+ const {root,bin,recycle}=await fixture(t)
+ const {captureSnapshot,planRollback,executeRollback,planRedo,verifyRollback}=await rollback
+ await writeFile(path.join(root,'text.txt'),'before')
+ const before=await captureSnapshot(root,'text.txt')
+ await writeFile(path.join(root,'text.txt'),'pre-revert')
+ const text=await captureSnapshot(root,'text.txt')
+ await writeFile(path.join(root,'created.txt'),'pre-revert creation')
+ const created=await captureSnapshot(root,'created.txt')
+ await mkdir(path.join(root,'removed'));await writeFile(path.join(root,'removed','original.txt'),'previous directory')
+ const removed=await captureSnapshot(root,'removed')
+ await recycle(path.join(root,'removed'))
+ const s=session(root,await planRollback(root,[{path:'text.txt',before,after:text},{path:'created.txt',before:[],after:created},{path:'removed',before:removed,after:[]}]))
+ await executeRollback(s,false,false,mark(s),recycle)
+ await writeFile(path.join(root,'text.txt'),'newer text')
+ await writeFile(path.join(root,'created.txt'),'newer recreated file')
+ await writeFile(path.join(root,'removed','new.txt'),'newer directory file')
+ await writeFile(path.join(root,'unrelated.txt'),'unchanged')
+ // Simulate the durable journal's atomic prepare transition.
+ s.changes=await planRedo(s);s.state='redoing'
+ assert.ok(s.changes.every(change=>change.redoSource))
+ let interrupted=false
+ await assert.rejects(executeRollback(s,true,false,mark(s),async target=>{
+   await recycle(target)
+   if(!interrupted&&path.basename(target)==='created.txt'){interrupted=true;throw new Error('crash after recycle')}
+ }),/could not move the file to the Recycle Bin/)
+ assert.equal(s.inflight,'created.txt')
+ assert.equal(await existence(path.join(root,'created.txt')),false)
+ await executeRollback(s,true,true,mark(s),recycle)
+ await verifyRollback(root,s.changes,false)
+ assert.equal(await readFile(path.join(root,'text.txt'),'utf8'),'pre-revert')
+ assert.equal(await readFile(path.join(root,'created.txt'),'utf8'),'pre-revert creation')
+ assert.equal(await existence(path.join(root,'removed')),false)
+ assert.equal(await readFile(path.join(root,'unrelated.txt'),'utf8'),'unchanged')
+ const entries=await readdir(bin)
+ const recycledText=[]
+ for(const file of entries){
+   const target=path.join(bin,file)
+   if((await lstat(target)).isFile())recycledText.push(await readFile(target,'utf8'))
+   else if(await existence(path.join(target,'new.txt')))recycledText.push(await readFile(path.join(target,'new.txt'),'utf8'))
+ }
+ assert.ok(recycledText.includes('newer text'))
+ assert.ok(recycledText.includes('newer recreated file'))
+ assert.ok(recycledText.includes('newer directory file'))
+})
+
+test('explicit redo refuses a change after its durable source snapshot before displacing anything',async t=>{
+ const {root,recycle}=await fixture(t)
+ const {captureSnapshot,planRollback,planRedo,executeRollback}=await rollback
+ await writeFile(path.join(root,'a.txt'),'original A')
+ await writeFile(path.join(root,'b.txt'),'original B')
+ const a=await captureSnapshot(root,'a.txt'),b=await captureSnapshot(root,'b.txt')
+ const s=session(root,await planRollback(root,[{path:'a.txt',before:[],after:a},{path:'b.txt',before:[],after:b}]))
+ await executeRollback(s,false,false,mark(s),recycle)
+ await writeFile(path.join(root,'a.txt'),'later A')
+ await writeFile(path.join(root,'b.txt'),'later B')
+ s.changes=await planRedo(s);s.state='redoing'
+ await writeFile(path.join(root,'a.txt'),'racing external A')
+ await assert.rejects(executeRollback(s,true,false,mark(s),recycle),/Rollback conflict: a.txt/)
+ assert.equal(await readFile(path.join(root,'a.txt'),'utf8'),'racing external A')
+ assert.equal(await readFile(path.join(root,'b.txt'),'utf8'),'later B')
+})
+
+
+test('two chats create identical paths and alternate their own historical snapshots',async t=>{
+ const {root,temp,bin,recycle}=await fixture(t)
+ const {ChatStore}=await storeModule
+ const {captureSnapshot,planRollback,executeRollback,planRedo}=await rollback
+ const home=path.join(temp,'home');await mkdir(home)
+ let store=new ChatStore(home,async()=>root)
+ const names=['index.html','style.css','script.js']
+ async function create(thread,run,content){
+   await store.begin(request(run,thread))
+   for(const file of names){
+     const id=run+file,preview={id,kind:'create',path:file,summary:file,files:[],diffs:[]},receipt={id,kind:'mutation',action:'create',path:file,label:file,files:[],addedLines:1,removedLines:0}
+     const bytes=content+' '+file
+     await store.beginMutation(run,root,preview,null,hash(bytes),receipt,[])
+     await writeFile(path.join(root,file),bytes)
+     await store.finishMutation(run,id,'applied',receipt,await captureSnapshot(root,file))
+   }
+   await store.checkpoint(run,'done','',1,null,{id:run,type:'completed'})
+ }
+ async function undo(thread,run){
+   const source=await store.rollbackSource(thread,run,run)
+   const s={...session(root,await planRollback(root,source.operations)),id:randomUUID(),threadId:thread,turnId:run,tailId:run}
+   await store.createRollback(s)
+   await executeRollback(s,false,false,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
+   return (await store.reverts())[0]
+ }
+ async function redo(s){
+   await store.prepareRedo(s,await planRedo(s))
+   const prepared=(await store.reverts())[0]
+   await executeRollback(prepared,true,false,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
+   await store.clearRollback(s.id)
+ }
+ async function expectFiles(content){
+   for(const file of names){
+     if(content===null)assert.equal(await existence(path.join(root,file)),false,file)
+     else assert.equal(await readFile(path.join(root,file),'utf8'),content+' '+file)
+   }
+ }
+ try{
+   await create('tab1','a','A')
+   const first=await undo('tab1','a');await expectFiles(null)
+   assert.deepEqual(await readdir(bin),[],'Undoing A creation does not use Recycle Bin')
+   await store.close();store=new ChatStore(home,async()=>root)
+   assert.equal((await store.reverts())[0].id,first.id)
+   await create('tab2','b','B');await expectFiles('B')
+   await redo((await store.reverts())[0]);await expectFiles('A')
+   const second=await undo('tab2','b');await expectFiles(null)
+   await redo(second);await expectFiles('B')
+   assert.equal((await store.read('tab1')).length,2)
+   assert.equal((await store.read('tab2')).length,2)
+   const saved=await Promise.all((await readdir(bin)).map(name=>readFile(path.join(bin,name),'utf8')))
+   for(const file of names){assert.ok(saved.includes('A '+file));assert.ok(saved.includes('B '+file))}
  }finally{await store.close()}
 })

@@ -1,10 +1,10 @@
-import { rasterMediaType, type ProjectImage } from '../../src/shared/projectPreview'
-import { readProjectBytes, WorkspaceAccessError } from './projectFilesystem'
+import { rasterMediaType, type ProjectImage } from '../../src/shared/projectPreview.ts'
+import { readProjectBytes, WorkspaceAccessError } from './projectFilesystem.ts'
 
 const imageByteLimit = 12 * 1024 * 1024
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 
-function matchesImageType(bytes: Buffer, mime: string): boolean {
+export function matchesImageType(bytes: Buffer, mime: string): boolean {
   switch (mime) {
     case 'image/png': return bytes.subarray(0, 8).equals(pngSignature)
     case 'image/jpeg': return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255

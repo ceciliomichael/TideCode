@@ -21,7 +21,7 @@ export const aiModelKey = (model: Pick<AiModel,'id'|'profileId'|'providerKind'>)
 export interface AiProfile { id: string; label: string; email?: string; connected: boolean; planEnabled: boolean }
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
-export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; messages: AiTextMessage[]; system?: string; task?: true; codeModeHistory?: import('ai').ModelMessage[] }
+export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; messages: AiTextMessage[]; system?: string; task?: true; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample }
 export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number }
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
@@ -30,8 +30,12 @@ export interface MutationPreview {
   files: MutationFile[]; diffs: WorkspaceDiff[]
 }
 export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; folder: boolean; batch?: boolean }
+export interface ReadImageMetadata { kind:'image'; path:string; mediaType:string; width:number; height:number; byteLength:number }
+export interface DiscoveryReceiptEntry { name: string; parameters?: Record<string, string | undefined>; description?: string }
 export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolean } & (
-  { kind: 'discovery'; entries: { name: string; description: string }[] } |
+  ReadImageMetadata |
+  { kind: 'steer'; text: string; draft: import('./composerMentions').ComposerDraft } |
+  { kind: 'discovery'; entries: DiscoveryReceiptEntry[] } |
   { kind: 'read'; path: string; startLine: number; endLine: number; text: string } |
   { kind: 'list'; path: string; entries: string[] } |
   { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] } |
@@ -45,7 +49,7 @@ export type AiRunEvent = ({ id: string; type: 'text' | 'reasoning'; delta: strin
   | { id: string; type: 'tool'; receipts: WorkspaceToolReceipt[] }
   | { id: string; type: 'approval'; proposal: MutationPreview }
   | { id: string; type: 'approval-cleared'; proposalId: string }
-  | { id: string; type: 'completed'; usage?: { inputTokens: number; outputTokens: number } }
+  | { id: string; type: 'completed'; steered?: true; usage?: { inputTokens: number; outputTokens: number } }
   | { id: string; type: 'cancelled' }
   | { id: string; type: 'withdrawn'; threadId: string; threadRemoved: boolean }
   | { id: string; type: 'error'; message: string }) & { at?: number }
@@ -53,6 +57,8 @@ export type AiResult<T> = { ok: true; value: T } | { ok: false; message: string 
 export interface RevertPreview {
   id: string; threadId: string; turnId: string; tailId: string; projectId: string
   paths: string[]; state: 'undoing' | 'preview' | 'redoing' | 'blocked'
+  resumable?: boolean
+  draft?: import('./composerMentions').ComposerDraft
 }
 export interface AiBridge {
   state(): Promise<AiResult<AiProviderState>>
@@ -69,9 +75,14 @@ export interface AiBridge {
   manageUsage(): Promise<AiResult<void>>
   generateGitMessage(request: GitMessageRequest): Promise<AiResult<{ message: string }>>
   cancelGitMessage(id: string): Promise<AiResult<void>>
-  start(request: import('./chatHistory').ChatStartRequest): Promise<AiResult<{ text: string }>>
+  start(request: import('./chatHistory').ChatStartRequest): Promise<AiResult<{ text: string; codeModeExample?: import('./codeModePrompt').CodeModeExample }>>
+  followUps(): Promise<AiResult<import('./chatHistory').FollowUpEntry[]>>
+  enqueueFollowUp(runId: string, input: {id:string;text:string;draft:import('./composerMentions').ComposerDraft;behavior:'queue'|'steer';model?:string;effort?:string;approvalMode?:ApprovalMode}): Promise<AiResult<import('./chatHistory').FollowUpEntry>>
+  removeFollowUp(id:string):Promise<AiResult<void>>
+  moveFollowUp(id:string,beforeId:string|null):Promise<AiResult<void>>
   cancel(id: string, withdrawEmpty?: boolean): Promise<AiResult<void>>
-  previewRevert(threadId:string,turnId:string,tailId:string):Promise<AiResult<RevertPreview>>
+  previewRevert(threadId:string,turnId:string,tailId:string,draft?:import('./composerMentions').ComposerDraft):Promise<AiResult<RevertPreview>>
+  saveRevertDraft(id:string,draft:import('./composerMentions').ComposerDraft):Promise<AiResult<void>>
   redoRevert(id:string):Promise<AiResult<void>>
   pendingReverts():Promise<AiResult<RevertPreview[]>>
   decideApproval(runId: string, proposalId: string, decision: 'approved' | 'denied'): Promise<AiResult<void>>

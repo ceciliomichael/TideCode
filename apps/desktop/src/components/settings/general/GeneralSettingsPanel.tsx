@@ -45,7 +45,7 @@ export function GeneralSettingsPanel({ settings, onUpdate }: SettingsPageProps) 
           <Select className={styles.language + ' ' + settingsFields.select} label="Language" variant="outline" options={languages} value={settings.language}
             onValueChange={(value) => onUpdate({ language: value as AppLanguage })} />
         </SettingsRow>
-        <SettingsRow title="Follow-up behavior" description="Queue waits for the full turn. Steer sends after the next successful tool call, or when the turn ends. This preference will apply when the agent runtime is connected.">
+        <SettingsRow title="Follow-up behavior" description="Queue sends messages in order after the current turn. Steer delivers them after the active tool batch, or as the next turn if no tool call remains.">
           <Tabs selectionOnly selectedStyle="ghost" className={styles.segmented} label="Follow-up behavior" items={followUps} value={settings.followUpBehavior}
             onValueChange={(value) => { if (value) onUpdate({ followUpBehavior: value as FollowUpBehavior }) }} />
         </SettingsRow>

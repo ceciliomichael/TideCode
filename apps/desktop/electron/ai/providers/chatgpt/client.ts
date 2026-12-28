@@ -38,22 +38,23 @@ export async function streamChat(token: string, request: AiRunRequest, signal: A
     const headers = new Headers(init.headers)
     headers.set('Authorization', `Bearer ${token}`)
     headers.delete('openai-organization'); headers.delete('openai-project')
-    const body = normalizeRequest(init.body, request.task, !!step)
-    try { await step?.admit(body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
+    let body = normalizeRequest(init.body, request.task, !!step)
+    try { if (step) body = await step.admit(body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
     return transport(url, { ...init, body, headers, redirect: 'error' })
   } })
   const result = streamText({ model: provider.responses(request.model), messages: step?.messages ?? request.messages, ...(step ? { tools: codeModeTools } : {}), ...(request.system ? { system: request.system } : {}),
     providerOptions: { openai: { store: false, ...(request.effort ? { reasoningEffort: request.effort, ...(request.effort !== 'none' && !request.task ? { reasoningSummary: 'auto' as const } : {}) } : {}) } },
     abortSignal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]), maxRetries: 0, includeRawChunks: true,
     ...(request.task || step ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: presentationChunk }) } : {}) })
-  let completed = false
+  let completed = false, toolStreaming = false
   const reasoningParts = new Set<string>()
   let reasoningTail = ''
   for await (const part of result.fullStream) {
     signal.throwIfAborted()
-    if (part.type === 'text-delta') emit({ id: request.id, type: 'text', delta: part.text })
-    else if (part.type === 'reasoning-start') emit({ id: request.id, type: 'reasoning', delta: '' })
+    if (part.type === 'text-delta') { toolStreaming = false; emit({ id: request.id, type: 'text', delta: part.text }) }
+    else if (part.type === 'reasoning-start') { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: '' }) }
     else if (part.type === 'reasoning-delta' && part.text) {
+      toolStreaming = false
       // OpenAI assigns each summary part its own SDK reasoning ID. Separate
       // parts as Markdown paragraphs, but preserve ordinary deltas verbatim.
       const newPart = !reasoningParts.has(part.id)
@@ -65,11 +66,14 @@ export async function streamChat(token: string, request: AiRunRequest, signal: A
       reasoningTail = (reasoningTail + delta).slice(-2)
       emit({ id: request.id, type: 'reasoning', delta })
     }
+    else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
+      if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
+    }
     else if (part.type === 'raw') {
       const raw = part.rawValue as { type?: string } | null
       if (raw?.type === 'response.completed') completed = true
       if (raw?.type === 'response.failed' || raw?.type === 'response.incomplete') throw new Error('ChatGPT response did not complete.')
-    } else if (part.type === 'error') throw budgetError ?? new Error('ChatGPT request failed. Check your connection and plan usage.')
+    } else if (part.type === 'error') throw budgetError ?? new Error(step?.imageCount ? 'ChatGPT could not process the image tool result. Check that the selected model supports image input.' : 'ChatGPT request failed. Check your connection and plan usage.')
   }
   signal.throwIfAborted()
   if (!completed) throw new Error('ChatGPT stream ended before completion.')

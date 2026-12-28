@@ -3,6 +3,7 @@ import "../../../utilities/focusModality";
 import {
   Fragment,
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -211,6 +212,8 @@ export interface CodeBlockProps extends Omit<ElementProps<"div">, "children"> {
   copy?: boolean;
   highlight?: boolean;
   maxHeight?: number;
+  /** Read-only chat snippets do not need a Monaco instance or language worker. */
+  lightweight?: boolean;
 }
 function PendingCode({
   code,
@@ -221,7 +224,16 @@ function PendingCode({
   diff = false,
   highlight = true,
   maxHeight = 480,
+  lightweight = false,
 }: CodeBlockProps) {
+  const pre = useRef<HTMLPreElement>(null);
+  const [near, setNear] = useState(!lightweight);
+  useEffect(() => {
+    if (!lightweight || !pre.current || typeof IntersectionObserver === "undefined") { setNear(true); return; }
+    const observer = new IntersectionObserver(entries => setNear(entries.some(entry => entry.isIntersecting)), { rootMargin: "600px" });
+    observer.observe(pre.current);
+    return () => observer.disconnect();
+  }, [lightweight]);
   const [result, setResult] = useState<{
     code: string;
     language: string;
@@ -229,6 +241,7 @@ function PendingCode({
   } | null>(null);
   useEffect(() => {
     let active = true;
+    if (!near) { setResult(null); return; }
     if (highlight && resolvedLanguage !== "text") {
       import("./highlight")
         .then((module) => module.highlightCode(code, resolvedLanguage))
@@ -242,7 +255,7 @@ function PendingCode({
     return () => {
       active = false;
     };
-  }, [code, resolvedLanguage, highlight]);
+  }, [code, resolvedLanguage, highlight, near]);
   const lines =
     highlight &&
     result?.code === code &&
@@ -252,6 +265,7 @@ function PendingCode({
       : code.split("\n").map((content) => [{ content }]);
   return (
     <pre
+      ref={pre}
       className={s.pre}
       tabIndex={0}
       aria-label={filename || resolvedLanguage + " code"}
@@ -303,6 +317,7 @@ export function CodeBlock({
   copy = true,
   highlight = true,
   maxHeight = 480,
+  lightweight = false,
   className,
   ...props
 }: CodeBlockProps) {
@@ -340,6 +355,15 @@ export function CodeBlock({
   );
   const resolvedLanguage = resolveCodeLanguage(language, filename);
   const limit = Number.isFinite(maxHeight) ? Math.max(40, maxHeight) : 480;
+  // For exceptionally large fences retain Monaco's virtualized viewport rather
+  // than mounting thousands of spans. Typical snippets need only static text.
+  const large = code.length > 24_576 || code.split("\n").length > 200;
+  const staticViewer = lightweight && !large;
+  const source = large ? <pre className={s.pre} data-raw-code tabIndex={0} style={{ maxHeight: limit }} aria-label={filename || resolvedLanguage + " code"}><code>{code}</code></pre> : <PendingCode
+    code={code} language={resolvedLanguage} filename={filename}
+    lineNumbers={lineNumbers} highlightLines={highlightLines} diff={diff}
+    highlight={highlight} maxHeight={limit} lightweight={staticViewer}
+  />;
   return (
     <div
       {...props}
@@ -360,28 +384,20 @@ export function CodeBlock({
       ) : (
         copy && <div className={s.copyOnly}>{actions}</div>
       )}
-      <MonacoCodeView
-        code={code}
-        language={resolvedLanguage}
-        label={filename || resolvedLanguage + " code"}
-        lineNumbers={lineNumbers}
-        highlightLines={highlightLines}
-        diff={diff || resolvedLanguage === "diff"}
-        wrap={wrapped}
-        highlight={highlight}
-        maxHeight={limit}
-      >
-        <PendingCode
+      {staticViewer ? <div className={s.viewer} data-viewer-status="ready" data-code-viewer="static">{source}</div> : (
+        <MonacoCodeView
           code={code}
           language={resolvedLanguage}
-          filename={filename}
+          label={filename || resolvedLanguage + " code"}
           lineNumbers={lineNumbers}
           highlightLines={highlightLines}
-          diff={diff}
+          diff={diff || resolvedLanguage === "diff"}
+          wrap={wrapped}
           highlight={highlight}
           maxHeight={limit}
-        />
-      </MonacoCodeView>
+          releaseOffscreen={lightweight}
+        >{source}</MonacoCodeView>
+      )}
     </div>
   );
 }

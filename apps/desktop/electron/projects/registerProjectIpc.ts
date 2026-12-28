@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises'
 import path from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import type { ProjectBatchEntry, ProjectBatchOutcome, ProjectDocumentFailure, ProjectSelection, WorkspaceResult } from '../../src/shared/projectWorkspace'
-import { canonicalProjectRoot, inspectProjectTarget, parseProjectReference, readProjectDirectory, readProjectText,
+import { canonicalProjectRoot, inspectProjectTarget, inspectProjectFiles, parseProjectReference, readProjectDirectory, readProjectText,
   WorkspaceAccessError, workspaceErrorMessage } from './projectFilesystem'
 import { createProjectStore, publicProject } from './projectStore'
 import { createWorkspaceStateStore } from './workspaceStateStore'
@@ -236,6 +236,8 @@ export function registerProjectIpc(rendererUrl: string) {
   })
   handle('directory', 'Could not list this folder.', async (_event, id, relative, after) =>
     readProjectDirectory(await store.rootFor(id), relative, after))
+  handle('inspect-files', 'Could not confirm the workspace files.', async (_event, id, paths) =>
+    inspectProjectFiles(await store.rootFor(id), paths))
   handle('file', 'Could not preview this file.', async (_event, id, relative) =>
     readProjectText(await store.rootFor(id), relative))
 

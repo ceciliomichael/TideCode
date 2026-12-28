@@ -80,6 +80,13 @@ export async function loadCodeHighlighter(requested: readonly string[]) {
 
 export const codeHighlightLanguages = Object.keys(loaders);
 
+/** Fetch only a grammar module; do not allocate a tokenizer or editor engine
+ * until the user actually opens a document. */
+export async function prefetchEditorGrammar(name: string) {
+  const language = normalizeCodeLanguage(name) as Language;
+  if (Object.hasOwn(loaders, language)) await loaders[language]();
+}
+
 /** Keep editor theme state separate from dual-theme CodeBlock highlighting. */
 let editorHighlighter: ReturnType<typeof createHighlighter> | undefined;
 const editorGrammars = new Map<Language, Promise<void>>();

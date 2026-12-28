@@ -88,6 +88,35 @@ export function sameEntry(left: Stats, right: Stats) {
   return left.dev === right.dev && left.ino === right.ino && left.birthtimeMs === right.birthtimeMs
 }
 
+// A failed preview is not evidence of a deleted file. Only inspect metadata,
+// and require the original project root to remain reachable before reporting
+// any absence. Permission, link and other transient failures stay unknown.
+export async function inspectProjectFiles(root: string, input: unknown) {
+  if (!Array.isArray(input) || input.length > 128) throw new WorkspaceAccessError('Invalid file presence request.')
+  const paths = [...new Set(input.map(relative => parseProjectReference(relative).join('/')))]
+  if (paths.includes('')) throw new WorkspaceAccessError('Invalid file presence request.')
+  const initial = await inspectProjectTarget(root, [])
+  const present: string[] = [], missing: string[] = []
+  // Bound filesystem concurrency without allocating or reading file contents.
+  for (let offset = 0; offset < paths.length; offset += 8) {
+    const results = await Promise.all(paths.slice(offset, offset + 8).map(async relative => {
+      try {
+        const { info } = await inspectProjectTarget(root, parseProjectReference(relative))
+        return { relative, state: info.isFile() ? 'present' : 'missing' }
+      } catch (error) {
+        return { relative, state: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unknown' }
+      }
+    }))
+    for (const item of results) {
+      if (item.state === 'present') present.push(item.relative)
+      if (item.state === 'missing') missing.push(item.relative)
+    }
+  }
+  const verified = await inspectProjectTarget(root, [])
+  if (!sameEntry(initial.info, verified.info)) throw new WorkspaceAccessError('The project folder changed.')
+  return { present, missing }
+}
+
 export async function readProjectDirectory(root: string, relativePath: unknown, after?: unknown): Promise<DirectoryListing> {
   const parts = parseProjectReference(relativePath)
   const { target, info } = await inspectProjectTarget(root, parts)

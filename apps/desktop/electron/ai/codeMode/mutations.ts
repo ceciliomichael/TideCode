@@ -13,7 +13,7 @@ const hash=(bytes: Buffer|string)=>createHash('sha256').update(bytes).digest('he
 const bom=Buffer.from([0xef,0xbb,0xbf])
 const maxArtifact=512*1024
 const maxDeletionEntries=128
-export type MutationName='patch'|'write'|'delete'
+export type MutationName='edit'|'write'|'delete'
 export type PreparedMutation = {
   root: string
   preview: MutationPreview
@@ -32,7 +32,7 @@ function text(value: unknown, label: string) {
   return value as string
 }
 function only(args: Record<string,unknown>, allowed: string[]) {
-  if(Object.keys(args).some(key=>!allowed.includes(key)))reject('Unknown mutation parameter. Inspect tools.describe first.')
+  if(Object.keys(args).some(key=>!allowed.includes(key)))reject('Unknown mutation parameter. Allowed: '+allowed.join(', ')+'. Use the built-in function reference.')
 }
 function counts(oldContent: string,newContent: string) {
   const changes=diffLines(normalizeProjectLineEndings(oldContent),normalizeProjectLineEndings(newContent),{timeout:250})
@@ -154,11 +154,12 @@ export async function prepareMutation(root:string,name:MutationName,relative:str
   }
   if(name==='write'){
     only(args,['path','content','revision'])
+    if(typeof args.content!=='string')reject('Write content must be a string. For multiline text use content:data.text with exec data:{text: ...}.')
     const draft=text(args.content,'file content')
-    if(args.revision===null){
+    if(args.revision===undefined||args.revision===null){
       const parent=await inspectProjectTarget(root,parts.slice(0,-1))
       if(!parent.info.isDirectory())reject('The destination parent is not a directory.')
-      try{await inspectProjectTarget(root,parts);reject('The destination already exists. Read its revision before replacing it.')}
+      try{await inspectProjectTarget(root,parts);reject('The destination already exists. Use Edit for partial changes or Read its revision for replacement.')}
       catch(error){if(!missing(error))throw error}
       const ending=await newEnding(root,parts)
       const content=normalizeProjectLineEndings(draft).replace(/\n/g,ending)
@@ -170,11 +171,11 @@ export async function prepareMutation(root:string,name:MutationName,relative:str
         return {changed:true,revision:saved.version}
       }}
     }
-    if(typeof args.revision!=='string')reject('Write requires null to create, or the current Read revision to replace.')
+    if(typeof args.revision!=='string')reject('Omit revision (or use null) to create; replacement requires the current Read revision.')
   }else only(args,['path','edits'])
   const original=await existing(root,relative)
   let content:string
-  if(name==='patch'){
+  if(name==='edit'){
     if(!Array.isArray(args.edits)||args.edits.some(item=>!item||typeof item!=='object'||Array.isArray(item)||Object.keys(item).some(key=>key!=='oldText'&&key!=='newText')))reject('Provide an array of oldText/newText replacements.')
     const edits=(args.edits as Record<string,unknown>[]).map(item=>({oldText:text(item.oldText,'oldText'),newText:text(item.newText,'newText')})) satisfies TextEdit[]
     content=applyTextEdits(original.source,edits,relative)

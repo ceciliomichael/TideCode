@@ -74,28 +74,32 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
       // Never forward any ChatGPT credential or ambient API key.
       if (profile.apiKey) headers.set('Authorization', 'Bearer ' + profile.apiKey)
       else headers.delete('Authorization')
+      let body = init.body
       if (step) {
-        if (typeof init.body !== 'string') throw new Error('Invalid provider request.')
-        try { await step.admit(init.body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
+        if (typeof body !== 'string') throw new Error('Invalid provider request.')
+        try { body = await step.admit(body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
       }
-      return transport(url, { ...init, headers, redirect: 'error' })
+      return transport(url, { ...init, body, headers, redirect: 'error' })
     },
   })
   try {
     const response = streamText({
       model: provider.chatModel(request.model), messages: step?.messages ?? request.messages, maxRetries: 0,
-      ...(step ? { tools: codeModeTools, maxOutputTokens: step.maxOutputTokens } : {}),
+      ...(step ? { tools: codeModeTools } : {}),
       ...(request.system ? { system: request.system } : {}),
       ...(request.task ? { maxOutputTokens: 1024 } : {}),
       abortSignal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
       ...(request.task || step ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: 'word' }) } : {}),
     })
-    let finished = false
+    let finished = false, toolStreaming = false
     for await (const part of response.fullStream) {
       signal.throwIfAborted()
-      if (part.type === 'text-delta') emit({ id: request.id, type: 'text', delta: part.text })
-      else if (part.type === 'reasoning-start') emit({ id: request.id, type: 'reasoning', delta: '' })
-      else if (part.type === 'reasoning-delta' && part.text) emit({ id: request.id, type: 'reasoning', delta: part.text })
+      if (part.type === 'text-delta') { toolStreaming = false; emit({ id: request.id, type: 'text', delta: part.text }) }
+      else if (part.type === 'reasoning-start') { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: '' }) }
+      else if (part.type === 'reasoning-delta' && part.text) { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: part.text }) }
+      else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
+        if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
+      }
       else if (part.type === 'error') throw new Error('Custom provider request failed.')
       else if (part.type === 'finish') {
         if (part.finishReason === 'error' || (request.task && part.finishReason !== 'stop')) throw new Error('Custom provider response did not complete.')
@@ -110,6 +114,7 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
   } catch {
     if (signal.aborted) throw signal.reason
     if (budgetError) throw budgetError
+    if (step?.imageCount) throw new Error('Custom provider could not process the image tool result. Check that the selected model and endpoint support image input.')
     // Provider errors may contain full request bodies, URLs and secrets.
     throw new Error('Custom provider request failed. Check the model, connection and reasoning settings.')
   }

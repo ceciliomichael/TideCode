@@ -26,8 +26,10 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 - [2026-12-23](2026-12-23/index.md): real diff scrollbar edge, shared tab expiration, AI provider/chat, native terminal, ripgrep Search and Git-task setup preview.
 - [2026-12-24](2026-12-24/index.md): responsive panel resize, progressive Search overflow and scaling empty states.
 
-- [2026-12-28](2026-12-28/index.md): Code Mode tools, approval/recovery, reversible workspace rollback, and Explorer virtual multi-selection and safe batch file actions.
+- [2026-12-28](2026-12-28/index.md): Code Mode tools, approval/recovery, reversible workspace rollback, Explorer virtual multi-selection, [measured memory optimization](2026-12-28/memory-optimization.md), and [remaining memory audit](2026-12-28/memory-audit.md).
 
 Dates use Michael’s Philippine local time. Reconstructed milestones use Git author dates; the dates do not establish when every decision was first discussed. Days with no verifiable milestone or reusable note are not invented.
 
 Create dated folders only for meaningful reusable knowledge. Index each note in its day's index and keep this master index navigational. Follow [AGENTS.md](../AGENTS.md).
+
+- [2026-12-29](2026-12-29/index.md): local Qwen Code Mode reliability and missing-return recovery. Includes [follow-up turns and project instructions](2026-12-29/follow-ups-and-project-instructions.md).

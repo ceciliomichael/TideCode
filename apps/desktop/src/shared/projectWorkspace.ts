@@ -135,6 +135,7 @@ export interface ProjectWorkspaceBridge {
   cancelProject: (token: string) => Promise<void>
   findMentionFiles: (projectId: string, request: string, query: string) => Promise<WorkspaceResult<{ entries: ProjectMentionEntry[]; limited: boolean }>>
   cancelMentionFiles: (request: string) => Promise<void>
+  inspectFiles: (projectId: string, paths: string[]) => Promise<WorkspaceResult<{ present: string[]; missing: string[] }>>
   listDirectory: (projectId: string, relativePath: string, after?: WorkspaceEntry) => Promise<WorkspaceResult<DirectoryListing>>
   readTextFile: (projectId: string, relativePath: string) => Promise<WorkspaceResult<string>>
   watchDirectories: (projectId: string, subscription: string, directories: string[]) => Promise<WorkspaceResult<void>>

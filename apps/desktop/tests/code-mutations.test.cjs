@@ -43,20 +43,24 @@ test('guarded Patch and Write retain BOM, mixed endings, prevent stale replaceme
   const bom=Buffer.from([0xef,0xbb,0xbf])
   const original=Buffer.concat([bom,Buffer.from('\treturn value;  \r\nconst a = 1;\rconst b = 2;\n')])
   await writeFile(file,original)
-  const patch=await prepareMutation(root,'patch','src/file.ts',{path:'src/file.ts',edits:[{oldText:'  return value;',newText:'  return result;'}]},signal,async()=>{})
+  const patch=await prepareMutation(root,'edit','src/file.ts',{path:'src/file.ts',edits:[{oldText:'  return value;',newText:'  return result;'}]},signal,async()=>{})
   assert.deepEqual(await readFile(file),original)
   const outcome=await patch.apply(signal);assert.ok(outcome.changed)
   assert.deepEqual(await readFile(file),Buffer.concat([bom,Buffer.from('\treturn result;  \r\nconst a = 1;\rconst b = 2;\n')]))
   assert.equal(patch.preview.files[0].addedLines,1);assert.equal(patch.preview.files[0].removedLines,1)
-  const stale=await prepareMutation(root,'patch','src/file.ts',{path:'src/file.ts',edits:[{oldText:'const a = 1;',newText:'const a = 9;'}]},signal,async()=>{})
+  const stale=await prepareMutation(root,'edit','src/file.ts',{path:'src/file.ts',edits:[{oldText:'const a = 1;',newText:'const a = 9;'}]},signal,async()=>{})
   await writeFile(file,'external edit')
   await assert.rejects(stale.apply(signal),/changed/)
   assert.equal((await readFile(file,'utf8')),'external edit')
   await assert.rejects(prepareMutation(root,'write','src/file.ts',{path:'src/file.ts',content:'oops',revision:outcome.revision},signal,async()=>{}),/changed/)
+  await assert.rejects(prepareMutation(root,'write','src/file.ts',{path:'src/file.ts',content:'oops'},signal,async()=>{}),/already exists/)
+  await assert.rejects(prepareMutation(root,'write','src/file.ts',{path:'src/file.ts',content:'oops',revision:null},signal,async()=>{}),/already exists/)
+  await assert.rejects(prepareMutation(root,'write','src/bad.txt',{path:'src/bad.txt',content:'oops',revision:false},signal,async()=>{}),/revision/)
+
   await writeFile(path.join(root,'.editorconfig'),'root = true\n[*.ts]\nend_of_line = crlf\n')
-  const created=await prepareMutation(root,'write','src/new.ts',{path:'src/new.ts',content:'one\ntwo\n',revision:null},signal,async()=>{})
+  const created=await prepareMutation(root,'write','src/new.ts',{path:'src/new.ts',content:'one\ntwo\n'},signal,async()=>{})
   await created.apply(signal);assert.equal(await readFile(path.join(root,'src','new.ts'),'utf8'),'one\r\ntwo\r\n')
-  const race=await prepareMutation(root,'write','src/race.txt',{path:'src/race.txt',content:'new',revision:null},signal,async()=>{})
+  const race=await prepareMutation(root,'write','src/race.txt',{path:'src/race.txt',content:'new'},signal,async()=>{})
   await writeFile(path.join(root,'src','race.txt'),'external')
   await assert.rejects(race.apply(signal),/already exists|changed/)
   assert.equal(await readFile(path.join(root,'src','race.txt'),'utf8'),'external')
@@ -75,16 +79,14 @@ test('recursive Delete snapshots exact files, refuses stale target and recycles 
   assert.equal(prepared.preview.files.length,1);assert.equal(prepared.preview.diffs[0].oldContent,'after\n')
   await prepared.apply(signal);assert.equal(await readFile(path.join(root,'recycled','file.ts'),'utf8'),'after\n')
 })
-test('mode discovery, Manual review, deny, stale mode and optional second argument stop the guest before approval',async t=>{
+test('Manual review and optional confirmation work on the first operation without discovery',async t=>{
   const {root,file}=await fixture(t);await writeFile(file,'before')
   const [{createWorkspaceRegistry},{executeCodeMode},{DeferredOperation}]=await Promise.all([registry,executor,approval])
   let approved=false,asked=0,applied=0
   const policy={mode:'Manual',recycle:async()=>{},ask:async()=>{asked++;return approved},apply:async(prepared,s)=>{applied++;return prepared.apply(s)}}
   const reg=createWorkspaceRegistry(async()=>root,async()=>{},policy)
-  const code='return await tools.patch({path:"src/file.ts",edits:[{oldText:"before",newText:"after"}]})'
-  assert.equal((await executeCodeMode(code,reg.dispatch,signal)).code,'MODE_DISCOVERY_REQUIRED')
-  reg.runtime.delivered()
-  const stopped=await executeCodeMode('await tools.patch({path:"src/file.ts",edits:[{oldText:"before",newText:"after"}]});return "should not run"',reg.dispatch,signal)
+  const code='return await tools.edit({path:"src/file.ts",edits:[{oldText:"before",newText:"after"}]})'
+  const stopped=await executeCodeMode('await tools.edit({path:"src/file.ts",edits:[{oldText:"before",newText:"after"}]});return "should not run"',reg.dispatch,signal)
   assert.ok(stopped instanceof DeferredOperation);assert.equal(asked,0);assert.equal(applied,0)
   assert.equal((await stopped.complete(signal)).result.status,'denied')
   assert.equal(await readFile(file,'utf8'),'before')
@@ -92,9 +94,9 @@ test('mode discovery, Manual review, deny, stale mode and optional second argume
   const next=await executeCodeMode(code,reg.dispatch,signal);await next.complete(signal)
   assert.equal(applied,1);assert.equal(await readFile(file,'utf8'),'after')
   const auto=createWorkspaceRegistry(async()=>root,async()=>{},{...policy,mode:'Approve for me'})
-  auto.runtime.delivered()
-  assert.equal((await auto.dispatch('list',{},signal)).approvalMode,'Approve for me')
-  const request=await executeCodeMode('return await tools.patch({path:"src/file.ts",edits:[{oldText:"after",newText:"later"}]},{requireApproval:true})',auto.dispatch,signal)
+  assert.equal((await auto.dispatch('list',{},signal)).approvalMode,undefined)
+  assert.equal((await auto.dispatch('list',{query:'edit',limit:1},signal)).tools[0].approvalMode,undefined)
+  const request=await executeCodeMode('return await tools.edit({path:"src/file.ts",edits:[{oldText:"after",newText:"later"}]},{requireApproval:true})',auto.dispatch,signal)
   assert.ok(request instanceof DeferredOperation)
   assert.equal(await readFile(file,'utf8'),'after')
   const controller=new AbortController();controller.abort()
@@ -112,8 +114,7 @@ test('two separate agents editing the same captured revision produce one success
    apply:async(prepared,s)=>{const outcome=await prepared.apply(s);if(outcome.changed)receipts[index].push(appliedReceipt(prepared.preview));return {status:outcome.changed?'applied':'unchanged'}}
  })
  const agents=[make(0),make(1)]
- agents.forEach(agent=>agent.runtime.delivered())
- const pending=await Promise.all(agents.map((agent,index)=>executeCodeMode('return await tools.patch({path:"src/file.ts",edits:[{oldText:"original",newText:'+JSON.stringify('agent '+index)+'}]})',agent.dispatch,signal)))
+ const pending=await Promise.all(agents.map((agent,index)=>executeCodeMode('return await tools.edit({path:"src/file.ts",edits:[{oldText:"original",newText:'+JSON.stringify('agent '+index)+'}]})',agent.dispatch,signal)))
  const outcomes=await Promise.all(pending.map(operation=>operation.complete(signal)))
  const statuses=outcomes.map(outcome=>outcome.result.status)
  assert.deepEqual(statuses.slice().sort(),['applied','error'])
@@ -121,4 +122,231 @@ test('two separate agents editing the same captured revision produce one success
  assert.equal(await readFile(file,'utf8'),'agent '+winner)
  assert.equal(receipts[winner][0].kind,'mutation')
  assert.deepEqual(receipts[loser].map(receipt=>receipt.kind),['error'])
+})
+
+test('each listed tool example executes and separate data preserves formatted files beyond the old code-size limit',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  await writeFile(path.join(root,'src','index.ts'),'export const theme = "dark";\n')
+  await writeFile(path.join(root,'src','example.ts'),'const value = 1\n')
+  await writeFile(path.join(root,'obsolete.txt'),'obsolete')
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:target=>rename(target,path.join(root,'recycled.txt')),ask:async()=>{throw Error('Unexpected approval')},
+    apply:async(prepared,s)=>{const result=await prepared.apply(s);return {status:result.changed?'applied':'unchanged',revision:result.revision}}
+  })
+  for(const name of ['read','dir','search','edit','write','delete']){
+    const contract=(await reg.dispatch('list',{query:name,limit:1},signal)).tools[0]
+    const result=await executeCodeMode(contract.example.code,reg.dispatch,signal,contract.example.data)
+    assert.notEqual(result.status,'error',JSON.stringify(result))
+  }
+  assert.equal(await readFile(path.join(root,'src','example.ts'),'utf8'),'const value = 2\n')
+  assert.equal(await readFile(path.join(root,'notes.md'),'utf8'),'# Notes\n\n- First item\n')
+  assert.equal(await readFile(path.join(root,'recycled.txt'),'utf8'),'obsolete')
+  const text='<!doctype html>\n<html>\n  <body>\n'+('    <p class="example">Hello &amp; World! \x60quoted\x60 🌊</p>\n').repeat(1024)+'  </body>\n</html>\n'
+  assert.ok(Buffer.byteLength(text)>32768)
+  const written=await executeCodeMode('return await tools.write({path:"index.html",content:data.html,revision:null})',reg.dispatch,signal,{html:text})
+  assert.equal(written.status,'applied',JSON.stringify(written))
+  assert.equal(await readFile(path.join(root,'index.html'),'utf8'),text)
+  const script='const message = \x60Hello ${name}\x60;\nconsole.log("message:", message);\n'
+  const js=await executeCodeMode('return await tools.write({path:"script.js",content:data.text,revision:null})',reg.dispatch,signal,{text:script})
+  assert.equal(js.status,'applied');assert.equal(await readFile(path.join(root,'script.js'),'utf8'),script)
+  const patch=await executeCodeMode('return await tools.edit({path:"script.js",edits:[{oldText:data.old,newText:data.new}]})',reg.dispatch,signal,{old:script,new:script.replace('Hello','Hi')})
+  assert.equal(patch.status,'applied')
+  assert.equal(await readFile(path.join(root,'script.js'),'utf8'),script.replace('Hello','Hi'))
+})
+
+
+test('Write contract uses a simple create-only example after parent listing; Edit is the exposed name',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  let applied=0
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>{throw Error('Unexpected approval')},
+    apply:async(prepared,s)=>{applied++;const outcome=await prepared.apply(s);return {status:outcome.changed?'applied':'unchanged'}}
+  })
+  assert.equal((await reg.dispatch('read',{path:'notes.md',lineCount:1},signal)).code,'NOT_FOUND')
+  assert.equal((await reg.dispatch('read',{path:'src/missing.txt',lineCount:1},signal)).code,'NOT_FOUND')
+  assert.notEqual((await reg.dispatch('read',{path:'missing/child.txt',lineCount:1},signal)).code,'NOT_FOUND')
+  assert.notEqual((await reg.dispatch('read',{path:'src',lineCount:1},signal)).code,'NOT_FOUND')
+  assert.notEqual((await reg.dispatch('read',{path:'../outside.txt',lineCount:1},signal)).code,'NOT_FOUND')
+  const contract=(await reg.dispatch('list',{query:'write',limit:1},signal)).tools[0]
+  assert.match((await import('../src/shared/codeModePrompt.ts')).codeModeExample[1].content,/tools.dir once per parent/)
+  const listing=await reg.dispatch('dir',{path:'.'},signal)
+  assert.equal(listing.nextCursor,null)
+  assert.ok(!listing.entries.some(entry=>entry.name==='notes.md'))
+  assert.doesNotMatch(contract.example.code,/tools.dir|revision:null/)
+  const created=await executeCodeMode(contract.example.code,reg.dispatch,signal,contract.example.data)
+  assert.equal(created.status,'applied')
+  const original=await readFile(path.join(root,'notes.md'),'utf8')
+  const duplicate=await executeCodeMode(contract.example.code,reg.dispatch,signal,{text:'Do not replace'})
+  assert.equal(duplicate.status,'error')
+  assert.equal(applied,1)
+  assert.equal(await readFile(path.join(root,'notes.md'),'utf8'),original)
+  const list=await reg.dispatch('list',{},signal)
+  assert.ok(list.tools.some(t=>t.name==='edit'))
+  assert.ok(!list.tools.some(t=>t.name==='patch'))
+  assert.equal((await reg.dispatch('list',{query:'patch file'},signal)).tools[0].name,'edit')
+  assert.equal((await reg.dispatch('describe',{name:'patch'},signal)).status,'error')
+  assert.deepEqual(await executeCodeMode('return {edit:typeof tools.edit,patch:typeof tools.patch}',reg.dispatch,signal),{edit:'function',patch:'undefined'})
+})
+
+
+test('one parent listing supports several independent creations and one grouped readback',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  const calls=[]
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>{throw Error('Unexpected approval')},
+    apply:async(prepared,s)=>{const outcome=await prepared.apply(s);return {status:outcome.changed?'applied':'unchanged'}}
+  })
+  const dispatch=async(name,args,...rest)=>{calls.push([name,args.path]);return reg.dispatch(name,args,...rest)}
+  const files={'index.html':'<h1>Hello</h1>\n','style.css':'body { margin: 0; }\n','script.js':'const ready = true;\n'}
+  const listing=await executeCodeMode('return await tools.dir({path:"."})',dispatch,signal)
+  assert.equal(listing.kind,'directory')
+  assert.equal(listing.nextCursor,null)
+  assert.ok(Object.keys(files).every(name=>!listing.entries.some(entry=>entry.name.toLowerCase()===name)))
+  const written=await executeCodeMode('const results=[]; for (const [path,content] of Object.entries(data)) results.push(await tools.write({path,content})); return results;',dispatch,signal,files)
+  assert.deepEqual(written.map(r=>r.status),['applied','applied','applied'])
+  const verified=await executeCodeMode('return await Promise.all(Object.keys(data).map(path=>tools.read({path,lineCount:5})))',dispatch,signal,files)
+  assert.deepEqual(verified.map(r=>r.text),Object.values(files))
+  assert.deepEqual(calls.slice(0,4),[['dir','.'],...Object.keys(files).map(name=>['write',name])])
+  assert.equal(calls.filter(([name,path])=>name==='dir'&&path==='.').length,1)
+})
+
+
+test('one nested exec argument object is recovered through the normal sandbox without guessing JavaScript or permissions',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  let applied=0
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>{throw Error('Unexpected approval')},
+    apply:async(prepared,s)=>{const outcome=await prepared.apply(s);applied++;return {status:outcome.changed?'applied':'unchanged'}}
+  })
+  const literal='<!DOCTYPE html>\n  <p>"Hello" \x60quoted\x60</p>\n'
+  const nested=JSON.stringify({code:'return await tools.write({path:"index.html",content:data.text})',data:{text:literal}})
+  assert.equal((await executeCodeMode(nested,reg.dispatch,signal)).status,'applied')
+  assert.equal(await readFile(path.join(root,'index.html'),'utf8'),literal)
+  assert.equal((await executeCodeMode(nested,reg.dispatch,signal)).status,'error')
+  assert.equal(applied,1)
+  assert.equal((await executeCodeMode(nested,reg.dispatch,signal,{text:'conflict'})).code,'AMBIGUOUS_DATA')
+  const bad=JSON.stringify({code:'return await tools.write({path:"bad.txt",content:data.text})',data:{text:123}})
+  assert.equal((await executeCodeMode(bad,reg.dispatch,signal)).code,'INVALID_DATA')
+  assert.equal((await executeCodeMode(JSON.stringify({code:'return await tools.write({path:"outside.txt",content:"x"})',extra:true}),reg.dispatch,signal)).status,'error')
+  assert.equal((await executeCodeMode(JSON.stringify({code:JSON.stringify({code:'return await tools.write({path:"double.txt",content:"x"})'})}),reg.dispatch,signal)).status,'error')
+  assert.equal(applied,1)
+  const large='  <p>line</p>\n'.repeat(3000)
+  const largeWrapped=JSON.stringify({code:'return await tools.write({path:"large.html",content:data.text})',data:{text:large}})
+  assert.ok(Buffer.byteLength(largeWrapped)>32768)
+  assert.equal((await executeCodeMode(largeWrapped,reg.dispatch,signal)).status,'applied')
+  assert.equal(await readFile(path.join(root,'large.html'),'utf8'),large)
+})
+
+test('Full access can create three files immediately without discovery or optional confirmation prompts',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{},ask:async()=>{throw Error('Unexpected approval')},
+    apply:async(prepared,s)=>{await prepared.apply(s);return {status:'applied'}}
+  })
+  for(const name of ['index.html','style.css','script.js']){
+    const result=await executeCodeMode('return await tools.write({path:data.path,content:data.text},{requireApproval:true})',reg.dispatch,signal,{path:name,text:'content '+name})
+    assert.equal(result.status,'applied')
+    assert.equal(await readFile(path.join(root,name),'utf8'),'content '+name)
+  }
+})
+
+test('one exec accepts a bounded parallel batch of independent writes in FIFO order and preserves exact bytes',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  const applied=[]
+  let running=0
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{},ask:async()=>{throw Error('Unexpected review')},
+    apply:async(prepared,s)=>{
+      assert.equal(++running,1,'No overlapping publication')
+      try {
+        await prepared.apply(s);applied.push(prepared.preview.path)
+        return {status:'applied',path:prepared.preview.path}
+      }finally{running--}
+    }
+  })
+  const names=Array.from({length:8},(_,i)=>'file-'+i+'.txt')
+  const result=await executeCodeMode('return await Promise.all('+JSON.stringify(names)+'.map(name=>tools.write({path:name,content:"hello "+name})))',reg.dispatch,signal)
+  assert.deepEqual(result,names.map(name=>({status:'applied',path:name})))
+  assert.deepEqual(applied,names)
+  for(const name of names)assert.equal(await readFile(path.join(root,name),'utf8'),'hello '+name)
+})
+
+test('parallel overlapping writes and folder operations report conflicts, but subsequent sequential edits work',async t=>{
+  const {root,file}=await fixture(t)
+  await writeFile(file,'first=1\nsecond=2\n')
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{throw Error('Folder delete must not execute')},ask:async()=>{throw Error('Unexpected review')},
+    apply:async(prepared,s)=>{await prepared.apply(s);return {status:'applied',path:prepared.preview.path}}
+  })
+  // OldText spans are disjoint so a naive serial queue could apply both.
+  const result=await executeCodeMode('return await Promise.all([tools.edit({path:"src/file.ts",edits:[{oldText:"first=1",newText:"first=9"}]}),tools.edit({path:"./src/file.ts",edits:[{oldText:"second=2",newText:"second=8"}]}),tools.delete({path:"src",recursive:true}),tools.write({path:"other.txt",content:"independent"})])',reg.dispatch,signal)
+  assert.equal(result[0].status,'applied')
+  assert.equal(result[1].code,'MUTATION_CONFLICT')
+  assert.equal(result[2].code,'MUTATION_CONFLICT')
+  assert.equal(result[3].status,'applied')
+  assert.equal(await readFile(file,'utf8'),'first=9\nsecond=2\n')
+  const next=await executeCodeMode('return await tools.edit({path:"src/file.ts",edits:[{oldText:"second=2",newText:"second=8"}]})',reg.dispatch,signal)
+  assert.equal(next.status,'applied')
+  assert.equal(await readFile(file,'utf8'),'first=9\nsecond=8\n')
+})
+
+test('Stop drains the queued mutation tasks without applying later writes',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  const controller=new AbortController(),applied=[]
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{},ask:async()=>{throw Error('Unexpected review')},
+    apply:async(prepared,s)=>{
+      await prepared.apply(s);applied.push(prepared.preview.path)
+      controller.abort()
+      return {status:'applied'}
+    }
+  })
+  await assert.rejects(executeCodeMode('return await Promise.all(["a.txt","b.txt","c.txt"].map(path=>tools.write({path,content:"safe"})))',reg.dispatch,controller.signal))
+  assert.deepEqual(applied,['a.txt'])
+  assert.equal(await readFile(path.join(root,'a.txt'),'utf8'),'safe')
+  for(const name of ['b.txt','c.txt'])await assert.rejects(stat(path.join(root,name)),{code:'ENOENT'})
+})
+
+test('parallel Manual writes stop for the first exact approval; later writes never bypass it',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode},{DeferredOperation}]=await Promise.all([registry,executor,approval])
+  let asked=0
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Manual',recycle:async()=>{},ask:async()=>{asked++;return true},
+    apply:async(prepared,s)=>{await prepared.apply(s);return {status:'applied'}}
+  })
+  const result=await executeCodeMode('return await Promise.all(["a.txt","b.txt","c.txt"].map(path=>tools.write({path,content:"safe"})))',reg.dispatch,signal)
+  assert.ok(result instanceof DeferredOperation)
+  assert.equal(asked,0)
+  for(const name of ['a.txt','b.txt','c.txt'])await assert.rejects(stat(path.join(root,name)),{code:'ENOENT'})
+  assert.equal((await result.complete(signal)).result.status,'applied')
+  assert.equal(asked,1)
+  assert.equal(await readFile(path.join(root,'a.txt'),'utf8'),'safe')
+  for(const name of ['b.txt','c.txt'])await assert.rejects(stat(path.join(root,name)),{code:'ENOENT'})
+})
+
+test('@workspace resolves all mutations within the same project guard',async t=>{
+  const {root,file}=await fixture(t)
+  const {createWorkspaceRegistry}=await registry
+  const {executeCodeMode}=await executor
+  const {dispatch}=createWorkspaceRegistry(async()=>root,async()=>{},{
+    mode:'Full access',recycle:target=>rename(target,path.join(root,'recycled')),ask:async()=>assert.fail('Unexpected approval'),apply:(prepared,s)=>prepared.apply(s)
+  })
+  const run=code=>executeCodeMode(code,dispatch,signal)
+  await run('return await tools.write({path:"@workspace/src/file.ts",content:"before"})')
+  assert.equal(await readFile(file,'utf8'),'before')
+  await run('return await tools.edit({path:"@workspace/src/file.ts",edits:[{oldText:"before",newText:"after"}]})')
+  assert.equal(await readFile(file,'utf8'),'after')
+  assert.equal((await run('return await tools.write({path:"@workspace/../outside",content:"unsafe"})')).status,'error')
+  assert.equal((await run('return await tools.delete({path:"@workspace",recursive:true})')).status,'error')
+  await run('return await tools.delete({path:"@workspace/src/file.ts"})')
+  assert.equal(await readFile(path.join(root,'recycled'),'utf8'),'after')
 })

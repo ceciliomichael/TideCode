@@ -15,6 +15,7 @@ export function useViewerEngine(
   requested: string,
   sources: readonly string[],
   setup: (engine: Engine, host: HTMLDivElement, language: string) => Viewer,
+  releaseOffscreen = false,
 ) {
   const latest = useRef({ setup, requested, sources });
   const active = useRef<{ engine: Engine; viewer: Viewer } | null>(null);
@@ -28,20 +29,25 @@ export function useViewerEngine(
     const element = host.current;
     if (!element) return;
     let cancelled = false;
-    let started = false;
+    let started = false, generation = 0;
+    let awayTimer: ReturnType<typeof setTimeout> | undefined;
     let viewer: Viewer | undefined;
     let theme: MutationObserver | undefined;
     let observer: IntersectionObserver | undefined;
     const start = () => {
+      clearTimeout(awayTimer); awayTimer = undefined;
       if (started || cancelled) return;
       started = true;
-      observer?.disconnect();
+      const ticket = ++generation;
+      if (!releaseOffscreen) observer?.disconnect();
+      setStatus("loading");
       void loadEditorLanguage(
         () => latest.current.requested,
         () => latest.current.sources,
+        true,
       )
         .then(({ monaco: engine, language }) => {
-          if (cancelled) return;
+          if (cancelled || ticket !== generation) return;
           engine.editor.setTheme(viewerTheme());
           viewer = latest.current.setup(engine, element, language);
           active.current = { engine, viewer };
@@ -55,13 +61,24 @@ export function useViewerEngine(
           setStatus("ready");
         })
         .catch(() => {
-          if (!cancelled) setStatus("error");
+          if (!cancelled && ticket === generation) setStatus("error");
         });
+    };
+    const release = () => {
+      awayTimer = undefined;
+      if (cancelled || !started) return;
+      generation++;
+      started = false;
+      theme?.disconnect(); theme = undefined;
+      active.current = null;
+      viewer?.dispose(); viewer = undefined;
+      setStatus("loading");
     };
     if (typeof IntersectionObserver !== "undefined") {
       observer = new IntersectionObserver(
         (entries) => {
           if (entries.some((entry) => entry.isIntersecting)) start();
+          else if (releaseOffscreen && started && awayTimer === undefined) awayTimer = setTimeout(release, 5000);
         },
         { rootMargin: "600px" },
       );
@@ -71,12 +88,13 @@ export function useViewerEngine(
     }
     return () => {
       cancelled = true;
+      clearTimeout(awayTimer);
       observer?.disconnect();
       theme?.disconnect();
       active.current = null;
       viewer?.dispose();
     };
-  }, [host]);
+  }, [host, releaseOffscreen]);
 
   useEffect(() => {
     const mounted = active.current;
@@ -84,7 +102,7 @@ export function useViewerEngine(
     const { engine, viewer } = mounted;
     if (
       requested !== "markdown" &&
-      viewer.models.every((model) => model.getLanguageId() === requested)
+      viewer.models.every((model) => model.getLanguageId() === requested || model.getLanguageId() === "tidecode-viewer-" + requested)
     ) return;
     let current = true;
     const apply = (language: string) => {
@@ -94,7 +112,7 @@ export function useViewerEngine(
           engine.editor.setModelLanguage(model, language);
       }
     };
-    void engine.prepareLanguage(requested, sources).then(apply, () => apply("plaintext"));
+    void engine.prepareLanguage(requested, sources, true).then(apply, () => apply("plaintext"));
     return () => { current = false };
   }, [requested, status, sources]);
   return status;

@@ -194,3 +194,19 @@
 .settingsGroups .settingOption[aria-pressed="true"] { background: var(--ss-hover); font-weight: var(--ss-weight-strong); }
 
 .toolbarSizer > span:nth-child(2) { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+
+.toolbar .stopButton.stopButton { --ss-control-height-md: 32px; flex: none; }
+.toolbar .stopButton.stopButton svg { height: 14px; width: 14px; stroke-width: 2.5; fill: currentColor; }
+
+.toolbar .attachButton.attachButton {
+  --ss-control-height-sm: 24px;
+  --ss-icon-size-sm: 15px;
+  color: var(--ss-muted);
+  flex: none;
+}
+.toolbar .attachButton.attachButton:hover:not(:disabled) { color: var(--ss-text); }
+.attachmentError, .attachmentStatus { font: var(--ss-weight-regular) 12px/16px var(--ss-font); }
+.attachmentError { color: var(--ss-red); overflow-wrap: anywhere; }
+.attachmentStatus { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+
+.attachmentPreview { display: block; max-width: min(220px, 45vw); max-height: 180px; object-fit: contain; border-radius: 4px; }

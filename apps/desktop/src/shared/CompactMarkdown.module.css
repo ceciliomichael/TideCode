@@ -1,5 +1,5 @@
 /* Compact Markdown scale shared by chat and workspace document previews. */
-.prose.prose {
+.prose.prose.prose {
   --ss-font-size-control: var(--compact-markdown-font-size, var(--chat-message-font-size, 14px));
   --ss-font-size-small: var(--compact-markdown-font-size, var(--chat-message-font-size, 14px));
   --ss-line-control: 20px;

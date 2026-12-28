@@ -18,7 +18,18 @@ export class CredentialStore {
   async withLock<T>(action: () => Promise<T>): Promise<T> {
     const directory = path.dirname(this.file)
     await mkdir(directory, { recursive: true })
-    const release = await lockfile.lock(directory, { stale: 30_000, retries: { retries: 3, minTimeout: 100, maxTimeout: 400 } })
+    // A previous application process may still be finishing credential work,
+    // or its lock may be waiting for the normal 30-second stale timeout.
+    // Wait long enough to recover a stale lock via proper-lockfile, never
+    // forcibly remove an active lock. The timeout remains bounded (~35s).
+    let release: Awaited<ReturnType<typeof lockfile.lock>>
+    try {
+      release = await lockfile.lock(directory, { stale: 30_000, retries: { retries: 36, minTimeout: 200, maxTimeout: 1000 } })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ELOCKED')
+        throw new Error('Another TideCode process is updating AI credentials. Wait for it to finish and retry.')
+      throw error
+    }
     try { return await action() } finally { await release() }
   }
   async load(): Promise<AccountData> {

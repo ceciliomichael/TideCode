@@ -233,7 +233,8 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     const key = isStaged ? 'staged' : 'unstaged'
     return <section className={styles.fileSection}>
       <div data-git-section-start={key} aria-hidden="true" />
-      <div className={styles.fileHeader} data-git-file-header={key}>
+      <div className={styles.fileHeader} data-git-file-header={key}
+        data-section-divider={!isStaged && stagedOpen && stagedFiles.length > 0 || undefined}>
         <button type="button" className={styles.fileHeading} aria-controls={listId}
           aria-expanded={open} onClick={() => toggle(!open)}>
           <span className={styles.sectionName}>{label}</span> <span className={styles.count} data-multiple-digits={listed.length >= 10}><span>{listed.length}</span></span>

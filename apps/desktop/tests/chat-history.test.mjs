@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { ChatStore } from '../electron/chat/chatStore.ts'
+import { advanceAssistantText, finalAssistantText } from '../src/shared/reasoningTimeline.ts'
 
 const request = (id, threadId = 'thread-1', projectId = 'project-1') => ({ id,threadId,projectId,title:'Fixture chat',profileId:'account-1',model:'gpt-6.1-sol',text:'Hello' })
 
@@ -153,7 +154,7 @@ test('confirmed replacement is guarded and atomic; stale, archived, running and 
   } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
 })
 
-test('explicit early stop withdraws only the new unanswered tail even with reasoning; partial and implicit cancellations stay saved', async () => {
+test('explicit early Revert withdraws only the new unanswered tail even with reasoning; partial and implicit cancellations stay saved', async () => {
   const home = await mkdtemp(path.join(tmpdir(),'tidecode-history-withdraw-')); const store = new ChatStore(home)
   try {
     await store.begin(request('first'))
@@ -172,6 +173,20 @@ test('explicit early stop withdraws only the new unanswered tail even with reaso
     await store.begin(request('implicit')); assert.deepEqual(await store.checkpoint('implicit','','',null,null,{id:'implicit',type:'cancelled'}),{removed:false,threadRemoved:false})
     await assert.rejects(store.checkpoint('saved','','',null,null,{id:'saved',type:'cancelled'},true),/no longer exists/)
     assert.equal((await store.read('thread-1')).length,6)
+  } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
+})
+
+test('Stop preserves an unanswered turn including reasoning and real read receipts', async () => {
+  const home = await mkdtemp(path.join(tmpdir(),'tidecode-history-stop-')); const store = new ChatStore(home)
+  try {
+    await store.begin(request('stopped'))
+    await store.appendToolReceipt('stopped',{id:'read-stop',kind:'read',label:'Read file.ts',path:'file.ts',text:'content',startLine:1,endLine:1})
+    assert.deepEqual(await store.checkpoint('stopped','','Thinking',null,1,{id:'stopped',type:'cancelled'},false),{removed:false,threadRemoved:false})
+    const messages=await store.read('thread-1')
+    assert.equal(messages.length,2)
+    assert.equal(messages[1].live.status,'cancelled')
+    assert.equal(messages[1].live.reasoning,'Thinking')
+    assert.equal(messages[1].live.toolReceipts[0].id,'read-stop')
   } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
 })
 
@@ -224,7 +239,7 @@ test('Code Mode receipts and matched provider history survive restart, branching
 })
 
 
-test('mutation journal persists historical diff, branch copies it, and early Stop cannot withdraw applied work', async () => {
+test('mutation journal persists historical diff, branch copies it, and early Revert cannot withdraw applied work', async () => {
   const home=await mkdtemp(path.join(tmpdir(),'tidecode-mutation-history-'))
   const store=new ChatStore(home)
   try{
@@ -246,7 +261,7 @@ test('mutation journal persists historical diff, branch copies it, and early Sto
     const branch=await store.branch(run.threadId,'after-mutation')
     const copied=await store.read(branch.id)
     assert.deepEqual(await store.readToolDiff(copied[1].live.id,preview.id,'file.ts'),diff)
-    // A read-only receipt does not prevent recovering an early-stopped draft.
+    // A read-only receipt does not prevent recovering an explicitly reverted draft.
     await store.begin(request('read-only','read-thread'))
     await store.appendToolReceipt('read-only',{id:'read-receipt',kind:'read',label:'Read file.ts',path:'file.ts',text:'two',startLine:1,endLine:1})
     assert.equal((await store.checkpoint('read-only','','',null,null,{id:'read-only',type:'cancelled'},true)).removed,true)
@@ -292,4 +307,109 @@ test('distinct reasoning spans and discovery receipts retain chronology after re
     const branch=await store.branch('thread-1','spans')
     assert.deepEqual((await store.read(branch.id))[1].live.reasoningSegments,spans)
   } finally { await store.close();await rm(home,{recursive:true,force:true}) }
+})
+
+test('intermediate assistant text remains distinct from a stopped partial reply and survives reload', async () => {
+  const home = await mkdtemp(path.join(tmpdir(),'tidecode-timeline-'))
+  let store = new ChatStore(home)
+  let text = '', segments = []
+  const emit = (type, delta, receiptCount = 0, reasoningCount = 0) => {
+    segments = advanceAssistantText(segments,{id:'timeline',type,delta},text.length,receiptCount,reasoningCount)
+    if (type === 'text') text += delta
+  }
+  try {
+    await store.begin(request('timeline'))
+    emit('text','Checking ')
+    emit('text','the project.')
+    assert.equal(finalAssistantText(text,segments),'Checking the project.')
+    emit('working')
+    assert.equal(finalAssistantText(text,segments),'')
+    emit('reasoning','Checking paths',0,0)
+    emit('text','I found the file.',0,1)
+    emit('tool',undefined,0,1)
+    emit('text','Partial answer',1,1)
+    emit('cancelled',undefined,1,1)
+    assert.equal(finalAssistantText(text,segments),'Partial answer')
+    assert.deepEqual(segments.map(s=>[text.slice(s.start,s.end),s.receiptIndex,s.reasoningIndex,!!s.intermediate]),[
+      ['Checking the project.',0,0,true],
+      ['I found the file.',0,1,true],
+      ['Partial answer',1,1,false],
+    ])
+    await store.checkpoint('timeline',text,'Checking paths',1,2,{id:'timeline',type:'cancelled'},false,undefined,undefined,segments)
+    await store.close()
+    store=new ChatStore(home)
+    const saved=(await store.read('thread-1'))[1]
+    assert.equal(saved.live.status,'cancelled')
+    assert.deepEqual(saved.live.textSegments,segments)
+    assert.equal(finalAssistantText(saved.text,saved.live.textSegments),'Partial answer')
+    assert.equal(finalAssistantText('Legacy text'),'Legacy text')
+  } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
+})
+
+test('pending follow-ups survive reopen, prioritize steering, and consume only on the actual next turn', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-followups-store-'))
+  let store=new ChatStore(home)
+  const abort=new AbortController().signal
+  const make=(id,behavior)=>({id,runId:'followup-original',threadId:'thread-1',projectId:'project-1',text:id,draft:{text:id,mentions:[]},behavior,profileId:'account-1',model:'gpt-6.1-sol',approvalMode:'Manual'})
+  try{
+    await store.begin(request('followup-original'))
+    const queue=make('queued','queue'),steer=make('steering','steer'),other=make('queued-second','queue')
+    await store.enqueueFollowUp(queue,queue.text)
+    await store.enqueueFollowUp(steer,steer.text)
+    await store.enqueueFollowUp(other,other.text)
+    await store.moveFollowUp(other.id,queue.id)
+    assert.deepEqual((await store.followUps()).map(entry=>entry.id),[other.id,queue.id,steer.id])
+    assert.equal(await store.prioritizeSteering('followup-original',abort),true)
+    assert.deepEqual((await store.followUps()).map(entry=>entry.id),[steer.id,other.id,queue.id])
+    const providerTrace=[{role:'assistant',content:[{type:'tool-call',toolCallId:'list-1',toolName:'list',input:{}}]},{role:'tool',content:[{type:'tool-result',toolCallId:'list-1',toolName:'list',output:{type:'text',value:'{}'}}]}]
+    await store.saveProviderHistory('followup-original','account-1',providerTrace)
+    await store.checkpoint('followup-original','','',null,null,{id:'followup-original',type:'completed',steered:true})
+    await store.close();store=new ChatStore(home)
+    assert.deepEqual((await store.followUps()).map(entry=>entry.id),[steer.id,other.id,queue.id])
+    await assert.rejects(store.begin({...request('stale-first'),text:queue.text,draft:queue.draft,approvalMode:queue.approvalMode,followUpId:queue.id}),/order changed/)
+    assert.equal((await store.followUps()).length,3)
+    const canonical=[]
+    await store.begin({...request('steer-turn'),text:steer.text,draft:steer.draft,approvalMode:steer.approvalMode,followUpId:steer.id},undefined,undefined,canonical)
+    assert.deepEqual(canonical,[{role:'user',content:'Hello'},...providerTrace,{role:'user',content:steer.text}])
+    assert.deepEqual((await store.followUps()).map(entry=>entry.id),[other.id,queue.id])
+    await store.checkpoint('steer-turn','Steered answer','',1,null,{id:'steer-turn',type:'completed'})
+    const messages=await store.read('thread-1')
+    assert.equal(messages[2].turnId,'steer-turn')
+    assert.equal(messages[2].text,steer.text)
+    assert.equal(messages[3].live.id,'steer-turn')
+    const branch=await store.branch('thread-1','steer-turn')
+    assert.equal((await store.read(branch.id))[2].text,steer.text)
+    assert.equal((await store.followUps()).length,2,'Branch never sends or copies pending queue')
+    await store.removeFollowUp(other.id)
+    await store.removeFollowUp(queue.id)
+    assert.deepEqual(await store.followUps(),[])
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
+})
+
+test('optional confirmation guidance appears only on capability transitions, persists through reopening and branching, and is not stored in visible text', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-approval-options-'))
+  let store=new ChatStore(home)
+  try {
+    let previous=[]
+    for(const [index,mode] of ['Full access','Manual','Approve for me','Approve for me','Full access','Manual','Approve for me'].entries()){
+      const id='option-'+index, text='Message '+index, context=[]
+      const visible=await store.begin({...request(id),text,approvalMode:mode},undefined,undefined,context)
+      assert.equal(visible.at(-1).content,text)
+      const current=context.at(-1).content
+      if(index===2||index===6)assert.match(current,/<tool_options>.*requireApproval:true/)
+      else if(index===4)assert.match(current,/<tool_options>Omit the optional second argument/)
+      else assert.equal(current,text)
+      assert.deepEqual(context.slice(0,previous.length),previous)
+      assert.doesNotMatch(JSON.stringify(context),/approvalMode|Full access|Approve for me|Manual/)
+      await store.checkpoint(id,'Done.','',3,null,{id,type:'completed'})
+      previous=[...context,{role:'assistant',content:'Done.'}]
+      if(index===2){await store.close();store=new ChatStore(home)}
+    }
+    const branch=await store.branch('thread-1','option-6')
+    const context=[]
+    await store.begin({...request('option-branch',branch.id),text:'Continue',approvalMode:'Approve for me'},undefined,undefined,context)
+    assert.equal(context.at(-1).content,'Continue')
+    assert.deepEqual(context.slice(0,previous.length),previous)
+    assert.equal((await store.read(branch.id)).filter(message=>message.role==='user').some(message=>message.text.includes('<tool_options>')),false)
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
 })

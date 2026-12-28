@@ -36,6 +36,8 @@ export interface WorkspaceState {
 
 export const maxWorkspaceTabs = 64
 export const maxExpandedFolders = 16
+// Expanded folders, source/diff tab parents, root, and the selected path.
+export const maxWorkspaceWatchers = maxExpandedFolders + maxWorkspaceTabs * 2 + 2
 export const maxWorkspaceProjects = 32
 export const maxPanelWidth = 4096
 export const defaultWorkspaceLayout: WorkspaceLayout = {

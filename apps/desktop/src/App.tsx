@@ -8,6 +8,7 @@ import { useAiProvider, type AiProviderController } from './hooks/useAiProvider'
 import { aiModelKey, type AiModelSelection } from './shared/ai'
 import { blankComposer, type ComposerDraft } from './shared/composerMentions'
 import { useContextEstimate } from './hooks/useContextEstimate'
+import { chatHistoryBytes } from './shared/chatMemory'
 import { ChatHeader } from './components/chat/ChatHeader'
 import { EditorChatTabHeader } from './components/chat/EditorChatTabHeader'
 import { ChatMessages, mockRunEndAt, type ChatMessagesHandle } from './components/chat/ChatMessages'
@@ -54,13 +55,15 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }), settings.chatApprovalMode)
   const activeChatTab = editorView && workspace.layout.editorChatOpen ? chat.editorTabs.activeId : undefined
   // Weight rich output conservatively by source size; never evict the active surface.
-  const chatBytes = useMemo(() => 64 * 1024 + JSON.stringify(chat.active?.messages ?? []).length * 12, [chat.active?.messages])
+  const chatBytes = useMemo(() => 64 * 1024 + chatHistoryBytes(chat.active?.messages ?? []) * 6, [chat.active?.messages])
   const retainedChats = useTabRetention(activeChatTab ? { key: activeChatTab, value: activeChatTab, bytes: chatBytes } : undefined,
     new Set(chat.editorTabs.allIds))
   const composer = useRef<ChatComposerHandle>(null)
   const activeMessages = useRef<ChatMessagesHandle>(null)
   const [composerMenuOpen, setComposerMenuOpen] = useState(false)
-  const editing = useMessageEdit(chat.active, editorView, chat.cancelThread)
+  const editing = useMessageEdit(chat.active, editorView, chat.cancelThread, startup.reverts, startup.resumeRevert)
+  const releaseReverts=startup.releaseReverts
+  useLayoutEffect(()=>{releaseReverts?.()},[releaseReverts])
   useLayoutEffect(() => { if (chat.focusComposer) composer.current?.focus() }, [chat.focusComposer])
   const boundProfile = chat.active?.providerProfileId
   const modelOptions = ai.state.models.filter(model => model.enabled).map(model => ({
@@ -93,7 +96,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   // Composer selections apply to the next message; show the active run's
   // measured input and actual budget while the provider is still working.
   const runningModel = liveRun && modelOptions.find(model => model.id === liveRun.model && model.profileId === boundProfile)
-  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, chat.active?.messages, runningModel?.id ?? selectedModel?.id)
+  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, chat.active?.messages, runningModel?.id ?? selectedModel?.id, chat.activeExample)
   const pickingProject = useRef(false)
   const [pendingSwitch, setPendingSwitch] = useState<ContextSwitch | null>(null)
   const [deletingThread, setDeletingThread] = useState<string | null>(null)
@@ -152,7 +155,6 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   function openRecentChat(id: string) {
     const conversation = chat.conversations.find(item => item.id === id)
     if (!conversation) return
-    editing.dismiss()
     if (id === chat.active?.id) {
       setDialog(null)
       return
@@ -273,14 +275,17 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const composerProps = {
     models: modelOptions, modelsLoading, historyLoading: chat.historyLoading, contextUsage, runningContextLimit: liveRun?.contextEstimate?.contextWindowTokens ?? runningModel?.contextWindowTokens, sendOnEnter: settings.sendMessageOnEnter,
     projectId: chat.projects.find(project => project.id === chat.currentProjectId)?.id,
+    threadId: chat.composerThreadId,
     approvalMode: settings.chatApprovalMode, onApprovalMode: (mode: AppSettings['chatApprovalMode']) => updateAppSettings({ chatApprovalMode: mode }), modelSelection, onModelSelection: setModelSelection,
     onStop: () => { activeMessages.current?.pauseFollow(); chat.cancelActive() },
+    followUpBehavior:settings.followUpBehavior, pendingFollowUps:chat.pendingFollowUps.map(entry=>({...entry,text:entry.draft.text})), followUpsPaused:chat.followUpsPaused,
+    onRemoveFollowUp:chat.removeFollowUp, onMoveFollowUp:chat.moveFollowUp, onResumeFollowUps:chat.resumeFollowUps,
   }
   const editProps = {
     onBranchMessage: chat.active && typeof window.tidecodeChatHistory?.branch === 'function' && !editing.edit?.busy
       ? (turnId: string) => chat.branchChat(chat.active!.id,turnId) : undefined,
-    onEditMessage: chat.active && !chat.active.archived && !editing.edit?.busy ? editing.begin : undefined,
-    onRevertMessage: chat.active && !chat.active.archived && !editing.edit?.busy ? editing.beginRevert : undefined,
+    onEditMessage: chat.active && !chat.active.archived && !editing.edit?.busy && !editing.editUnavailable ? editing.begin : undefined,
+    onRevertMessage: chat.active && !chat.active.archived && !editing.edit?.busy && !editing.editUnavailable ? editing.beginRevert : undefined,
     editingTurnId: editing.edit?.turnId,
     revertPreview: !!editing.edit?.preview,
     editComposer: editing.edit && !editing.edit.preparing ? <ChatComposer key={editing.edit.turnId} {...composerProps} running={false}
@@ -292,7 +297,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
       conversations={chat.conversations} projects={chat.projects} projectId={chat.projectId}
       activeId={chat.active?.id} language={settings.language} onPin={chat.togglePin} onArchive={chat.toggleArchive} onDelete={setDeletingThread}
       query={sidebarQuery} onQueryChange={setSidebarQuery} onOpenProjects={() => setDialog('projects')}
-      onSelectChat={id => { editing.dismiss(); chat.selectChat(id) }} onFilterChange={chat.setProjectId}
+      onSelectChat={chat.selectChat} onFilterChange={chat.setProjectId}
       onAddProject={addProject} onOpenSettings={openSettings}
     />
   )
@@ -346,20 +351,20 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             const selected = editorView && id === activeChatTab
             const thread = chat.conversations.find(item => item.id === id)
             return <Activity key={id} mode={selected ? 'visible' : 'hidden'}>
-              <ChatMessages ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id}
+              <ChatMessages ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id}
                 {...(selected ? editProps : {})}
                 onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
                 composerMenuOpen={selected && composerMenuOpen} scrollState={chat.editorTabs.scrollFor(id)} approvalState={chat.editorTabs.approvalFor(id)}
                 emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name ?? 'Chats'} />
             </Activity>
           })}
-          {!editorView && <ChatMessages ref={activeMessages} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
+          {!editorView && <ChatMessages ref={activeMessages} threadId={chat.composerThreadId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
             {...editProps}
             onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
             composerMenuOpen={composerMenuOpen} approvalState={chat.active ? chat.editorTabs.approvalFor(chat.active.id) : undefined} />}
           <footer className={styles.footer}>
 
-            {chat.historyError && !editing.edit?.preview && <div role="alert" className={styles.archived}><span>{chat.historyError}</span><Button variant="ghost" onClick={chat.retryHistory}>Dismiss / retry</Button></div>}
+            {chat.historyError && !editing.edit?.preview && <div role="alert" className={styles.historyNotice} data-chat-history-notice><span>{chat.historyError}</span><Button size="sm" className={styles.historyDismiss} variant="ghost" onClick={chat.retryHistory}>Dismiss</Button></div>}
             {chat.active?.archived ? (
               <Card variant="outline" className={styles.archivedThread} data-archived-thread>
                 <div className={identity.identity} role="status">
@@ -374,6 +379,10 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
                 <ChatComposer ref={composer} key={editorView ? chat.editorTabs.activeId : chat.draftVersion}
                   {...composerProps} running={running} historyLoading={chat.historyLoading || !!editing.edit}
                   onSend={(text,draft) => {
+                    if(running){
+                      const next=selectedModel?.profileId===boundProfile?selectedModel:undefined
+                      return chat.enqueueFollowUp(text,draft,settings.followUpBehavior,next?.id,next?modelSelection.effort||undefined:undefined)
+                    }
                     if (!selectedModel) return false
                     if (switchFromProfileId && chat.active) {
                       setProviderTransfer({ threadId: chat.active.id, previous: switchFromProfileId, model: selectedModel.id, profileId: selectedModel.profileId, effort: modelSelection.effort, text, draft })
@@ -437,7 +446,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
       {(editing.error || (editing.edit?.preview && chat.historyError)) && !editing.edit?.confirming && <Dialog open role="alertdialog" title="Workspace revert" description={editing.error ?? chat.historyError} size="sm" hideClose
         onOpenChange={open=>{if(!open&&!editing.recovering){editing.clearError();if(chat.historyError)chat.retryHistory()}}} actions={<>
           <Button variant="ghost" disabled={editing.recovering} onClick={()=>{editing.clearError();if(chat.historyError)chat.retryHistory()}}>Close</Button>
-          {(editing.edit?.preview || editing.recovery[0]) && <Button variant="primary" disabled={editing.recovering} onClick={()=>void editing.retryRecovery((editing.edit?.preview ?? editing.recovery[0]).id)}>Restore workspace</Button>}
+          {editing.recoveryTarget && <Button variant="primary" disabled={editing.recovering} onClick={()=>void editing.retryRecovery(editing.recoveryTarget!.id)}>Restore workspace</Button>}
         </>} />}
       {editing.edit?.confirming && <Dialog open role="alertdialog" title="Replace this message?"
         description={"TideCode will undo tool changes from this message onward, then replace it and remove its later replies. Conflicting file changes will block the resend." + (switchFromProfileId ? ' The remaining conversation history, including mentioned paths, will be sent to ' + selectedModel?.providerLabel + '.' : '')} size="sm" hideClose

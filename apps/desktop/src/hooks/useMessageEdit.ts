@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { messageWithFilePaths, type ComposerDraft } from '../shared/composerMentions'
 import type { RevertPreview } from '../shared/ai'
 import type { ChatMessage } from '../components/chat/ChatMessages'
@@ -9,35 +9,54 @@ interface Session {
   confirming: boolean; busy: boolean; preparing?: boolean; preview?: RevertPreview
 }
 
-export function useMessageEdit(active: Conversation | undefined, editor: boolean, cancel: ReturnType<typeof useConversations>['cancelThread']) {
-  const [session, setSession] = useState<Session | null>(null)
-  const [error,setError]=useState<string>()
-  const [recovery,setRecovery]=useState<RevertPreview[]>([])
+export function useMessageEdit(active: Conversation | undefined, editor: boolean, cancel: ReturnType<typeof useConversations>['cancelThread'], initialReverts:RevertPreview[]=[], resume?:RevertPreview) {
+  const [sessions, setSessions] = useState<ReadonlyMap<string,Session>>(()=>new Map())
+  const [error,setError]=useState<string|undefined>(()=>initialReverts.some(item=>item.id!==resume?.id)?'A saved workspace revert needs recovery before another change can run.':undefined)
+  const [recovery,setRecovery]=useState<RevertPreview[]>(()=>initialReverts.map(item=>({...item,draft:undefined})))
+  const pendingResume=useRef(resume)
   const [recovering,setRecovering]=useState(false)
   const epoch = useRef(0)
   const submitting = useRef(false)
-  const latest=useRef<Session|null>(null)
-  latest.current=session
+  const latest=useRef(sessions)
+  latest.current=sessions
+  const session=active?sessions.get(active.id):undefined
+  function setSession(threadId:string,next:Session|null){
+    setSessions(previous=>{const changed=new Map(previous);if(next)changed.set(threadId,next);else changed.delete(threadId);return changed})
+  }
+  function foreignPreview(projectId:string,threadId:string){
+    return [...latest.current.values()].some(item=>item.threadId!==threadId&&item.preview?.projectId===projectId)||
+      recovery.some(item=>item.threadId!==threadId&&item.projectId===projectId&&item.state==='preview'&&item.resumable)
+  }
   const bridge=window.tidecodeAi
   async function refreshRecovery(){
-    try{const result=await bridge?.pendingReverts?.();if(result?.ok)setRecovery(result.value)}
+    try{const result=await bridge?.pendingReverts?.();if(result?.ok)setRecovery(result.value.map(item=>({...item,draft:undefined})))}
     catch{/* A failed recovery query cannot authorize another mutation. */}
   }
-  useEffect(()=>{
-    void bridge?.pendingReverts?.().then(result=>{
-      if(result.ok&&result.value.length){setRecovery(result.value);setError('A saved workspace revert needs recovery before another change can run.')}
-    }).catch(()=>undefined)
-  },[bridge]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Selecting another chat abandons the reversible presentation, not the original
-  // history. A blocked redo stays discoverable even if the user switches panels.
+  // Navigation only hides the owning thread's preview. Keep the journal and
+  // draft alive even if the tab is closed or another view is selected.
+  // Do not invalidate an in-flight undo/redo/resend on a navigation boundary.
   useLayoutEffect(() => {
-    const previous=latest.current
-    epoch.current++; submitting.current=false;setSession(null)
-    if(previous?.preview)void bridge?.redoRevert?.(previous.preview.id).then(result=>{
-      if(!result.ok){setError(result.message);void refreshRecovery()}
-    }).catch(()=>{setError('Could not restore the reverted workspace.');void refreshRecovery()})
-  }, [active?.id, active?.archived, editor]) // eslint-disable-line react-hooks/exhaustive-deps
+    if(submitting.current)return
+    // Only discard ordinary drafts on navigation. Other conversations retain
+    // their own durable previews and never inherit the selected draft.
+    epoch.current++
+    setSessions(previous=>new Map([...previous].filter(([_,item])=>item.preview||item.preparing)))
+  }, [active?.id, active?.archived, editor])
+
+  // Restore only after the selected thread has loaded, using the latest saved
+  // draft when available. The renderer never re-executes a recovered rollback.
+  useLayoutEffect(()=>{
+    const saved=pendingResume.current
+    if(!saved||active?.id!==saved.threadId||active.loaded===false)return
+    pendingResume.current=undefined
+    const row=active.messages.find(message=>message.turnId===saved.turnId)
+    if(!row||active.archived||active.messages.at(-1)?.live?.id!==saved.tailId||active.messages.at(-1)?.live?.status==='running'){
+      setError('The saved revert conversation changed. Restore the workspace before continuing.')
+      return
+    }
+    setSession(saved.threadId,{threadId:saved.threadId,turnId:saved.turnId,tail:saved.tailId,
+      draft:saved.draft??row.draft??{text:row.text,mentions:[]},confirming:false,busy:false,preview:{...saved,draft:undefined}})
+  },[active])
   const edit = session && session.threadId === active?.id && !active.archived && active.messages.some(message=>message.turnId===session.turnId) ? session : null
 
   function target(row:ChatMessage):Session|undefined{
@@ -47,54 +66,57 @@ export function useMessageEdit(active: Conversation | undefined, editor: boolean
     return {threadId:active.id,turnId:row.turnId,tail:tail.live.id,draft:row.draft??{text:row.text,mentions:[]},confirming:false,busy:false}
   }
   function begin(row:ChatMessage){
-    if(latest.current?.preview)return
+    if(session?.preview)return
     const next=target(row)
-    if(next){++epoch.current;setError(undefined);setSession(next)}
+    if(next){++epoch.current;setError(undefined);setSession(next.threadId,next)}
   }
   async function preview(next:Session):Promise<RevertPreview|undefined>{
-    const result=await bridge?.previewRevert?.(next.threadId,next.turnId,next.tail)
+    const result=await bridge?.previewRevert?.(next.threadId,next.turnId,next.tail,next.draft)
     if(!result?.ok){setError(result&&!result.ok?result.message:'The workspace rollback backend is unavailable.');void refreshRecovery();return}
-    return result.value
+    return {...result.value,draft:undefined}
   }
   async function beginRevert(row:ChatMessage){
-    if(latest.current?.preview)return
+    if(session?.preview)return
     const next=target(row)
     if(!next||!active)return
+    if(foreignPreview(active.projectId,next.threadId)){setError('Finish the workspace revert in the other conversation before starting another revert.');return}
     const ticket=++epoch.current
-    submitting.current=true;setError(undefined);setSession({...next,busy:true,preparing:true})
+    submitting.current=true;setError(undefined);setSession(next.threadId,{...next,busy:true,preparing:true})
     try{
       const tail=active.messages.at(-1)?.live
       if(tail?.status==='running'){
         // An unanswered tail without applied tool operations still returns to
-        // the main composer exactly like Stop. Applied changes require a preview.
+        // the main composer only for explicit Revert. Applied changes require a preview.
         const early=row.turnId===tail.id&&!active.messages.at(-1)?.text
         const result=await cancel(active.id,early)
         if(ticket!==epoch.current)return
-        if(result==='withdrawn'||result==='error'){setSession(null);return}
+        if(result==='withdrawn'||result==='error'){setSession(next.threadId,null);return}
       }
       const reverted=await preview(next)
       if(ticket!==epoch.current){
         if(reverted){const restored=await bridge?.redoRevert?.(reverted.id);if(!restored?.ok){setError(restored&&!restored.ok?restored.message:'Workspace recovery is required.');void refreshRecovery()}}
         return
       }
-      if(reverted)setSession({...next,preview:reverted,busy:false})
-      else setSession(null)
-    }catch{setError('Could not prepare the workspace revert.');void refreshRecovery();if(ticket===epoch.current)setSession(null)}
+      if(reverted)setSession(next.threadId,{...next,preview:reverted,busy:false})
+      else setSession(next.threadId,null)
+    }catch{setError('Could not prepare the workspace revert.');void refreshRecovery();if(ticket===epoch.current)setSession(next.threadId,null)}
     finally{if(ticket===epoch.current)submitting.current=false}
   }
 
   function patch(change: Partial<Session>) {
-    setSession(current => current && current.threadId === active?.id ? { ...current, ...change } : current)
+    if(!active)return
+    setSessions(previous=>{const current=previous.get(active.id);if(!current)return previous;const changed=new Map(previous);changed.set(active.id,{...current,...change});return changed})
   }
   async function dismiss(){
     if(submitting.current)return
-    const current=latest.current
-    if(!current?.preview){epoch.current++;setSession(null);return}
+    const current=active?latest.current.get(active.id):undefined
+    if(!current)return
+    if(!current.preview){epoch.current++;setSession(current.threadId,null);return}
     const ticket=++epoch.current;submitting.current=true;patch({busy:true});setError(undefined)
     try{
       const result=await bridge?.redoRevert?.(current.preview.id)
       if(!result?.ok){setError(result&&!result.ok?result.message:'Could not restore the original workspace.');void refreshRecovery();if(ticket===epoch.current)patch({busy:false});return}
-      if(ticket===epoch.current)setSession(null)
+      if(ticket===epoch.current)setSession(current.threadId,null)
       void refreshRecovery()
     }catch{setError('Could not restore the original workspace.');void refreshRecovery();if(ticket===epoch.current)patch({busy:false})}
     finally{if(ticket===epoch.current)submitting.current=false}
@@ -110,15 +132,15 @@ export function useMessageEdit(active: Conversation | undefined, editor: boolean
         if(ticket!==epoch.current)return
         if(result==='error'||result==='withdrawn'){patch({busy:false,confirming:false});return}
       }
-      if(!reverted){
+      if(!reverted&&!foreignPreview(active.projectId,edit.threadId)){
         reverted=await preview(edit)
         if(ticket!==epoch.current){if(reverted){const restored=await bridge?.redoRevert?.(reverted.id);if(!restored?.ok){setError(restored&&!restored.ok?restored.message:'Workspace recovery is required.');void refreshRecovery()}}return}
         if(!reverted){patch({busy:false,confirming:false});return}
         patch({preview:reverted})
       }
-      const ok=await replace(messageWithFilePaths(edit.draft).trim(),edit.draft,{turnId:edit.turnId,expectedTailId:edit.tail,revertId:reverted.id})
+      const ok=await replace(messageWithFilePaths(edit.draft).trim(),edit.draft,{turnId:edit.turnId,expectedTailId:edit.tail,revertId:reverted?.id})
       if(ticket!==epoch.current)return
-      if(ok){setSession(null);void refreshRecovery()}
+      if(ok){setSession(edit.threadId,null);void refreshRecovery()}
       else patch({preview:reverted,busy:false,confirming:false})
     }catch{setError('Could not replace the message.');void refreshRecovery();if(ticket===epoch.current)patch({preview:reverted,busy:false,confirming:false})}
     finally{if(ticket===epoch.current)submitting.current=false}
@@ -129,12 +151,20 @@ export function useMessageEdit(active: Conversation | undefined, editor: boolean
     try{
       const result=await bridge?.redoRevert?.(id)
       if(!result?.ok)setError(result&&!result.ok?result.message:'Could not restore the workspace.')
-      else if(latest.current?.preview?.id===id)setSession(null)
+      else {const owner=[...latest.current.values()].find(item=>item.preview?.id===id);if(owner)setSession(owner.threadId,null)}
     }catch{setError('Could not restore the workspace.')}
     finally{setRecovering(false);void refreshRecovery()}
   }
-  return {edit,begin,beginRevert,dismiss,confirm,error,clearError:()=>setError(undefined),recovery,recovering,retryRecovery,
-    change:(draft:ComposerDraft)=>{if(!submitting.current)patch({draft})},
+  const recoveryTarget=edit?.preview??recovery.find(item=>![...sessions.values()].some(owner=>owner.preview?.id===item.id))
+  return {edit,recoveryTarget,editUnavailable:submitting.current,begin,beginRevert,dismiss,confirm,error,clearError:()=>setError(undefined),recovery,recovering,retryRecovery,
+    change:(draft:ComposerDraft)=>{
+      if(submitting.current)return
+      const current=active?latest.current.get(active.id):undefined
+      if(current?.preview&&bridge?.saveRevertDraft)void bridge.saveRevertDraft(current.preview.id,draft).then(result=>{
+        if(!result.ok&&!submitting.current&&latest.current.get(current.threadId)?.preview?.id===current.preview?.id)setError(result.message)
+      }).catch(()=>undefined)
+      patch({draft})
+    },
     request:()=>{if(!edit||!edit.draft.text.trim()||submitting.current)return false;patch({confirming:true});return true},
     cancelConfirmation:()=>{if(!submitting.current)patch({confirming:false})},
   }

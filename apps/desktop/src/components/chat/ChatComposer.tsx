@@ -1,5 +1,5 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react'
-import { ArrowUp, Ellipsis, Square } from 'lucide-react'
+import { ArrowUp, Ellipsis, Paperclip, Square } from 'lucide-react'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { FileMentionInput } from './FileMentionInput'
 import { blankComposer, messageWithFilePaths, type ComposerDraft } from '../../shared/composerMentions'
@@ -9,6 +9,8 @@ import { ChatModelList, ChatModelPicker, type ChatModelOption } from './ChatMode
 import { Select, type SelectProps } from '../ui/components/select/Select'
 import { getTideCodeContextWindow } from '../../shared/openAiModelCatalog'
 import { ContextIndicator } from './ContextIndicator'
+import { ChatFollowUpQueue, type PendingFollowUp } from './ChatFollowUpQueue'
+import { useChatAttachmentInput } from './useChatAttachmentInput'
 import type { ContextEstimate } from '../../shared/chatContext'
 import { approvalModes, formatReasoningEffort, type ApprovalMode, type AiModelSelection } from '../../shared/ai'
 import styles from './ChatComposer.module.css'
@@ -32,6 +34,12 @@ interface ChatComposerProps {
   contextUsage: ContextEstimate
   runningContextLimit?: number
   onStop: () => void
+  followUpBehavior?: 'queue' | 'steer'
+  pendingFollowUps?: readonly PendingFollowUp[]
+  followUpsPaused?: boolean
+  onRemoveFollowUp?: (id: string) => void
+  onMoveFollowUp?: (id: string, beforeId: string | null) => void
+  onResumeFollowUps?: () => void
   sendOnEnter: boolean
   approvalMode: ApprovalMode
   onApprovalMode: (mode: ApprovalMode) => void
@@ -39,6 +47,7 @@ interface ChatComposerProps {
   onModelSelection: (selection: AiModelSelection) => void
   onMenuOpenChange?: (open: boolean) => void
   projectId?: string
+  threadId?: string
   draft: ComposerDraft & { onChange: (draft: ComposerDraft) => void }
 }
 
@@ -67,8 +76,11 @@ function ComposerSelect({ options, ...props }: SelectProps) {
   )
 }
 
-export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprovalMode, modelSelection, onModelSelection, onMenuOpenChange, draft, projectId, models, modelsLoading = false, running, historyLoading, onStop, contextUsage, runningContextLimit, onCancelEdit, editingDialogOpen }: ChatComposerProps) {
+export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprovalMode, modelSelection, onModelSelection, onMenuOpenChange, draft, projectId, threadId, models, modelsLoading = false, running, historyLoading, onStop, contextUsage, runningContextLimit, onCancelEdit, editingDialogOpen, followUpBehavior, pendingFollowUps = [], followUpsPaused, onRemoveFollowUp, onMoveFollowUp, onResumeFollowUps }: ChatComposerProps) {
   const { text } = draft
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  const attachment = useChatAttachmentInput(threadId, draft, textarea, form)
   const [openMenu, setOpenMenu] = useState<ComposerMenu | null>(null)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   useLayoutEffect(() => { onMenuOpenChange?.(openMenu !== null || fileMenuOpen) }, [openMenu, fileMenuOpen, onMenuOpenChange])
@@ -90,7 +102,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
     if (!node || !right || !sizer) return
     const update = () => {
       const widths = [...sizer.children].map(child => Math.ceil(child.getBoundingClientRect().width) + 2)
-      const available = node.clientWidth - right.getBoundingClientRect().width - 8
+      const available = node.clientWidth - right.getBoundingClientRect().width - 8 - (attachment.available ? 28 : 0)
       if (widths.reduce((sum, width) => sum + width, 0) <= available) {
         setVisibleCount(widths.length)
         return
@@ -109,7 +121,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
     observer.observe(right)
     observer.observe(sizer)
     return () => observer.disconnect()
-  }, [labelKey])
+  }, [labelKey, attachment.available])
   function chooseModel(value: string) {
     const next = models.find(option => option.value === value)
     if (next) onModelSelection({ model: next.value, effort: next.defaultEffort })
@@ -123,16 +135,17 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
       return current
     })
   }, [visibleCount, labels.length, model.efforts.length])
-  const textarea = useRef<HTMLTextAreaElement>(null)
-  const form = useRef<HTMLFormElement>(null)
   const insidePress = useRef<Event | null>(null)
   useLayoutEffect(() => {
     if (!onCancelEdit || editingDialogOpen) return
     function leave(event: PointerEvent) {
       const node = event.target
       if (!(node instanceof Element) || node.closest('dialog[open]') || insidePress.current === event || form.current?.contains(node)) return
-      const chatPanel = form.current?.closest('[aria-label="AI conversation"]')
-      if (chatPanel && !chatPanel.contains(node)) return
+      // Dismiss only inside this message viewport, not the enclosing
+      // chat panel, tab header, main composer, or other workspace panels.
+      const messageList = form.current?.closest('[aria-label="Conversation"]')
+      if (!messageList?.contains(node) || node.closest('button[data-revert-turn]')) return
+      // Revert owns its click; don't remove the inline editor on pointerdown.
       // React capture also follows portals belonging to this composer, so
       // choosing a file or a model in a popup is an inside press.
       onCancelEdit?.()
@@ -141,9 +154,13 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
     return () => document.removeEventListener('pointerdown', leave)
   }, [onCancelEdit, editingDialogOpen])
   const hasDraft = text.trim().length > 0
-  const canSend = hasDraft && !!model.value && !modelsLoading && !running && !historyLoading
-  useImperativeHandle(ref, () => ({ hasDraft, focus: () => textarea.current?.focus({ preventScroll: true }) }), [hasDraft])
   const editing = !!onCancelEdit
+  const canFollowUp = running && !editing && !!followUpBehavior
+  const canSend = hasDraft && !historyLoading && !attachment.busy && (canFollowUp || (!running && !!model.value && !modelsLoading))
+  const showFollowUpSend = canFollowUp && hasDraft
+  const stopPrimary = running && !showFollowUpSend
+  const sendLabel = stopPrimary ? 'Stop response' : editing ? 'Send edited message' : showFollowUpSend ? followUpBehavior === 'steer' ? 'Steer response' : 'Queue message' : 'Send message'
+  useImperativeHandle(ref, () => ({ hasDraft, focus: () => textarea.current?.focus({ preventScroll: true }) }), [hasDraft])
   useLayoutEffect(() => {
     if (editing) {
       const field = textarea.current
@@ -173,10 +190,10 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!canSend) return
+    if (!canSend || attachment.isPending()) return
     if (!onSend(messageWithFilePaths(draft).trim(), { text: draft.text, mentions: draft.mentions }) || editing) return
-    draft.onChange(blankComposer)
-    textarea.current?.focus()
+    attachment.updateDraft(blankComposer, false)
+    textarea.current?.focus({ preventScroll: true })
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -191,11 +208,24 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
   }
 
   return (
+    <>
+    {!editing && pendingFollowUps.length > 0 && <ChatFollowUpQueue messages={pendingFollowUps} paused={followUpsPaused}
+      onRemove={onRemoveFollowUp} onMove={onMoveFollowUp} onResume={onResumeFollowUps} />}
     <form ref={form} className={styles.composer} onSubmit={submit}
       onPointerDownCapture={editing ? event => { insidePress.current = event.nativeEvent } : undefined}>
-      <FileMentionInput field={textarea} draft={draft} projectId={projectId} onChange={draft.onChange} onKeyDown={handleKeyDown} onOpenChange={setFileMenuOpen} label={editing ? 'Edit message' : 'Message'} inline={editing} />
+      <FileMentionInput field={textarea} draft={draft} projectId={projectId} threadId={threadId} attachmentRevision={attachment.revision} onPaste={attachment.paste} onChange={attachment.updateDraft} onKeyDown={handleKeyDown} onOpenChange={setFileMenuOpen} label={editing ? 'Edit message' : 'Message'} inline={editing} />
+      {attachment.error && <div role="alert" className={styles.attachmentError}>{attachment.error}</div>}
+      <span role="status" className={styles.attachmentStatus}>{attachment.busy ? 'Attaching images...' : ''}</span>
       <div ref={toolbar} className={styles.toolbar}>
         <div className={styles.leftControls}>
+          {attachment.available && <>
+            <input type="file" accept={attachment.accept} multiple hidden ref={attachment.picker}
+              onChange={event => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ''; void attachment.addFiles(files) }} />
+            <Tooltip content="Attach images" side="top">
+              <IconButton className={styles.attachButton} variant="ghost" size="sm" label="Attach images" disabled={attachment.busy || historyLoading}
+                onClick={() => attachment.picker.current?.click()}><Paperclip size={15} /></IconButton>
+            </Tooltip>
+          </>}
           {visibleCount >= 1 && <ComposerSelect label="Approval mode" {...menuState('Approval mode')} value={approvalMode}
             options={approvalOptions}
             onValueChange={value => { const mode = approvalModes.find(item => item === value); if (mode) onApprovalMode(mode) }} />}
@@ -232,23 +262,29 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
         <div ref={rightControls} className={styles.rightControls}>
           <ContextIndicator side={editing ? 'bottom' : 'top'} usage={contextUsage} maxTokens={(running ? runningContextLimit : undefined) ?? model.contextWindowTokens ?? getTideCodeContextWindow(model.value)} />
 
-          <Tooltip content={running ? 'Stop response' : editing ? 'Send edited message' : 'Send message'}>
+          {showFollowUpSend && <Tooltip content="Stop response">
+            <IconButton className={styles.stopButton} shape="circle" size="md" variant="ghost" label="Stop response" onClick={onStop}>
+              <Square size={14} strokeWidth={2.5} fill="currentColor" />
+            </IconButton>
+          </Tooltip>}
+          <Tooltip content={sendLabel}>
             <IconButton
               className={styles.sendButton}
               shape="circle"
               size="md"
               variant="primary"
-              type={running ? 'button' : 'submit'}
-              label={running ? 'Stop response' : editing ? 'Send edited message' : 'Send message'}
-              onClick={running ? onStop : undefined}
-              disabled={!running && !canSend}
+              type={stopPrimary ? 'button' : 'submit'}
+              label={sendLabel}
+              onClick={stopPrimary ? onStop : undefined}
+              disabled={!stopPrimary && !canSend}
             >
-              {running ? <Square size={14} strokeWidth={2.5} fill="currentColor" /> : <ArrowUp size={16} strokeWidth={2} />}
+              {stopPrimary ? <Square size={14} strokeWidth={2.5} fill="currentColor" /> : <ArrowUp size={16} strokeWidth={2} />}
             </IconButton>
           </Tooltip>
         </div>
       </div>
 
     </form>
+    </>
   )
 }

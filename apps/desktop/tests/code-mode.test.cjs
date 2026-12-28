@@ -15,6 +15,7 @@ const registry = import('../electron/ai/codeMode/registry.ts')
 const loop = import('../electron/ai/codeMode/loop.ts')
 const custom = import('../electron/ai/providers/custom/client.ts')
 const chatgpt = import('../electron/ai/providers/chatgpt/client.ts')
+const prompt = import('../src/shared/codeModePrompt.ts')
 const abort = () => new AbortController().signal
 
 async function fixture(t) {
@@ -33,8 +34,8 @@ async function fixture(t) {
 test('isolated JavaScript supports async batching without ambient host capabilities', async () => {
   const { executeCodeMode } = await executor
   const calls = []
-  const result = await executeCodeMode('const a = await Promise.all([tools.list(),tools.describe({name:"read"})]); return {a,process:typeof process,require:typeof require,fetch:typeof fetch}', async (name,args) => {calls.push([name,args]); return {name}}, abort())
-  assert.deepEqual(result,{a:[{name:'list'},{name:'describe'}],process:'undefined',require:'undefined',fetch:'undefined'})
+  const result = await executeCodeMode('const a = await Promise.all([tools.read({path:"a"}),tools.search({query:"b"})]); return {a,process:typeof process,require:typeof require,fetch:typeof fetch}', async (name,args) => {calls.push([name,args]); return {name}}, abort())
+  assert.deepEqual(result,{a:[{name:'read'},{name:'search'}],process:'undefined',require:'undefined',fetch:'undefined'})
   assert.equal(calls.length,2)
   const controller = new AbortController()
   const pending = executeCodeMode('while(true){}', async()=>null,controller.signal)
@@ -44,8 +45,8 @@ test('isolated JavaScript supports async batching without ambient host capabilit
 test('discovery, bounded directory pages, scoped Read and Search, and traversal rejection', async t => {
   const root = await fixture(t)
   const dispatch = (await registry).createReadOnlyRegistry(async()=>root)
-  assert.deepEqual((await dispatch('list',{},abort())).tools.map(t=>t.name),['read','search'])
-  assert.equal((await dispatch('describe',{name:'patch'},abort())).status,'error')
+  assert.deepEqual((await dispatch('list',{},abort())).tools.map(t=>t.name),['read','dir','search'])
+  assert.equal((await dispatch('describe',{name:'edit'},abort())).status,'error')
   const read = await dispatch('read',{path:'src/theme.ts',startLine:2,lineCount:1},abort())
   assert.equal(read.text,'export { theme };');assert.equal(read.startLine,2);assert.ok(read.revision)
   assert.equal((await dispatch('read',{path:path.join(root,'src','theme.ts')},abort())).kind,'file')
@@ -56,14 +57,15 @@ test('discovery, bounded directory pages, scoped Read and Search, and traversal 
   assert.equal((await dispatch('search',{query:'theme',mode:'files'},abort())).matches[0].path,'src/theme.ts')
   const regexResult=await dispatch('search',{query:'theme\\.ts$',mode:'files',regex:true},abort()); assert.ok(regexResult.matches,JSON.stringify(regexResult)); assert.equal(regexResult.matches[0].path,'src/theme.ts')
   for (let i=0;i<35;i++) await writeFile(path.join(root,'src','page-'+String(i).padStart(2,'0')+'.txt'),'x')
-  const first=await dispatch('read',{path:'src'},abort())
-  const second=await dispatch('read',{path:'src',cursor:first.nextCursor},abort())
+  const first=await dispatch('dir',{path:'src',limit:32},abort())
+  const second=await dispatch('dir',{path:'src',limit:32,cursor:first.nextCursor},abort())
   assert.equal(first.entries.length,32);assert.equal(second.entries.length,4);assert.equal(second.nextCursor,null)
   assert.equal(new Set([...first.entries,...second.entries].map(e=>e.name)).size,36)
   const linked = path.join(root,'src','outside')
   try {
     await symlink(path.dirname(root),linked,'junction')
     assert.equal((await dispatch('read',{path:'src/outside'},abort())).status,'error')
+    assert.equal((await dispatch('dir',{path:'src/outside'},abort())).status,'error')
   } catch (error) { if (error.code !== 'EPERM') throw error }
 })
 
@@ -82,16 +84,28 @@ test('custom provider structured exec round trip preserves matched result and st
   const dispatch = createReadOnlyRegistry(async()=>root, async receipt=>{receipts.push(receipt)})
   const transport=async (_url,init) => {
     const body=JSON.parse(init.body);requests.push(body)
-    assert.equal(body.tools.length,1);assert.equal(body.tools[0].function.name,'exec')
-    if(requests.length===1) return customSSE([[{tool_calls:[{index:0,id:'call_fixture',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'const first = await tools.read({path:"src/theme.ts"}); const second = await tools.read({path:"src"}); return {first,second}'})}}]}],[{},'tool_calls']])
+    assert.deepEqual(body.tools.map(t=>t.function.name),['exec'])
+    if(requests.length===1) return customSSE([[{tool_calls:[{index:0,id:'call_fixture',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'const first = await tools.read({path:"src/theme.ts"}); const second = await tools.dir({path:"src"}); return {first,second}'})}}]}],[{},'tool_calls']])
     assert.equal(body.messages.find(x=>x.role==='tool').tool_call_id,'call_fixture')
     assert.match(body.messages.find(x=>x.role==='tool').content,/contrast/)
     assert.deepEqual(receipts.map(receipt=>receipt.kind),['read','list'],'Both operations publish separate receipts before continuation')
     return customSSE([[{content:'The theme is contrast.'}],[{},'stop']])
   }
-  await runCodeMode(req,4096,true,abort(),e=>events.push(e),async(...args)=>{assert.equal(receipts.length,invocations,'Previous receipt is published before the next sequential operation');assert.ok(events.some(event=>event.type==='working'),'Working notification precedes execution');invocations++;return dispatch(...args)},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step),async messages=>{persisted=messages.slice()})
+  await runCodeMode(req,16384,true,abort(),e=>events.push(e),async(...args)=>{assert.equal(receipts.length,invocations,'Previous receipt is published before the next sequential operation');assert.ok(events.some(event=>event.type==='working'),'Working notification precedes execution');invocations++;return dispatch(...args)},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step),async messages=>{persisted=messages.slice()})
   assert.equal(invocations,2);assert.equal(requests.length,2)
   assert.deepEqual(requests[0].messages[0],requests[1].messages[0])
+  const {codeModePrompt,codeModeExample}=await prompt
+  assert.equal(requests[0].messages[0].role,'system')
+  assert.match(codeModePrompt,/You are Tide,/)
+  assert.match(codeModePrompt,/<tool_instructions>/)
+  assert.equal(requests[0].messages[0].content,codeModePrompt)
+  assert.deepEqual(requests[0].messages.slice(1,3),codeModeExample)
+  assert.equal(requests[0].messages[3].content,req.messages[0].content)
+  assert.deepEqual(requests[0].messages.slice(0,4),requests[1].messages.slice(0,4))
+  assert.equal(req.messages[0].content,'Find the theme.')
+  assert.ok(!JSON.stringify(persisted).includes('<tool_instructions>'))
+  assert.ok(!JSON.stringify(persisted).includes(codeModeExample[0].content))
+  assert.ok(!JSON.stringify(persisted).includes(codeModeExample[1].content))
   assert.equal(events.filter(e=>e.type==='text').map(e=>e.delta).join(''),'The theme is contrast.')
   assert.equal(persisted.filter(m=>m.role==='tool').length,1)
 })
@@ -104,7 +118,7 @@ test('plain text resembling a tool invocation executes nothing; too large reques
   await assert.rejects(runCodeMode({...req,messages:[{role:'user',content:'x'.repeat(5000)}]},4096,true,abort(),()=>{},async()=>{calls++;return null},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step)),/context limit/)
   assert.equal(requests,1);assert.equal(calls,0)
 })
-test('ChatGPT Responses request has only exec declared and matched output; no private routes', async t => {
+test('ChatGPT Responses request declares exec with upfront contracts and matched output; no private routes', async t => {
   const root=await fixture(t)
   const [{runCodeMode},{streamChat},{createReadOnlyRegistry}]=await Promise.all([loop,chatgpt,registry])
   const requests=[],events=[]
@@ -112,12 +126,12 @@ test('ChatGPT Responses request has only exec declared and matched output; no pr
     assert.equal(String(url),'https://api.openai.com/v1/responses')
     const body=JSON.parse(init.body);requests.push(body)
     assert.equal(body.store,false);assert.equal(body.stream,true)
-    assert.equal(body.tools.length,1);assert.equal(body.tools[0].name,'exec')
+    assert.deepEqual(body.tools.map(t=>t.name),['exec'])
     const begin={type:'response.created',response:{id:'resp_test',created_at:1,model:'gpt-6.1-sol'}}
     const end={type:'response.completed',response:{usage:{input_tokens:10,output_tokens:10,total_tokens:20}}}
     let chunks
     if(requests.length===1) {
-      const args=JSON.stringify({code:'return await tools.read({path:"src/theme.ts"})'})
+      const args=JSON.stringify({code:'return await tools.read({path:data.path})',data:{path:'src/theme.ts'}})
       chunks=[begin,{type:'response.output_item.added',output_index:0,item:{type:'function_call',id:'fc_test',call_id:'call_fixture',name:'exec',arguments:'',status:'in_progress'}},
         {type:'response.function_call_arguments.delta',item_id:'fc_test',output_index:0,delta:args},
         {type:'response.function_call_arguments.done',item_id:'fc_test',output_index:0,arguments:args},
@@ -133,10 +147,21 @@ test('ChatGPT Responses request has only exec declared and matched output; no pr
   }
   await runCodeMode({...req,model:'gpt-6.1-sol'},272000,false,abort(),e=>events.push(e),createReadOnlyRegistry(async()=>root),(r,s,e,step)=>streamChat('fake',r,s,e,transport,step))
   assert.equal(requests.length,2);assert.equal(events.filter(e=>e.type==='text').map(e=>e.delta).join(''),'Contrast.')
+  const {codeModePrompt,codeModeExample}=await prompt
+  assert.equal(requests[0].input[0].role,'developer')
+  assert.match(codeModePrompt,/<tool_instructions>/)
+  assert.equal(requests[0].input[0].content,codeModePrompt)
+  assert.equal(requests[0].input[1].role,'user')
+  assert.equal(requests[0].input[1].content[0].text,codeModeExample[0].content)
+  assert.equal(requests[0].input[2].role,'assistant')
+  assert.equal(requests[0].input[2].content,codeModeExample[1].content)
+  assert.equal(requests[0].input[3].content[0].text,req.messages[0].content)
+  assert.deepEqual(requests[0].input.slice(0,4),requests[1].input.slice(0,4))
+
 })
 
 
-test('continuation limit blocks the second outbound request and retains the completed tool pair', async () => {
+test('context admission blocks the second outbound request and retains the completed tool pair', async () => {
   const [{runCodeMode},{streamCustomChat}] = await Promise.all([loop,custom])
   let requests=0,calls=0,persisted
   const transport=async()=>{requests++;return customSSE([[{tool_calls:[{index:0,id:'call_budget',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return await tools.read({path:"large.txt"})'})}}]}],[{},'tool_calls']])}
@@ -151,4 +176,502 @@ test('an incomplete or invalid tool call never executes', async () => {
   const transport=async()=>customSSE([[{tool_calls:[{index:0,id:'bad',type:'function',function:{name:'exec',arguments:'{"code":'}}]}],[{},'tool_calls']])
   await assert.rejects(runCodeMode(req,4096,true,abort(),()=>{},async()=>{calls++;return null},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step)))
   assert.equal(calls,0)
+})
+
+test('system instructions remain stable and saved user messages stay unchanged', async () => {
+  const [{runCodeMode},{streamCustomChat},{codeModePrompt,codeModeExample}]=await Promise.all([loop,custom,prompt])
+  const history=[{role:'user',content:'Original question'},{role:'assistant',content:'Original reply'},{role:'user',content:'Follow up <literal>& text'}]
+  const original=structuredClone(history)
+  const requests=[],events=[]
+  for(let index=0; index<2; index++){
+    await runCodeMode({...req,codeModeHistory:history},4096,true,abort(),event=>events.push(event),async()=>null,
+      (r,s,e,step)=>streamCustomChat(profile,model,r,s,e,async(_url,init)=>{requests.push(JSON.parse(init.body));return customSSE([[{content:'Done.'}],[{},'stop']])},step))
+  }
+  assert.deepEqual(history,original)
+  for(const request of requests){
+    assert.equal(request.messages[0].content,codeModePrompt)
+    assert.deepEqual(request.messages.slice(1,3),codeModeExample)
+    assert.deepEqual(request.messages.slice(3),original)
+    assert.equal((JSON.stringify(request.messages).match(/<tool_instructions>/g)||[]).length,1)
+  }
+  const estimates=events.filter(event=>event.type==='context').map(event=>event.estimate)
+  assert.ok(estimates.length===2&&estimates.every(e=>e.systemTokens>0&&e.systemTokens+e.conversationTokens===e.usedTokens))
+  assert.deepEqual(requests[0].messages,requests[1].messages)
+})
+
+test('the first request exposes built-in contracts and executable examples', async t => {
+  const root=await fixture(t)
+  const [{codeModeExample,codeModeToolInstructions},{executeCodeMode},{createWorkspaceRegistry}]=await Promise.all([prompt,executor,registry])
+  const {workspaceContracts}=await import('../src/shared/workspaceFunctions.ts')
+  for(const contract of workspaceContracts){
+    assert.ok(codeModeToolInstructions.includes('tools.'+contract.name+'('))
+    assert.ok(codeModeToolInstructions.includes(JSON.stringify(contract.example)))
+  }
+  assert.match(codeModeExample[1].content,/never invent names/)
+  assert.match(codeModeExample[1].content,/change values only/)
+  assert.match(codeModeExample[1].content,/exec\.data\.text beside code/)
+  assert.match(codeModeExample[1].content,/not dummy text/)
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>{throw Error('Unexpected approval')},
+    apply:async(prepared,signal)=>{const result=await prepared.apply(signal);return {status:result.changed?'applied':'unchanged',revision:result.revision}}
+  })
+  const page={tools:workspaceContracts}
+  for(const name of ['dir','write']){
+    const contract=page.tools.find(tool=>tool.name===name)
+    assert.ok(contract.parameters)
+    const result=await executeCodeMode(contract.example.code,reg.dispatch,abort(),contract.example.data)
+    assert.equal(name==='dir'?result.kind:result.status,name==='dir'?'directory':'applied')
+  }
+  const read=await executeCodeMode('return await tools.read({path:"notes.md"})',reg.dispatch,abort())
+  assert.equal(read.text,'# Notes\n\n- First item\n')
+})
+
+test('exec data is inert, bounded, isolated and preserved across the compatible provider continuation', async () => {
+  const [{executeCodeMode},{runCodeMode},{streamCustomChat}]=await Promise.all([executor,loop,custom])
+  const literal='  <div class="hello">\n    const x = \x60template ${value}\x60;\n  </div>\n'.replaceAll('\\x60','\x60')
+  // Provider data is parsed within QuickJS, never concatenated into source.
+  let operations=0
+  const dispatch=async(_name,args)=>{operations++;assert.equal(args.path,literal);return {received:true}}
+  assert.deepEqual(await executeCodeMode('return {text:data.text,frozen:Object.isFrozen(data),process:typeof process,fetch:typeof fetch}',dispatch,abort(),{text:literal}),{text:literal,frozen:true,process:'undefined',fetch:'undefined'})
+  assert.equal((await executeCodeMode('return await tools.read()',dispatch,abort(),{text:['bad']})).code,'INVALID_DATA')
+  assert.equal((await executeCodeMode('return await tools.read()',dispatch,abort(),{text:'x'.repeat(256*1024)})).code,'DATA_TOO_LARGE')
+  assert.equal(operations,0)
+  const sent=[]
+  const transport=async(_url,init)=>{
+    const body=JSON.parse(init.body);sent.push(body)
+    assert.equal(body.tools[0].function.parameters.properties.data.additionalProperties.type,'string')
+    if(sent.length===1)return customSSE([[{tool_calls:[{index:0,id:'call_data',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return await tools.read({path:data.text})',data:{text:literal}})}}]}],[{},'tool_calls']])
+    const call=body.messages.find(m=>m.role==='assistant'&&m.tool_calls).tool_calls[0]
+    assert.equal(JSON.parse(call.function.arguments).data.text,literal)
+    return customSSE([[{content:'Done'}],[{},'stop']])
+  }
+  await runCodeMode(req,16384,true,abort(),()=>{},dispatch,(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step))
+  assert.equal(operations,1);assert.equal(sent.length,2)
+})
+
+test('unsupported Node APIs return actionable sandbox guidance without host operations', async () => {
+  const [{executeCodeMode},{codeModeToolInstructions}]=await Promise.all([executor,prompt])
+  assert.match(codeModeToolInstructions,/exec example/)
+  assert.match(codeModeToolInstructions,/only these tools\.\* functions/)
+  assert.match(codeModeToolInstructions,/require\/fs/)
+  let calls=0
+  const dispatch=async()=>{calls++;return null}
+  const failure=await executeCodeMode('const fs = require("fs"); return fs.readFileSync("README.md","utf8")',dispatch,abort())
+  assert.equal(failure.status,'error');assert.match(failure.message,/No require, fs/);assert.match(failure.message,/TideCode tools\.\*/)
+  assert.equal(calls,0)
+  const syntax=await executeCodeMode('return (',dispatch,abort())
+  assert.equal(syntax.status,'error');assert.match(syntax.message,/Invalid JavaScript/)
+  const missingClose=await executeCodeMode('return await tools.write({path:"script.js",content:"const x = 1;"}',dispatch,abort(),{text:"const intended = 42;\n"})
+  assert.equal(missingClose.status,'error')
+  assert.match(missingClose.message,/Copy the built-in exec example, close all brackets/)
+  assert.match(missingClose.message,/Keep full text in data/)
+  const missingCloseNoData=await executeCodeMode('return await tools.write({path:"script.js",content:"const x = 1;"}',dispatch,abort())
+  assert.equal(missingCloseNoData.status,'error')
+  assert.match(missingCloseNoData.message,/data beside code, not inside function arguments/)
+
+  assert.equal(calls,0)
+  const mime=await executeCodeMode('return await tools.write({path:"index.html",content:data:text/html})',dispatch,abort())
+  assert.equal(mime.status,'error')
+  assert.match(mime.message,/content:data.text/)
+  assert.match(mime.message,/not content:data:text\/html/)
+
+  const badField=await executeCodeMode('return ({}).content.split("\\n")',dispatch,abort())
+  assert.equal(badField.status,'error');assert.match(badField.message,/TypeError/)
+  assert.equal(calls,0)
+})
+
+test('root and relative path aliases share canonical scope, including absolute paths', async t=>{
+  const root=await fixture(t)
+  const {createReadOnlyRegistry,projectReference}=await registry
+  const dispatch=createReadOnlyRegistry(async()=>root)
+  const original=await dispatch('dir',{path:'.'},abort())
+  for(const alias of ['', './', '.\\', '././', '@workspace', '@workspace/', '@workspace\\', './@workspace/', root, root+path.sep]){
+    assert.equal(projectReference(root,alias),'')
+    assert.deepEqual(await dispatch('dir',{path:alias},abort()),original)
+  }
+  for(const alias of ['src','./src/','src//','src/./','.\\src\\','@workspace/src','@workspace\\src\\',path.join(root,'src')+path.sep]){
+    assert.equal(projectReference(root,alias),'src')
+    assert.equal((await dispatch('dir',{path:alias},abort())).kind,'directory')
+  }
+  for(const alias of ['./src/theme.ts','src/./theme.ts','.\\src\\theme.ts','@workspace/src/theme.ts',path.join(root,'src','theme.ts')]){
+    assert.equal((await dispatch('read',{path:alias},abort())).kind,'file')
+  }
+  for(const alias of ['../','./../outside','src/../../outside','@workspace/../outside','@workspace/C:/outside',path.dirname(root),path.parse(root).root]){
+    assert.equal((await dispatch('read',{path:alias},abort())).status,'error')
+  }
+  if(process.platform==='win32'){
+    for(const alias of ['C:relative','\\\\?\\C:\\anything','\\\\.\\NUL']){
+      assert.throws(()=>projectReference(root,alias))
+    }
+  }
+  assert.equal((await dispatch('search',{path:'./',query:'contrast'},abort())).matches[0].path,'src/theme.ts')
+  assert.equal((await dispatch('search',{path:'@workspace/src',query:'contrast'},abort())).matches[0].path,'src/theme.ts')
+  const page=await dispatch('dir',{path:'@workspace',limit:1},abort())
+  if(page.nextCursor)assert.equal((await dispatch('dir',{path:'.',cursor:page.nextCursor},abort())).kind,'directory')
+})
+
+test('omitted return exposes real results directly, without replay or false success', async () => {
+  const {executeCodeMode}=await executor
+  let count=0
+  const failureResult={status:'error',code:'FIXTURE_DENIED',message:'No write performed.'}
+  const dispatch=async()=>{count++;return failureResult}
+  assert.deepEqual(await executeCodeMode('await tools.write({path:"file.txt",revision:null,content:"x"});',dispatch,abort()),failureResult)
+  const directory={kind:'directory',path:'',entries:[],nextCursor:null}
+  assert.deepEqual(await executeCodeMode('await tools.dir({path:"."});',async()=>directory,abort()),directory)
+  const grouped=await executeCodeMode('await tools.read({path:"file.txt"}); await tools.dir({path:"."});',async name=>name==='read'?{text:'hello'}:directory,abort())
+  assert.deepEqual(grouped,[{text:'hello'},directory])
+  assert.deepEqual(await executeCodeMode('await tools.read({path:"file.txt"}); await tools.write({path:"file.txt",revision:null,content:"x"});',async name=>name==='read'?{text:'hello'}:failureResult,abort()),[{text:'hello'},failureResult])
+  const incomplete=await executeCodeMode('await tools.read({path:"file.txt"}); await tools.read({path:data.big});',async()=>({text:'hello'}),abort(),{big:'x'.repeat(40000)})
+  assert.equal(incomplete.status,'error')
+  assert.equal(incomplete.code,'INCOMPLETE_OPERATIONS')
+  assert.deepEqual(incomplete.results,[{text:'hello'}])
+  const empty=await executeCodeMode('const a = 1;',dispatch,abort())
+  assert.equal(empty.code,'MISSING_RETURN')
+  assert.equal(await executeCodeMode('await tools.read({path:"file.txt"}); return null;',dispatch,abort()),null)
+  assert.equal(count,2)
+})
+
+
+test('upfront contracts and exec round-trip through both providers; approval settings are separate and direct workspace tools are forbidden', async t => {
+  const root=await fixture(t)
+  await writeFile(path.join(root,'AGENTS.md'),'PRIVATE PROJECT RULE')
+  const {detectProjectExample}=await import('../electron/chat/projectExample.ts')
+  const codeModeExample=await detectProjectExample(root)
+  const [{runCodeMode},{streamCustomChat},{streamChat},{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([loop,custom,chatgpt,registry,executor])
+  for(const provider of ['compatible','responses']){
+    const calls=[],receipts=[],requests=[],history=[],estimates=[]
+    const reg=createWorkspaceRegistry(async()=>root,async r=>{receipts.push(r)},{
+      mode:'Manual',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>false,
+      apply:async()=>{throw Error('Unexpected write')}
+    })
+    const dispatch=async(...args)=>{calls.push(args[0]);return reg.dispatch(...args)}
+    const sse=data=>new Response(data.map(item=>'data: '+JSON.stringify(item)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
+    const transport=async(_url,init)=>{
+      const body=JSON.parse(init.body);requests.push(body)
+      const round=requests.length
+      if(provider==='compatible') assert.deepEqual(body.messages.slice(1,3),codeModeExample)
+      else { assert.equal(body.input[1].content[0].text,codeModeExample[0].content); assert.equal(body.input[2].content,codeModeExample[1].content) }
+      if(round===1)assert.ok(!JSON.stringify(body).includes('PRIVATE PROJECT RULE'),'Only the filename is supplied, never implicit file content')
+      const names=body.tools.map(tool=>tool.name??tool.function.name)
+      assert.deepEqual(names,['exec'])
+      const selected=round===1?[{name:'exec',id:'project_instructions',args:{code:'return await tools.read({path:"AGENTS.md"})'}},{name:'exec',id:'dir_fixture',args:{code:'return await tools.dir({path:"."})'}}]:round===2?[{name:'exec',id:'read_fixture',args:{code:'return await tools.read({path:"src/theme.ts"})'}}]:[]
+      const outputs=provider==='compatible'?body.messages.filter(m=>m.role==='tool').map(m=>[m.tool_call_id,JSON.parse(m.content)]):body.input.filter(m=>m.type==='function_call_output').map(m=>[m.call_id,JSON.parse(m.output)])
+      if(round===2){
+        const values=Object.fromEntries(outputs)
+        assert.equal(values.project_instructions.runtime,undefined)
+        assert.match(values.project_instructions.text,/PRIVATE PROJECT RULE/)
+        assert.equal(values.dir_fixture.kind,'directory')
+        assert.equal(values.dir_fixture.runtime,undefined)
+      }
+      if(round===3)assert.match(Object.fromEntries(outputs).read_fixture.text,/contrast/)
+      if(provider==='compatible'){
+        if(selected.length)return customSSE([[{tool_calls:selected.map((c,index)=>({index,id:c.id,type:'function',function:{name:c.name,arguments:JSON.stringify(c.args)}}))}], [{},'tool_calls']])
+        return customSSE([[{content:'Done.'}],[{},'stop']])
+      }
+      const start={type:'response.created',response:{id:'resp_'+round,created_at:1,model:'gpt-6.1-sol'}}
+      const end={type:'response.completed',response:{usage:{input_tokens:10,output_tokens:10,total_tokens:20}}}
+      if(selected.length)return sse([start,...selected.flatMap((c,index)=>{
+        const item={type:'function_call',id:'fc_'+c.id,call_id:c.id,name:c.name,arguments:JSON.stringify(c.args),status:'completed'}
+        return [{type:'response.output_item.added',output_index:index,item:{...item,arguments:'',status:'in_progress'}},{type:'response.function_call_arguments.delta',item_id:item.id,output_index:index,delta:item.arguments},{type:'response.function_call_arguments.done',item_id:item.id,output_index:index,arguments:item.arguments},{type:'response.output_item.done',output_index:index,item}]
+      }),end])
+      const item={type:'message',id:'msg_done',role:'assistant',status:'completed',content:[{type:'output_text',text:'Done.',annotations:[]}]}
+      return sse([start,{type:'response.output_item.added',output_index:0,item:{...item,content:[],status:'in_progress'}},{type:'response.output_text.delta',item_id:item.id,output_index:0,delta:'Done.'},{type:'response.output_item.done',output_index:0,item},end])
+    }
+    await runCodeMode(provider==='compatible'?{...req,codeModeExample}:{...req,model:'gpt-6.1-sol',codeModeExample},16384,provider==='compatible',abort(),event=>{if(event.type==='context')estimates.push(event.estimate)},dispatch,
+      (r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step),async m=>history.splice(0,history.length,...m))
+    assert.equal(estimates.length,requests.length)
+    for(const [index,body] of requests.entries()){
+      const system={instructions:body.instructions,
+        messages:Array.isArray(body.messages)?body.messages.filter(message=>['system','developer'].includes(message.role)):undefined,
+        input:Array.isArray(body.input)?body.input.filter(message=>['system','developer'].includes(message.role)):undefined,
+        tools:body.tools,example:codeModeExample}
+      assert.equal(estimates[index].systemTokens,Math.min(estimates[index].usedTokens,await (await import('../electron/ai/tokenEstimate.ts')).estimateTokens(JSON.stringify(system),provider==='compatible')))
+    }
+    assert.deepEqual(calls,['read','dir','read'])
+    assert.deepEqual(receipts.map(r=>r.kind),['read','list','read'])
+    assert.deepEqual(history.filter(m=>m.role==='tool').flatMap(m=>m.content.map(c=>c.toolName)),['exec','exec','exec'])
+    // Same provider transport, but a queued steer requests an early boundary.
+    // Both independent reads must finish and be saved before the active turn yields.
+    const normalCalls=calls.slice(), normalReceipts=receipts.slice(), normalHistory=history.slice()
+    calls.length=0;receipts.length=0;requests.length=0;history.length=0
+    let boundaries=0
+    await runCodeMode(provider==='compatible'?{...req,codeModeExample}:{...req,model:'gpt-6.1-sol',codeModeExample},16384,provider==='compatible',abort(),()=>{},dispatch,
+      (r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step),
+      async m=>history.splice(0,history.length,...m),async()=>{
+        boundaries++
+        assert.deepEqual(calls,['read','dir'])
+        assert.deepEqual(history.filter(m=>m.role==='tool').flatMap(m=>m.content.map(c=>c.toolName)),['exec','exec'])
+        return true
+      })
+    assert.equal(boundaries,1);assert.equal(requests.length,1,'No old-turn continuation after steering')
+    calls.splice(0,calls.length,...normalCalls);receipts.splice(0,receipts.length,...normalReceipts);history.splice(0,history.length,...normalHistory)
+
+    const bad=await executeCodeMode('return {list:typeof tools.list,describe:typeof tools.describe}',dispatch,abort())
+    assert.deepEqual(bad,{list:'undefined',describe:'undefined'})
+    const raw=await executeCodeMode('return JSON.parse(await __tidecodeInvoke("list",JSON.stringify({args:{}})))',dispatch,abort())
+    assert.equal(raw.status,'error')
+    assert.deepEqual(calls,['read','dir','read'])
+    const before=calls.length
+    for(const invalid of [{toolName:'write',input:{path:'bad',content:'x'}},{toolName:'describe',input:{name:'read',approvalMode:'Full access'}},{toolName:'list',input:{limit:5}}]){
+      await assert.rejects(runCodeMode(req,16384,true,abort(),()=>{},dispatch,async(_r,_s,_e,step)=>{step.complete({messages:[],calls:[{...invalid,toolCallId:'bad'}],finishReason:'tool-calls'})}),/invalid Code Mode call/)
+    }
+    assert.equal(calls.length,before)
+  }
+})
+
+
+test('intent-based discovery ranks phrasing, aliases, inflections, typos and multiple actions without leaking unavailable functions', async () => {
+  const {createWorkspaceRegistry}=await registry
+  const noWorkspace=async()=>{throw Error('Discovery must not touch disk')}
+  const {dispatch}=createWorkspaceRegistry(noWorkspace,undefined,{mode:'Manual',recycle:async()=>{},ask:async()=>false,apply:async()=>{throw Error('No mutation')}})
+  const names=async(query,more={})=>(await dispatch('list',{query,limit:10,...more},abort())).tools.map(t=>t.name)
+  const cases={
+    'write file':'write','please write a file':'write','write_file':'write','tools.write':'write','writeFile':'write','writefile':'write',
+    'create a new file':'write','creating documents':'write','save source code':'write','overwrite whole file':'write','generate files':'write','wrtie file':'write',
+    'read file':'read','readFile':'read','get file contents':'read','open a text file':'read','list directory':'dir','listing files':'dir','folder contents':'dir','ls':'dir','project root':'dir','read directory':'dir','tools.dir':'dir',
+    'find text':'search','searching files':'search','locate a file':'search','grep for text':'search','regular expression':'search','look for symbol':'search','find references':'search',
+    'patch existing file':'edit','edit a file':'edit','modify code':'edit','updating files':'edit','replace text':'edit','remove a line':'edit','delete contents of file':'edit','append text':'edit','rename variable':'edit',
+    'delete a folder':'delete','remove file':'delete','move to recycle bin':'delete','delete recursively':'delete','trash a file':'delete','rm':'delete',
+  }
+  for(const [query,expected] of Object.entries(cases)) assert.equal((await names(query))[0],expected,query)
+  const precise = {
+    'read directory':'dir','get folder contents':'dir','get directory tree':'dir','workspace structure':'dir',
+    'list root':'dir','inspect project structure':'dir','list subdirectories':'dir','read file content':'read',
+    'read exact file':'read','getFileContent':'read','check if file exists':'read','view source':'read',
+    'search file content':'search','list matching files':'search','list files containing TODO':'search',
+    'list files recursively':'search','find function':'search','list files by extension':'search','serach files':'search',
+    'replace entire file':'write','rewrite whole file':'write','create empty file':'write','write multiple files':'write',
+    'create html':'write','writeText':'write','delete file contents':'edit','remove variable':'edit',
+    'remove function':'edit','clear a file':'edit','add line':'edit','append line':'edit','find and replace':'edit','apply diff':'edit',
+    'delete entire folder':'delete','remove entire file':'delete','delete directory tree':'delete',
+  }
+  for(const [query,expected] of Object.entries(precise)) assert.deepEqual(await names(query),[expected],query)
+  assert.deepEqual(new Set(await names('find text and write file')),new Set(['search','write']))
+  assert.deepEqual(new Set(await names('workspace file list directory create write edit read approval')),new Set(['read','dir','write','edit']))
+  assert.deepEqual(await names('write file'),['write'])
+  assert.deepEqual(new Set(await names('read and write files')),new Set(['read','write']))
+  assert.ok((await names('find and replace text')).includes('edit'))
+  assert.equal((await names('file')).length,6)
+  assert.equal((await names('filesystem operations')).length,6)
+  assert.deepEqual(await names('approval mode'),[])
+  assert.deepEqual(await names('run terminal command'),[])
+  assert.deepEqual(await names('rename file'),[])
+  assert.deepEqual(await names('create folder'),[])
+  assert.deepEqual(await names('delete contents of file'),['edit'])
+  assert.deepEqual(await names('write file',{category:'WORKSPACE'}),['write'])
+  for (const category of ['file','files','filesystem','file system','file operations','directory','folder','project','workspace files']) {
+    assert.deepEqual(await names('read file',{category}),['read'],category)
+  }
+  const receipts=[]
+  const receiptRegistry=createWorkspaceRegistry(noWorkspace,async receipt=>receipts.push(receipt))
+  const readPage=await receiptRegistry.dispatch('list',{query:'read file',category:'file',limit:5},abort())
+  assert.deepEqual(receipts[0].entries,[{name:'read',parameters:readPage.tools[0].parameters}])
+  assert.ok(readPage.tools[0].description && readPage.tools[0].example.code)
+  assert.equal((await receiptRegistry.dispatch('list',{query:'read file',category:'unknown'},abort())).tools.length,0)
+  assert.deepEqual(await names('write file',{category:'unavailable'}),[])
+  const empty=await dispatch('list',{query:'unrelated'},abort())
+  assert.match(empty.hint,/Omit query/)
+  const firstPage=await dispatch('list',{},abort())
+  assert.equal(firstPage.tools.length,5);assert.ok(firstPage.nextCursor)
+  assert.deepEqual((await dispatch('list',{cursor:firstPage.nextCursor},abort())).tools.map(tool=>tool.name),['delete'])
+  for(const entry of firstPage.tools){assert.ok(entry.parameters);assert.ok(entry.result);assert.ok(entry.example.code)}
+  assert.equal((await dispatch('list',{limit:0},abort())).status,'error')
+  assert.equal((await dispatch('list',{limit:11},abort())).status,'error')
+  const page=await dispatch('list',{query:'read and write files',limit:1},abort())
+  const next=await dispatch('list',{query:'READ AND WRITE FILES',limit:1,cursor:page.nextCursor},abort())
+  assert.equal(page.tools.length,1);assert.equal(next.tools.length,1)
+  assert.notEqual(page.tools[0].name,next.tools[0].name);assert.equal(next.nextCursor,null)
+  assert.equal((await dispatch('list',{query:'delete',cursor:page.nextCursor},abort())).status,'error')
+  const small=createWorkspaceRegistry(noWorkspace,undefined,undefined,768).dispatch
+  const smallPage=await small('list',{},abort())
+  assert.ok(smallPage.tools.length>=1&&smallPage.tools.length<3)
+  assert.ok(Buffer.byteLength(JSON.stringify(smallPage))<=768)
+  assert.ok(smallPage.nextCursor)
+  const rest=await small('list',{cursor:smallPage.nextCursor},abort())
+  assert.notEqual(rest.tools[0].name,smallPage.tools[0].name)
+  const readOnly=createWorkspaceRegistry(noWorkspace).dispatch
+  assert.deepEqual((await readOnly('list',{query:'write file'},abort())).tools,[])
+  assert.deepEqual((await readOnly('list',{query:'file'},abort())).tools.map(t=>t.name),['read','dir','search'])
+  assert.equal((await dispatch('describe',{name:'wrtie file'},abort())).status,'error')
+})
+
+
+test('old matched discovery history can continue with only exec declared',async()=>{
+  const [{runCodeMode},{streamCustomChat},{streamChat}]=await Promise.all([loop,custom,chatgpt])
+  const old=[{role:'user',content:'Previous request'},{role:'assistant',content:[{type:'tool-call',toolCallId:'old-describe',toolName:'describe',input:{name:'read'}}]},
+    {role:'tool',content:[{type:'tool-result',toolCallId:'old-describe',toolName:'describe',output:{type:'text',value:'{"name":"read"}'}}]},
+    {role:'assistant',content:'Done.'},{role:'user',content:'Continue'}]
+  for(const provider of ['compatible','responses']){
+    let requests=0
+    const modelId=provider==='compatible'?req.model:'gpt-6.1-sol'
+    const transport=async(_url,init)=>{
+      requests++
+      const body=JSON.parse(init.body)
+      assert.deepEqual(body.tools.map(t=>t.name??t.function.name),['exec'])
+      assert.match(JSON.stringify(body.messages??body.input),/old-describe/)
+      if(provider==='compatible')return customSSE([[{content:'Continued.'}],[{},'stop']])
+      const reply={type:'message',id:'msg_old',role:'assistant',status:'completed',content:[{type:'output_text',text:'Continued.',annotations:[]}]}
+      return new Response([{type:'response.created',response:{id:'resp_old',created_at:1,model:modelId}},{type:'response.output_item.added',output_index:0,item:{...reply,content:[],status:'in_progress'}},{type:'response.output_text.delta',item_id:reply.id,output_index:0,delta:'Continued.'},{type:'response.output_item.done',output_index:0,item:reply},{type:'response.completed',response:{usage:{input_tokens:10,output_tokens:10,total_tokens:20}}}].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
+    }
+    await runCodeMode({...req,model:modelId,codeModeHistory:old},16384,provider==='compatible',abort(),()=>{},async()=>{throw Error('Historical call was replayed')},
+      (r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step))
+    assert.equal(requests,1)
+  }
+})
+
+test('long tool tasks continue beyond the former step, call and operation ceilings', async t => {
+  const root=await fixture(t)
+  const [{runCodeMode},{streamCustomChat},{createReadOnlyRegistry}]=await Promise.all([loop,custom,registry])
+  let requests=0,receipts=0,persisted
+  const dispatch=createReadOnlyRegistry(async()=>root,async()=>{receipts++})
+  const transport=async(_url,init)=>{
+    const body=JSON.parse(init.body);requests++
+    if(requests<=18){
+      assert.equal(body.messages.filter(m=>m.role==='tool').length,requests-1)
+      return customSSE([[{tool_calls:[{index:0,id:'long_'+requests,type:'function',function:{name:'exec',arguments:JSON.stringify({code:'const results=[]; for (let i=0;i<4;i++) results.push(await tools.read({path:"src/theme.ts",lineCount:1})); return results.every(r=>r.kind==="file")'})}}]}],[{},'tool_calls']])
+    }
+    return customSSE([[{content:'Complete.'}],[{},'stop']])
+  }
+  const events=[]
+  await runCodeMode(req,65536,true,abort(),e=>events.push(e),dispatch,(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step),async m=>{persisted=m.slice()})
+  assert.equal(requests,19)
+  assert.equal(receipts,72)
+  assert.equal(persisted.filter(m=>m.role==='tool').length,18)
+  assert.equal(events.filter(e=>e.type==='text').map(e=>e.delta).join(''),'Complete.')
+})
+
+
+test('Dir returns a full bounded 100-entry page by default and Read remains file-only',async t=>{
+  const root=await fixture(t)
+  const dispatch=(await registry).createReadOnlyRegistry(async()=>root)
+  await mkdir(path.join(root,'many'))
+  for(let i=0;i<110;i++)await writeFile(path.join(root,'many','file-'+i.toString().padStart(3,'0')+'.txt'),'x')
+  const first=await dispatch('dir',{path:'many'},abort())
+  assert.equal(first.kind,'directory')
+  assert.equal(first.entries.length,100);assert.ok(first.nextCursor)
+  const second=await dispatch('dir',{path:'many',cursor:first.nextCursor},abort())
+  assert.equal(second.entries.length,10);assert.equal(second.nextCursor,null)
+  assert.equal(new Set([...first.entries,...second.entries].map(entry=>entry.name)).size,110)
+  const all=await dispatch('dir',{path:'many',limit:256},abort())
+  assert.equal(all.entries.length,110);assert.equal(all.nextCursor,null)
+  const readFolder=await dispatch('read',{path:'many'},abort())
+  assert.equal(readFolder.status,'error');assert.match(readFolder.message,/tools.dir/)
+  assert.equal((await dispatch('dir',{path:'src/theme.ts'},abort())).status,'error')
+  assert.equal((await dispatch('dir',{path:'../'},abort())).status,'error')
+  assert.equal((await dispatch('dir',{path:'src',cursor:first.nextCursor},abort())).status,'error')
+  assert.equal((await dispatch('dir',{path:'many',limit:257},abort())).status,'error')
+})
+
+test('both provider streams close reasoning when tool arguments start, before any workspace dispatch', async t => {
+  const [{runCodeMode},{streamCustomChat},{streamChat}]=await Promise.all([loop,custom,chatgpt])
+  const args=JSON.stringify({code:'return await tools.dir({path:"."})'})
+  const encoder=new TextEncoder()
+  const sse=items=>items.map(item=>'data: '+JSON.stringify(item)+'\n\n').join('')
+  for(const provider of ['compatible','responses']){
+    let calls=0,requests=0,release
+    const events=[]
+    const controller=new AbortController()
+    let markWorking
+    const working=new Promise(resolve=>{markWorking=resolve})
+    const transport=async()=>{
+      requests++
+      const customChunk=(delta,finish_reason=null)=>({id:'test',object:'chat.completion.chunk',created:1,model:req.model,choices:[{index:0,delta,finish_reason}]})
+      const begin={type:'response.created',response:{id:'resp_test',created_at:1,model:'gpt-6.1-sol'}}
+      const end={type:'response.completed',response:{usage:{input_tokens:10,output_tokens:10,total_tokens:20}}}
+      if(requests>1){
+        if(provider==='compatible')return customSSE([[{content:'Done.'}],[{},'stop']])
+        const item={type:'message',id:'msg_done',role:'assistant',status:'completed',content:[{type:'output_text',text:'Done.',annotations:[]}]}
+        return new Response(sse([begin,{type:'response.output_item.added',output_index:0,item:{...item,content:[],status:'in_progress'}},{type:'response.output_text.delta',item_id:item.id,output_index:0,delta:'Done.'},{type:'response.output_item.done',output_index:0,item},end]),{headers:{'content-type':'text/event-stream'}})
+      }
+      const item={type:'function_call',id:'fc_held',call_id:'call_held',name:'exec',arguments:'',status:'in_progress'}
+      const before=provider==='compatible'?[
+        customChunk({reasoning_content:'Checking the project.'}),
+        customChunk({tool_calls:[{index:0,id:'call_held',type:'function',function:{name:'exec',arguments:args.slice(0,10)}}]})
+      ]:[begin,{type:'response.output_item.added',output_index:0,item:{type:'reasoning',id:'rs_held',summary:[]}},
+        {type:'response.reasoning_summary_text.delta',item_id:'rs_held',output_index:0,summary_index:0,delta:'Checking the project.'},
+        {type:'response.output_item.done',output_index:0,item:{type:'reasoning',id:'rs_held',summary:[{type:'summary_text',text:'Checking the project.'}]}},
+        {type:'response.output_item.added',output_index:1,item},
+        {type:'response.function_call_arguments.delta',item_id:item.id,output_index:1,delta:args.slice(0,10)}]
+      const after=provider==='compatible'?[
+        customChunk({tool_calls:[{index:0,function:{arguments:args.slice(10)}}]}),
+        customChunk({},'tool_calls')
+      ]:[{type:'response.function_call_arguments.delta',item_id:item.id,output_index:1,delta:args.slice(10)},
+        {type:'response.function_call_arguments.done',item_id:item.id,output_index:1,arguments:args},
+        {type:'response.output_item.done',output_index:1,item:{...item,arguments:args,status:'completed'}},end]
+      return new Response(new ReadableStream({start(stream){
+        stream.enqueue(encoder.encode(sse(before)))
+        release=()=>{stream.enqueue(encoder.encode(sse(after)+(provider==='compatible'?'data: [DONE]\n\n':'')));stream.close()}
+      }}),{headers:{'content-type':'text/event-stream'}})
+    }
+    const pending=runCodeMode({...req,model:provider==='compatible'?req.model:'gpt-6.1-sol'},16384,provider==='compatible',controller.signal,event=>{
+      events.push(event)
+      if(event.type==='working')markWorking()
+    },async()=>{calls++;return {kind:'directory',entries:[]}},(r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step))
+    let timer
+    try{
+      await Promise.race([working,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(provider+' did not emit early working')),4000)})])
+      assert.ok(events.some(event=>event.type==='reasoning'&&event.delta.includes('Checking')))
+      assert.equal(calls,0,'No incomplete tool call was executed')
+      assert.equal(requests,1)
+      const before=events.filter(event=>event.type==='working').length
+      assert.equal(before,1,'Only one early working notification')
+      release()
+      await pending
+      assert.equal(calls,1)
+      assert.equal(requests,2)
+    }finally{
+      clearTimeout(timer)
+      controller.abort()
+      await pending.catch(()=>{})
+    }
+  }
+})
+
+test('invalid batch diagnostics distinguish causes without running any call from that batch',async()=>{
+  const {runCodeMode}=await loop
+  const valid={toolCallId:'valid',toolName:'exec',input:{code:'return await tools.dir({path:"."})'}}
+  const cases=[
+    [{...valid,toolCallId:'bad',invalid:true},'tool-calls',/valid, complete JSON arguments/],
+    [{...valid,toolCallId:'bad',toolName:'write'},'tool-calls',/undeclared tool/],
+    [{...valid,toolCallId:'bad',input:{code:'x',other:true}},'tool-calls',/unexpected argument fields/],
+    [{...valid,toolCallId:'bad',input:{code:'x',data:{text:42}}},'tool-calls',/object with string values/],
+    [{...valid},'tool-calls',/duplicate tool call ID/],
+    [{...valid,toolCallId:'bad'},'length',/reached its output limit/]
+  ]
+  for(const [bad,finishReason,expected] of cases){
+    let executed=0
+    await assert.rejects(runCodeMode(req,16384,true,abort(),()=>{},async()=>{executed++;return null},async(_r,_s,_e,step)=>{
+      step.complete({messages:[],calls:[valid,bad],finishReason})
+    }),error=>expected.test(error.message)&&error.message.includes('No operation from this batch ran.'))
+    assert.equal(executed,0)
+  }
+})
+
+test('custom output allowance uses remaining model context rather than a 4096-token ceiling',async t=>{
+  const root=await fixture(t)
+  const [{runCodeMode},{streamCustomChat},{createWorkspaceRegistry}]=await Promise.all([loop,custom,registry])
+  const {readFile}=require('node:fs/promises')
+  const requests=[],estimates=[]
+  const html='<!doctype html>\n'+Array.from({length:900},(_,i)=>'<p>Landing page section '+i+'</p>').join('\n')+'\n'
+  const input={code:'return await tools.write({path:"landing.html",content:data.html})',data:{html}}
+  const reg=createWorkspaceRegistry(async()=>root,undefined,{
+    mode:'Full access',ask:async()=>{throw Error('Unexpected approval')},recycle:async()=>{},
+    apply:async(prepared,s)=>{await prepared.apply(s);return {status:'applied',path:prepared.preview.path}}
+  })
+  const contextWindow=64000
+  const transport=async(_url,init)=>{
+    const body=JSON.parse(init.body),bytes=Buffer.byteLength(init.body)
+    requests.push({body,bytes})
+    assert.ok(body.max_tokens>4096,'No artificial 4K ceiling')
+    assert.ok(bytes+body.max_tokens+128<=contextWindow)
+    assert.ok(contextWindow-(bytes+body.max_tokens+128)<=6,'All remaining context is available, apart from conservative field digits')
+    if(requests.length===1)return customSSE([[{tool_calls:[{index:0,id:'landing',type:'function',function:{name:'exec',arguments:JSON.stringify(input)}}]}],[{},'tool_calls']])
+    assert.equal(JSON.parse(body.messages.find(message=>message.role==='tool').content).status,'applied')
+    return customSSE([[{content:'Created.'}],[{},'stop']])
+  }
+  await runCodeMode(req,contextWindow,true,abort(),event=>{if(event.type==='context')estimates.push(event.estimate)},reg.dispatch,(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step))
+  assert.equal(requests.length,2)
+  assert.ok(requests[1].body.max_tokens<requests[0].body.max_tokens,'Continuation accounts for the newly generated file content')
+  assert.deepEqual(estimates.map(e=>e.usedTokens),requests.map(r=>r.bytes))
+  assert.equal(await readFile(path.join(root,'landing.html'),'utf8'),html)
 })

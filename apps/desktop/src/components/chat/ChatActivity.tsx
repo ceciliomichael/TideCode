@@ -1,13 +1,15 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { Markdown } from '../ui/components/markdown/Markdown'
+import { LazyMarkdown as Markdown } from '../../shared/LazyMarkdown'
 import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import type { ApprovalDecision } from './ChatApproval'
 import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../shared/ai'
 import { ChatToolResult, deletedFileDiff, type ToolResult } from './ChatToolResult'
+import { ChatUserMessage } from './ChatUserMessage'
 import { ChatDiffTabHost } from './ChatDiffTab'
 import styles from './ChatActivity.module.css'
+import messageStyles from './ChatMessages.module.css'
 
 type ChangeResult = Extract<ToolResult, { kind: 'diff' | 'delete' }>
 
@@ -22,8 +24,8 @@ export interface MockActivity {
   changes: { label: string; result: ChangeResult }[]
 }
 
-function Disclosure({ label, active = false, kind, rejected = false, children }: {
-  label: string; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery'; rejected?: boolean; children: ReactNode
+function Disclosure({ label, active = false, kind, rejected = false, children, collapsedChildren }: {
+  label: string; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode
 }) {
   const [choice, setChoice] = useState<{ open: boolean; active: boolean }>()
   const open = choice?.active === active ? choice.open : active
@@ -48,12 +50,13 @@ function Disclosure({ label, active = false, kind, rejected = false, children }:
       <ChevronRight size={14} aria-hidden="true" />
     </button>
     <div id={id} hidden={!open} className={styles.body}>{open && children}</div>
+    {!open && collapsedChildren}
   </div>
 }
 
 function ReasoningMarkdown({ content }: { content: string }) {
   return <DiagramGallery>
-    <Markdown content={content} size="md" variant="compact" className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary} ${styles.reasoningProse}`} codeOptions={{ lineNumbers: true }} showDiagramSource={false} />
+    <Markdown content={content} size="md" variant="compact" className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary} ${styles.reasoningProse}`} codeOptions={{ lineNumbers: true, lightweight: true }} showDiagramSource={false} />
   </DiagramGallery>
 }
 
@@ -99,13 +102,14 @@ function LiveMutationReceipt({receipt,runId}:{receipt:Extract<WorkspaceToolRecei
   </div>
 }
 
-export function LiveChatActivity({ id, reasoning, running, hasText, startedAt, reasoningStartedAt, firstTextAt, finishedAt, toolReceipts = [], activityPhase, pendingApproval, reasoningSegments }: {
-  id:string; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]
+export const LiveChatActivity = memo(function LiveChatActivity({ id, threadId, reasoning, running, hasText, startedAt, reasoningStartedAt, firstTextAt, finishedAt, toolReceipts = [], activityPhase, pendingApproval, reasoningSegments, textSegments, text, compact }: {
+  id:string; threadId?:string; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
 }) {
   const phase = activityPhase ?? (hasText ? 'text' : reasoning.trim() ? 'reasoning' : 'waiting')
   const waiting = running && phase === 'waiting' && !pendingApproval
   const thinking = running && phase === 'reasoning'
-  if (!toolReceipts.length && !reasoning.trim() && !waiting) return null
+  const intermediate = textSegments?.filter(segment => segment.intermediate && text.slice(segment.start,segment.end).trim()) ?? []
+  if (!toolReceipts.length && !reasoning.trim() && !waiting && !intermediate.length) return null
   // New runs retain exact segment offsets and the receipt position. Legacy
   // histories only have one combined reasoning string; display it honestly.
   const segments = reasoningSegments ?? (reasoning.trim() ? [{
@@ -118,9 +122,29 @@ export function LiveChatActivity({ id, reasoning, running, hasText, startedAt, r
     const slot=Math.max(0,Math.min(toolReceipts.length,segment.receiptIndex))
     const list=byReceipt.get(slot)??[];list.push({segment,index});byReceipt.set(slot,list)
   })
+  const textByReceipt = new Map<number, typeof intermediate>()
+  intermediate.forEach(segment => {
+    const slot = Math.max(0, Math.min(toolReceipts.length,segment.receiptIndex))
+    const list = textByReceipt.get(slot) ?? []
+    list.push(segment); textByReceipt.set(slot, list)
+  })
   const activityRows:ReactNode[]=[]
+  function steerBubble(receipt:Extract<WorkspaceToolReceipt,{kind:'steer'}>){
+    return <div key={receipt.id} className={messageStyles.userMessage} aria-label="You" data-activity-kind="steer"><ChatUserMessage threadId={threadId} text={receipt.text} draft={receipt.draft}/></div>
+  }
+  const steerReceipts = toolReceipts.filter((receipt):receipt is Extract<WorkspaceToolReceipt,{kind:'steer'}>=>receipt.kind==='steer')
+
+  function appendText(segment: typeof intermediate[number]) {
+    activityRows.push(<div key={'text:'+segment.start} data-activity-kind="message"><DiagramGallery>
+      <Markdown content={text.slice(segment.start,segment.end)} size="md" variant={compact ? 'compact' : 'default'}
+        className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary}`} codeOptions={{lineNumbers:true,lightweight:true}} showDiagramSource={false} />
+    </DiagramGallery></div>)
+  }
   for(let position=0;position<=toolReceipts.length;position++){
+    const texts = textByReceipt.get(position) ?? []
+    let textIndex = 0
     for(const {segment,index} of byReceipt.get(position)??[]){
+      while(textIndex < texts.length && texts[textIndex].reasoningIndex <= index) appendText(texts[textIndex++])
       const active=thinking&&segment.finishedAt===undefined&&index===segments.length-1
       const end=segment.finishedAt??(!running?finishedAt:undefined)
       const label=active?'Thinking':end!==undefined?'Thought for '+formatWorkDuration(end-segment.startedAt):'Thought'
@@ -128,8 +152,13 @@ export function LiveChatActivity({ id, reasoning, running, hasText, startedAt, r
         <ReasoningMarkdown content={reasoning.slice(segment.start,segment.end)} />
       </Disclosure>)
     }
+    while(textIndex < texts.length) appendText(texts[textIndex++])
     const receipt=toolReceipts[position]
     if(!receipt)continue
+    if(receipt.kind==='steer'){
+      activityRows.push(steerBubble(receipt))
+      continue
+    }
     activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':undefined}
       label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.label}>
       {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt}/>}
@@ -141,10 +170,10 @@ export function LiveChatActivity({ id, reasoning, running, hasText, startedAt, r
     {waiting && <WaitingSplash />}
   </div>
   return <div className={styles.activity} aria-label="Agent activity">
-    {running || finishedAt === undefined || (!toolReceipts.length && reasoningStartedAt === undefined) ? steps :
-      <Disclosure label={'Worked for ' + formatWorkDuration(finishedAt - startedAt)} kind="work">{steps}</Disclosure>}
+    {running || finishedAt === undefined || (!toolReceipts.length && reasoningStartedAt === undefined && !intermediate.length) ? steps :
+      <Disclosure label={'Worked for ' + formatWorkDuration(finishedAt - startedAt)} kind="work" collapsedChildren={steerReceipts.length>0?<div className={styles.collapsedSteers}>{steerReceipts.map(steerBubble)}</div>:undefined}>{steps}</Disclosure>}
   </div>
-}
+})
 
 export const mockTimeline = { thinking: 440, exploring: 1150, streaming: 1930, finished: 3800 }
 

@@ -30,6 +30,7 @@ export function loadEditorEngine() {
 export async function loadEditorLanguage(
   requested: () => string,
   markdownSources?: () => readonly string[],
+  readOnlyViewer = false,
 ) {
   let candidate = requested();
   const [monaco] = await Promise.all([
@@ -40,6 +41,7 @@ export async function loadEditorLanguage(
     const language = await monaco.prepareLanguage(
       candidate,
       candidate === "markdown" ? markdownSources?.() : undefined,
+      readOnlyViewer,
     );
     const latest = requested();
     if (latest === candidate) return { monaco, language };
@@ -105,20 +107,30 @@ async function initialize() {
     monaco.languages.register({ id });
     registered.add(id);
   }
-  const tokenizers = new Map<string, () => Monaco.IDisposable>();
+  const tokenizers = new Map<string, (target: string) => Monaco.IDisposable>();
+  const semanticLanguages = new Set(["typescript", "javascript", "json", "css", "scss", "less", "html", "handlebars", "razor"]);
   const installed = new Map<string, Monaco.IDisposable>();
   let markdownGrammarCount = 0;
   const adapter = {
-    ...monaco,
     editor: { ...monaco.editor },
-    async prepareLanguage(id: string, markdownSources?: readonly string[]) {
+    Range: monaco.Range,
+    async prepareLanguage(id: string, markdownSources?: readonly string[], readOnlyViewer = false) {
       if (
         !registered.has(id) &&
         !monaco.languages.getLanguages().some((item) => item.id === id)
       ) return "plaintext";
       const install = tokenizers.get(id);
       if (!install) return id;
-      if (!installed.has(id)) await warmEditorGrammar(id);
+      // Read-only diffs and large code fences need syntax colors, not a
+      // semantic language service and its independent worker heap. Give
+      // their tokenized models a private language ID; editable models keep
+      // their normal IDs and all existing language features.
+      const target = readOnlyViewer && semanticLanguages.has(id) ? "tidecode-viewer-" + id : id;
+      if (!registered.has(target)) {
+        monaco.languages.register({ id: target });
+        registered.add(target);
+      }
+      if (!installed.has(target)) await warmEditorGrammar(id);
       if (id === "markdown" && markdownSources?.length) {
         await warmMarkdownEmbeds(markdownSources);
         const count = highlighter.getLoadedLanguages().length;
@@ -128,8 +140,8 @@ async function initialize() {
           markdownGrammarCount = count;
         }
       }
-      if (!installed.has(id)) installed.set(id, install());
-      return id;
+      if (!installed.has(target)) installed.set(target, install(target));
+      return target;
     },
   };
   // Shiki's adapter installs tokenizers for a fixed list in one call and
@@ -140,9 +152,9 @@ async function initialize() {
     {
       ...adapter,
       languages: {
-        ...monaco.languages,
+        getLanguages: monaco.languages.getLanguages,
         setTokensProvider(id: string, provider: Monaco.languages.TokensProvider) {
-          tokenizers.set(id, () => monaco.languages.setTokensProvider(id, provider));
+          tokenizers.set(id, (target) => monaco.languages.setTokensProvider(target, provider));
         },
       },
     } as unknown as Parameters<typeof bridge.shikiToMonaco>[1],
@@ -184,19 +196,27 @@ async function initialize() {
       },
     });
   }
-  releaseIdleScriptWorkers(monaco);
+  releaseIdleLanguageWorkers(monaco.editor, monaco.typescript, monaco.json, monaco.css, monaco.html);
   return adapter;
 }
 
-const scriptWorkerGraceMs = 30_000;
+const languageWorkerGraceMs = 5_000;
 
-function releaseIdleScriptWorkers(monaco: typeof Monaco) {
-  const { editor, typescript } = monaco;
-
-  for (const [id, defaults] of [
-    ["typescript", typescript.typescriptDefaults],
-    ["javascript", typescript.javascriptDefaults],
-  ] as const) {
+function releaseIdleLanguageWorkers(editor: typeof Monaco.editor, typescript: typeof Monaco.typescript,
+  json: typeof Monaco.json, css: typeof Monaco.css, html: typeof Monaco.html) {
+  // Monaco's built-in language workers retain their heaps until a much longer
+  // internal timeout (TypeScript does not honor setMaximumWorkerIdleTime).
+  // The supported option-change notification resets only that language worker.
+  const languages: [string, () => void][] = [
+    ["typescript", () => typescript.typescriptDefaults.setWorkerOptions(typescript.typescriptDefaults.workerOptions)],
+    ["javascript", () => typescript.javascriptDefaults.setWorkerOptions(typescript.javascriptDefaults.workerOptions)],
+    ["json", () => json.jsonDefaults.setDiagnosticsOptions(json.jsonDefaults.diagnosticsOptions)],
+    ...[css.cssDefaults, css.scssDefaults, css.lessDefaults].map(defaults =>
+      [defaults.languageId, () => defaults.setOptions(defaults.options)] as [string, () => void]),
+    ...[html.htmlDefaults, html.handlebarDefaults, html.razorDefaults].map(defaults =>
+      [defaults.languageId, () => defaults.setOptions(defaults.options)] as [string, () => void]),
+  ];
+  for (const [id, release] of languages) {
     let pending: ReturnType<typeof setTimeout> | undefined;
     const hasModels = (except?: Monaco.editor.ITextModel) =>
       editor.getModels().some((model) => model !== except && model.getLanguageId() === id);
@@ -208,13 +228,9 @@ function releaseIdleScriptWorkers(monaco: typeof Monaco) {
       if (pending !== undefined || hasModels(removed)) return;
       pending = setTimeout(() => {
         pending = undefined;
-        // Monaco 0.58 ignores setMaximumWorkerIdleTime. Reapplying the
-        // unchanged options stops its worker via the supported reset path.
-        // The same providers and settings recreate it when needed.
-        if (!hasModels()) defaults.setWorkerOptions(defaults.workerOptions);
-      }, scriptWorkerGraceMs);
+        if (!hasModels()) release();
+      }, languageWorkerGraceMs);
     };
-
     editor.onDidCreateModel((model) => {
       if (model.getLanguageId() === id) cancel();
     });

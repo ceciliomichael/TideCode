@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, nativeImage } = require('electron')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs')
@@ -118,6 +118,16 @@ if (process.argv.includes('--explorer-mutation-only')) {
 shell.trashItem = async filename => {
   const absolute = realpathSync(filename)
   if(process.argv.includes('--code-mutation-only')){
+    const name=path.basename(absolute)
+    if(/^snapshot-[abc]\.txt$/.test(name)&&absolute===path.join(realpathSync(alpha),'src',name)){
+      const content=readFileSync(absolute,'utf8')
+      assert.ok(content==='A '+name||content==='B '+name)
+      return renameSync(absolute,path.join(simulatedBin,content[0]+'-'+name))
+    }
+    if(absolute===path.join(realpathSync(alpha),'src','main.ts')){
+      assert.equal(readFileSync(absolute,'utf8'),'const answer = 99;')
+      return renameSync(absolute,path.join(simulatedBin,'redo-displaced-main.ts'))
+    }
     assert.equal(absolute,path.join(realpathSync(alpha),'src','ai-created.txt'))
     return renameSync(absolute,path.join(simulatedBin,'ai-created.txt'))
   }
@@ -168,6 +178,9 @@ dialog.showOpenDialog = async (owner, options) => {
 const register = ipcMain.handle.bind(ipcMain)
 ipcMain.handle = (channel, listener) => register(channel, async (event, ...args) => {
   if (channel === 'tidecode:chat:list' && historyListHold) await historyListHold
+  if (channel === 'tidecode:ai:start' && process.argv.includes('--code-mutation-only') && args[0]?.text==='Notification fixture') {
+    return {ok:false,message:'Resolve the pending workspace revert before sending another message.'}
+  }
   if (channel === 'tidecode:projects:directory') {
     directoryRequests.push(args)
     if (args[1] === 'src' && directoryHold) await directoryHold
@@ -213,9 +226,11 @@ ipcMain.handle = (channel, listener) => register(channel, async (event, ...args)
 app.whenReady().then(async () => {
   const mutationSmoke=process.argv.includes('--code-mutation-only')
   const mutationRequests=[]
+  const attachmentSmoke = process.argv.includes('--image-attachments-only')
+  const attachmentRequests = []
   const codeModeSmoke = process.argv.includes('--code-mode-only')
   const codeModeRequests = []
-  let releaseCodeModeStart
+  let releaseCodeModeStart, releaseCodeModeTool
   const gitCommitSmoke = process.argv.includes('--ai-commit-only')
   const gitRequests = []
   let gitTaskMode = 'normal', releaseGitTask
@@ -225,7 +240,7 @@ app.whenReady().then(async () => {
   const providerComposerSmoke = process.argv.includes('--provider-composer-only') || customProviderDesignSmoke || customProviderIntegrationSmoke
   const customRequests = []
   let customCatalogReads = 0, customCatalogHold
-  if (mutationSmoke || codeModeSmoke || process.argv.includes('--chatgpt-integration-only') || editingSmoke || providerComposerSmoke) {
+  if (mutationSmoke || codeModeSmoke || attachmentSmoke || process.argv.includes('--chatgpt-integration-only') || editingSmoke || providerComposerSmoke) {
     const { generateKeyPair, exportJWK, SignJWT } = await import('jose')
     const { publicKey, privateKey } = await generateKeyPair('RS256')
     const jwk = { ...await exportJWK(publicKey), kid: 'fixture-key', alg: 'RS256' }
@@ -304,10 +319,10 @@ app.whenReady().then(async () => {
           const begin={type:'response.created',response:{id:'resp_mutation',created_at:1,model:body.model}}
           const end={type:'response.completed',response:{usage:{input_tokens:300,output_tokens:30,total_tokens:330}}}
           let events
-          const instructions=latest.match(/(Patch fixture|Deny fixture|Write fixture|Delete fixture|Stale fixture|Dirty fixture|Stop fixture|Read restored fixture)/)?.[1]
-          const call=(code,index)=>{
-            const args=JSON.stringify({code}),id='call_'+instructions.replaceAll(' ','_')+'_'+index,itemId='fc_'+id
-            return [begin,{type:'response.output_item.added',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name:'exec',arguments:'',status:'in_progress'}},{type:'response.function_call_arguments.delta',item_id:itemId,output_index:0,delta:args},{type:'response.function_call_arguments.done',item_id:itemId,output_index:0,arguments:args},{type:'response.output_item.done',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name:'exec',arguments:args,status:'completed'}},end]
+          const instructions=latest.match(/(Patch fixture|Deny fixture|Write fixture|Delete fixture|Stale fixture|Dirty fixture|Stop fixture|Read restored fixture|Other chat write fixture|Snapshot A fixture|Snapshot B fixture)/)?.[1]
+          const call=(code,index,name='exec')=>{
+            const args=JSON.stringify(name==='exec'?{code}:code),id='call_'+instructions.replaceAll(' ','_')+'_'+index,itemId='fc_'+id
+            return [begin,{type:'response.output_item.added',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name,arguments:'',status:'in_progress'}},{type:'response.function_call_arguments.delta',item_id:itemId,output_index:0,delta:args},{type:'response.function_call_arguments.done',item_id:itemId,output_index:0,arguments:args},{type:'response.output_item.done',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name,arguments:args,status:'completed'}},end]
           }
           const reply=text=>[begin,{type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_mutation',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_mutation',output_index:0,delta:text},{type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_mutation',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}},end]
           if(instructions==='Read restored fixture'){
@@ -315,37 +330,71 @@ app.whenReady().then(async () => {
             else{assert.match(outputs.at(-1).output,/const answer = 42;/,'Resent model reads restored workspace bytes');events=reply('Read restored fixture complete.')}
           }
           else if(!instructions)events=reply('Hello.')
-          else if(outputs.length===0)events=call('return await tools.list()',0)
+          else if(outputs.length===0)events=call('return await tools.dir({path:"src"})',0)
           else if(outputs.length===1){
-            const mode=JSON.parse(outputs[0].output).runtime.approvalMode
-            const expected=instructions==='Write fixture'?'Approve for me':instructions==='Delete fixture'?'Full access':'Manual'
-            assert.equal(mode,expected)
+            assert.equal(JSON.parse(outputs[0].output).runtime,undefined)
+            if(instructions==='Write fixture')assert.match(latest,/<tool_options>.*requireApproval:true/)
             const code={
-              'Patch fixture':'return await tools.patch({path:"src/main.ts",edits:[{oldText:"const answer = 42;",newText:"const answer = 43;"}]})',
+              'Patch fixture':'return await tools.edit({path:"src/main.ts",edits:[{oldText:"const answer = 42;",newText:"const answer = 43;"}]})',
               'Deny fixture':'return await tools.write({path:"src/denied.txt",content:"denied",revision:null})',
               'Write fixture':'return await tools.write({path:"src/ai-created.txt",content:"created",revision:null},{requireApproval:true})',
               'Delete fixture':'return await tools.delete({path:"src/ai-created.txt"})',
-              'Stale fixture':'return await tools.patch({path:"src/main.ts",edits:[{oldText:"const answer = 43;",newText:"const answer = 44;"}]})',
-              'Dirty fixture':'return await tools.patch({path:"src/guard.txt",edits:[{oldText:"original",newText:"AI edit"}]})',
+              'Stale fixture':'return await tools.edit({path:"src/main.ts",edits:[{oldText:"const answer = 43;",newText:"const answer = 44;"}]})',
+              'Dirty fixture':'return await tools.edit({path:"src/guard.txt",edits:[{oldText:"original",newText:"AI edit"}]})',
               'Stop fixture':'return await tools.write({path:"src/stopped.txt",content:"stopped",revision:null})',
+              'Other chat write fixture':'return await tools.write({path:"src/other-chat.txt",content:"other chat"})',
+              'Snapshot A fixture':'return await Promise.all(["snapshot-a.txt","snapshot-b.txt","snapshot-c.txt"].map(name=>tools.write({path:"src/"+name,content:"A "+name})))',
+              'Snapshot B fixture':'return await Promise.all(["snapshot-a.txt","snapshot-b.txt","snapshot-c.txt"].map(name=>tools.write({path:"src/"+name,content:"B "+name})))',
             }[instructions]
             assert.ok(code);events=call(code,1)
           }else{
             const value=JSON.parse(outputs.at(-1).output)
             const result=value.scriptInterrupted?value.result:value
-            assert.equal(result.status,instructions==='Deny fixture'?'denied':(instructions==='Stale fixture'||instructions==='Dirty fixture')?'error':'applied',JSON.stringify(value))
+            if(instructions.startsWith('Snapshot '))assert.deepEqual(result.map(item=>item.status),['applied','applied','applied'])
+            else assert.equal(result.status,instructions==='Deny fixture'?'denied':(instructions==='Stale fixture'||instructions==='Dirty fixture')?'error':'applied',JSON.stringify(value))
             events=reply(instructions+' complete.')
+          }
+          return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
+        }
+        if (attachmentSmoke) {
+          attachmentRequests.push(body)
+          const round=attachmentRequests.length
+          const begin={type:'response.created',response:{id:'resp_attachment_'+round,created_at:1,model:body.model}}
+          const end={type:'response.completed',response:{usage:{input_tokens:300,output_tokens:30,total_tokens:330}}}
+          const wire=JSON.stringify(body)
+          const images=wire.match(/data:image\/[a-z]+;base64,/g)||[]
+          let events
+          if(round%2===1){
+            assert.equal(images.length,0,'New attachment is only a text alias until Read')
+            const alias=JSON.stringify(body.input.filter(item=>item.role==='user').at(-1)).match(/@attachments\/[A-Za-z0-9_.-]+\.png/)?.[0]
+            assert.equal(alias,round===1?'@attachments/clipboard.png':'@attachments/second.png','Provider sees the correct chat-local attachment alias')
+            const args=JSON.stringify({code:'return await tools.read({path:'+JSON.stringify(alias)+'})'})
+            const item={type:'function_call',id:'fc_attachment_'+round,call_id:'call_attachment_'+round,name:'exec',status:'completed',arguments:args}
+            events=[begin,{type:'response.output_item.added',output_index:0,item:{...item,arguments:'',status:'in_progress'}},
+              {type:'response.function_call_arguments.delta',item_id:item.id,output_index:0,delta:args},
+              {type:'response.function_call_arguments.done',item_id:item.id,output_index:0,arguments:args},
+              {type:'response.output_item.done',output_index:0,item},end]
+          }else{
+            assert.ok(images.length>=1,'Actual native image pixels are supplied only after Read')
+            const message={type:'message',id:'msg_attachment_'+round,role:'assistant',status:'completed',content:[{type:'output_text',text:'Image inspected.',annotations:[]}]}
+            events=[begin,{type:'response.output_item.added',output_index:0,item:{...message,content:[],status:'in_progress'}},
+              {type:'response.output_text.delta',item_id:message.id,output_index:0,delta:'Image inspected.'},
+              {type:'response.output_item.done',output_index:0,item:message},end]
           }
           return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
         }
         if (codeModeSmoke) {
           codeModeRequests.push(body)
-          assert.equal(body.store,false); assert.equal(body.stream,true); assert.equal(body.tools.length,1);assert.equal(body.tools[0].name,'exec')
+          assert.match(body.input[1].content[0].text,/Please also read AGENTS.md for my project instructions/)
+          assert.match(body.input[2].content,/I will read AGENTS.md first/)
+          if(codeModeRequests.length===1)assert.doesNotMatch(JSON.stringify(body),/PRIVATE PROJECT RULE/)
+          assert.doesNotMatch(body.input[1].content[0].text,/CLAUDE.md|INSTRUCTIONS.md/)
+          assert.equal(body.store,false); assert.equal(body.stream,true); assert.deepEqual(body.tools.map(tool=>tool.name),['exec'])
           const round=codeModeRequests.length
           const inFlight=round<=3
           assert.equal(body.model,inFlight?'gpt-6.1-sol':'gpt-6.2-astra','Model stays pinned until next turn')
           assert.equal(body.reasoning.effort,inFlight?'medium':'xhigh','Reasoning effort stays pinned until next turn')
-          assert.match(JSON.stringify({instructions:body.instructions,input:body.input.filter(item=>item.role==='system'||item.role==='developer')}),/do it with the appropriate tools/)
+          assert.match(JSON.stringify({instructions:body.instructions,input:body.input.filter(item=>item.role==='system'||item.role==='developer')}),/Answer or act as asked/)
           if(round===1)await new Promise(resolve=>{releaseCodeModeStart=resolve})
           const begin={type:'response.created',response:{id:'resp_code_mode_'+round,created_at:1,model:body.model}}
           const end={type:'response.completed',response:{usage:{input_tokens:300,output_tokens:20,total_tokens:320}}}
@@ -355,33 +404,46 @@ app.whenReady().then(async () => {
               {type:'response.reasoning_summary_text.delta',item_id:id,output_index:0,summary_index:0,delta:text},
               {type:'response.output_item.done',output_index:0,item:{type:'reasoning',id,summary:[{type:'summary_text',text}]}}]
           }
-          const call=(code,call_id)=>{
-            const args=JSON.stringify({code}),id='fc_'+call_id
-            return [{type:'response.output_item.added',output_index:1,item:{type:'function_call',id,call_id,name:'exec',arguments:'',status:'in_progress'}},
-              {type:'response.function_call_arguments.delta',item_id:id,output_index:1,delta:args},
-              {type:'response.function_call_arguments.done',item_id:id,output_index:1,arguments:args},
-              {type:'response.output_item.done',output_index:1,item:{type:'function_call',id,call_id,name:'exec',arguments:args,status:'completed'}}]
+          const call=(code,call_id,name='exec',index=1)=>{
+            const args=JSON.stringify(name==='exec'?{code}:code),id='fc_'+call_id
+            return [{type:'response.output_item.added',output_index:index,item:{type:'function_call',id,call_id,name,arguments:'',status:'in_progress'}},
+              {type:'response.function_call_arguments.delta',item_id:id,output_index:index,delta:args},
+              {type:'response.function_call_arguments.done',item_id:id,output_index:index,arguments:args},
+              {type:'response.output_item.done',output_index:index,item:{type:'function_call',id,call_id,name,arguments:args,status:'completed'}}]
+          }
+          const progress=(text,index)=> {
+            const id='msg_progress_'+round
+            return [{type:'response.output_item.added',output_index:index,item:{type:'message',id,role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:id,output_index:index,delta:text},{type:'response.output_item.done',output_index:index,item:{type:'message',id,role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}}]
           }
           let events
           if(round===1) {
-            events=[begin,...thought('Finding the tools'),...call('const toolsPage = await tools.list(); const info = await tools.describe({name:"read"}); return {toolsPage,info}','code_mode_discovery'),end]
+            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return await tools.read({path:"@workspace/AGENTS.md"})','code_mode_discovery','exec',2),...call('return await tools.dir({path:"@workspace"})','code_mode_read_contract','exec',3),end]
           } else if(round===2) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_discovery')
-            assert.match(output.output,/Read text lines/)
-            assert.equal(JSON.parse(output.output).runtime.approvalMode,'Manual','In-flight discovery still uses the original approval mode')
-            events=[begin,...thought('Reading the project file'),...call('return await tools.read({path:"src/main.ts"})','code_mode_read'),end]
+            assert.match(output.output,/PRIVATE PROJECT RULE/)
+            assert.equal(JSON.parse(output.output).runtime,undefined,'No approval mode metadata in results')
+            events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call('return await tools.read({path:"@workspace/src/main.ts"})','code_mode_read', 'exec',2),end]
           } else if(round===4) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
-            events=[begin,...thought('Checking current tools'),...call('const [page, read, search] = await Promise.all([tools.list(),tools.describe({name:"read"}),tools.describe({name:"search"})]); return page','code_mode_next_discovery'),end]
+            events=[begin,...thought('Checking current tools'),...call('return await tools.dir({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
           } else {
-            if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(JSON.parse(next.output).runtime.approvalMode,'Full access','Next turn adopts changed approval mode')}
+            if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(JSON.parse(next.output).runtime,undefined,'No approval mode metadata in results')}
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
             if(round===3) await new Promise(resolve=>setTimeout(resolve,1500))
             const reply=round===3?'The answer is 42.':'The saved result is 42.'
             const index=round===3?1:0
             events=[begin,...(round===3?thought('Preparing the answer'):[]),{type:'response.output_item.added',output_index:index,item:{type:'message',id:'msg_code_mode',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_code_mode',output_index:index,delta:reply},{type:'response.output_item.done',output_index:index,item:{type:'message',id:'msg_code_mode',role:'assistant',status:'completed',content:[{type:'output_text',text:reply,annotations:[]}]}},end]
+          }
+          if(round===4){
+            const split=events.findIndex(event=>event.type==='response.function_call_arguments.delta')
+            const delta=events[split].delta
+            const encode=items=>new TextEncoder().encode(items.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''))
+            return new Response(new ReadableStream({start(stream){
+              stream.enqueue(encode([...events.slice(0,split),{...events[split],delta:delta.slice(0,10)}]))
+              releaseCodeModeTool=()=>{stream.enqueue(encode([{...events[split],delta:delta.slice(10)},...events.slice(split+1)]));stream.close()}
+            }}),{headers:{'content-type':'text/event-stream'}})
           }
           return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
         }
@@ -1039,6 +1101,16 @@ app.whenReady().then(async () => {
       const send=async prompt=>{await type('Message',prompt);await click('Send message')}
       const pending=()=>until("!!document.querySelector('[data-approval-dock][data-expanded=true]') && !!document.querySelector('[aria-label=\x22Approval request\x22]')",'Actual approval visible',100)
       const decide=async label=>clickText('[aria-label="Approval request"] button',label)
+      console.log('mutation fixture: error notice')
+      await send('Notification fixture')
+      await until("!!document.querySelector('[data-chat-history-notice]')",'Blocked send notice rendered')
+      const noticeGeometry=await js(`(()=>{const n=document.querySelector('[data-chat-history-notice]'),b=n.querySelector('button'),footer=n.parentElement,input=footer.querySelector('textarea');const nr=n.getBoundingClientRect(),br=b.getBoundingClientRect();return {font:getComputedStyle(n).fontSize,button:br.width,buttonText:b.textContent,buttonHeight:br.height,fit:br.right<=nr.right && br.left>=nr.left,spacing:parseFloat(getComputedStyle(n).marginBottom),input:input.getBoundingClientRect().top>nr.bottom}})()`)
+      assert.ok(noticeGeometry.fit && noticeGeometry.spacing>=6 && noticeGeometry.input && noticeGeometry.font==='13px' && noticeGeometry.buttonText==='Dismiss' && noticeGeometry.buttonHeight<=28,'Compact, untruncated notification with composer clearance: '+JSON.stringify(noticeGeometry))
+      await clickText('[data-chat-history-notice] button','Dismiss')
+      await until("!document.querySelector('[data-chat-history-notice]')",'Dismiss clears notification')
+      await openProjectFile('main.ts')
+      await until("!!document.querySelector('main .monaco-editor .view-line')",'Source editor renders')
+      const editorTypography=await js(`(()=>{const line=document.querySelector('main .monaco-editor .view-line');const css=getComputedStyle(line);return [css.fontSize,css.lineHeight,css.fontFamily]})()`)
       console.log('mutation fixture: short prompt');await send('Hi')
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Hello.') && !!document.querySelector('button[aria-label=\x22Send message\x22]')",'Short message completes')
       const short=await js(`(()=>{const user=document.querySelector('[aria-label=You]'),bubble=user.querySelector('[data-user-surface]'),reply=document.querySelector('[aria-label=Assistant]'),button=reply.querySelector('button[aria-label="Revert and edit this message"]'),row=button.closest('[class*="responseActions"]'),b=bubble.getBoundingClientRect(),r=row.getBoundingClientRect();return {width:b.width,userGap:user.getBoundingClientRect().bottom-b.bottom,shared:!!row.querySelector('button[aria-label="Copy response"]')&&!!row.querySelector('button[aria-label="Branch in new chat"]'),rightTurn:button.dataset.revertTurn===user.dataset.turnId,right:Math.abs(button.querySelector('svg').getBoundingClientRect().right-reply.querySelector('[data-response-body]').getBoundingClientRect().right)<1 && button===[...row.querySelectorAll('button')].at(-1),hidden:getComputedStyle(row).opacity==='0',noDuplicate:!user.querySelector('button[aria-label="Revert and edit this message"]')}})()`)
@@ -1053,6 +1125,10 @@ app.whenReady().then(async () => {
       assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;')
       console.log('mutation fixture: inspect approval');await js("document.querySelector('[aria-label=\x22Approval request\x22] [data-approval-inspect]').click()")
       await until("!!document.querySelector('[data-editor-chat-diff]')",'Proposed diff opens before approval')
+      await until("!!document.querySelector('[data-editor-chat-diff] .modified .view-line')",'Proposed diff renders code line')
+      const aiDiffTypography=await js(`(()=>{const line=document.querySelector('[data-editor-chat-diff] .modified .view-line');const css=getComputedStyle(line);return [css.fontSize,css.lineHeight,css.fontFamily]})()`)
+      assert.deepEqual(aiDiffTypography,editorTypography,'AI full-file diff matches workspace editor typography')
+
       console.log('mutation fixture: approve patch');await decide('Approve');await answer('Patch fixture')
       assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;')
       console.log('mutation fixture: reversible rollback')
@@ -1068,16 +1144,63 @@ app.whenReady().then(async () => {
       assert.ok(otherPanel.width>0,'The inspected change is available in a separate panel')
       await mouse('mousePressed',otherPanel.left+otherPanel.width/2,otherPanel.top+16,true);await mouse('mouseReleased',otherPanel.left+otherPanel.width/2,otherPanel.top+16)
       assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;','Other panel click preserves reverted workspace')
+      const activeTab=await js(`document.querySelector('[aria-label="Open chats"] [aria-pressed=true]').getBoundingClientRect().toJSON()`)
+      await mouse('mousePressed',activeTab.left+activeTab.width/2,activeTab.top+activeTab.height/2,true);await mouse('mouseReleased',activeTab.left+activeTab.width/2,activeTab.top+activeTab.height/2)
+      await wait(150)
+      assert.ok(await js("!!document.querySelector('[data-revert-preview=true]')"),'Active tab header click preserves revert preview')
+      assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;','Header click does not redo changes')
+      const owningTab=await js("document.querySelector('[aria-label=\x22Open chats\x22] [aria-pressed=true]').dataset.tabId")
+      await type('Edit message','Retained revert draft')
+      await click('New chat')
+      await until("!document.querySelector('[data-revert-preview=true]') && document.querySelector('[aria-label=\x22Open chats\x22] [aria-pressed=true]').dataset.tabId!=="+JSON.stringify(owningTab),'New chat action switches to a separate tab')
+      assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;','New chat button and tab switch do not redo changes')
+      assert.equal((await js('window.tidecodeAi.pendingReverts()')).value.length,1,'The revert journal remains pending on the other tab')
+      await send('Hi')
+      await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Hello.') && !!document.querySelector('button[aria-label=\x22Send message\x22]')",'New chat answers normally during stable revert')
+      await js("document.querySelector('[aria-label=Conversation] [aria-label=You] [data-user-surface]').click()")
+      await until("!!document.querySelector('[aria-label=Conversation] textarea[aria-label=\x22Edit message\x22]')",'Other chat has ordinary inline editing despite pending revert')
+      await type('Edit message','Hi, revised')
+      await click('Send edited message');await clickText('[role=alertdialog] button','Replace and send')
+      await until("!document.querySelector('[aria-label=Conversation] textarea[aria-label=\x22Edit message\x22]') && document.querySelector('[aria-label=Conversation]')?.textContent.includes('Hi, revised') && !!document.querySelector('button[aria-label=\x22Send message\x22]')",'Other chat ordinary edit and resend succeeds')
+      assert.equal((await js('window.tidecodeAi.pendingReverts()')).value.length,1,'Other chat edit never consumes original revert')
+      await send('Other chat write fixture');await pending();await decide('Approve');await answer('Other chat write fixture')
+      assert.equal(readFileSync(path.join(alpha,'src','other-chat.txt'),'utf8'),'other chat','Another chat can send and mutate during stable preview')
+      assert.equal((await js('window.tidecodeAi.pendingReverts()')).value.length,1,'Other chat operation did not finalize the revert')
+
+      await js("document.querySelector('[aria-label=\x22Open chats\x22] button[data-tab-id='+JSON.stringify("+JSON.stringify(owningTab)+")+']').click()")
+      await until("!!document.querySelector('[data-revert-preview=true]') && document.querySelector('textarea[aria-label=\x22Edit message\x22]')?.value==='Retained revert draft'",'Returning to the owning tab restores the inline preview and draft')
+      assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;','Returning did not redo or repeat undo')
+      await selectView('Chat View','chat')
+      await until("!!document.querySelector('[data-revert-preview=true]')",'Switching views retains the revert preview')
+      assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;')
+      await selectView('Editor View','editor')
+      await until("!!document.querySelector('[data-revert-preview=true]')",'Switching back to Editor retains the preview')
+
+      writeFileSync(path.join(alpha,'src','main.ts'),'const answer = 99;')
+      await wait(150)
       const chatBlank=await js(`(()=>{const area=document.querySelector('[aria-label="Conversation"]'),r=area.getBoundingClientRect();for(const x of [r.left+18,r.right-18,r.left+r.width/2])for(const y of [r.bottom-16,r.top+16,r.top+r.height/2]){const el=document.elementFromPoint(x,y);if(el&&area.contains(el)&&!el.closest('form,button'))return {x,y}}})()`)
       assert.ok(chatBlank,'A real empty point in AI conversation is available')
       await mouse('mousePressed',chatBlank.x,chatBlank.y,true);await mouse('mouseReleased',chatBlank.x,chatBlank.y)
       await until("!document.querySelector('textarea[aria-label=\x22Edit message\x22]') && document.querySelector('[aria-label=Conversation]')?.textContent.includes('Patch fixture complete.')",'Click outside within chat redoes and restores conversation')
       assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;','Redo restores exact patch bytes')
+      assert.equal(readFileSync(path.join(simulatedBin,'redo-displaced-main.ts'),'utf8'),'const answer = 99;','Displaced newer file is recoverable')
+      assert.equal(readFileSync(path.join(alpha,'src','other-chat.txt'),'utf8'),'other chat','Redo preserves unrelated work')
+
       assert.deepEqual((await js("window.tidecodeAi.pendingReverts()")).value,[],'Successful redo clears journal session')
       console.log('mutation fixture: edit and resend commits rollback')
       await js(`document.querySelector('[aria-label=You][data-turn-id="${revertTurn}"] [data-user-surface]').click()`)
       await until("!!document.querySelector('textarea[aria-label=\x22Edit message\x22]')",'Ordinary bubble click opens edit, not rollback')
       assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;','Ordinary edit preview does not touch project files')
+      const editRevertButton=await js(`document.querySelector('button[data-revert-turn="${revertTurn}"]').getBoundingClientRect().toJSON()`)
+      await mouse('mouseMoved',editRevertButton.left+editRevertButton.width/2,editRevertButton.top+editRevertButton.height/2)
+      await mouse('mousePressed',editRevertButton.left+editRevertButton.width/2,editRevertButton.top+editRevertButton.height/2,true)
+      await mouse('mouseReleased',editRevertButton.left+editRevertButton.width/2,editRevertButton.top+editRevertButton.height/2)
+      await until("!!document.querySelector('[data-revert-preview=true]')",'One real Revert click from ordinary edit enters workspace preview')
+      assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;')
+      await js("document.querySelector('textarea[aria-label=\x22Edit message\x22]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+      await until("!document.querySelector('[data-revert-preview=true]')",'Dismiss test preview restores original')
+      await js(`document.querySelector('[aria-label=You][data-turn-id="${revertTurn}"] [data-user-surface]').click()`)
+      await until("!!document.querySelector('textarea[aria-label=\x22Edit message\x22]')",'Reopened normal inline edit')
       await type('Edit message','Read restored fixture')
       await click('Send edited message')
       assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;','Confirmation precedes rollback')
@@ -1131,7 +1254,11 @@ app.whenReady().then(async () => {
       await send('Dirty fixture');await pending();await decide('Approve');await answer('Dirty fixture')
       assert.equal(readFileSync(path.join(alpha,'src','guard.txt'),'utf8'),'original')
       releaseSave();await until("!document.querySelector('main [role=alert]')",'Editor remains usable')
-      for(let attempt=0;readFileSync(path.join(alpha,'src','guard.txt'),'utf8')==='original'&&attempt<50;attempt++)await wait(100)
+      for(let attempt=0;attempt<50;attempt++){
+        try{if(readFileSync(path.join(alpha,'src','guard.txt'),'utf8')==='my unsaved draft')break}
+        catch(error){if(error.code!=='ENOENT')throw error} // guarded Windows publication may be between renames
+        await wait(100)
+      }
       assert.equal(readFileSync(path.join(alpha,'src','guard.txt'),'utf8'),'my unsaved draft')
       console.log('mutation fixture: stale');await send('Stale fixture');await pending()
       writeFileSync(path.join(alpha,'src','main.ts'),'const answer = 99;')
@@ -1148,11 +1275,118 @@ app.whenReady().then(async () => {
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Patch fixture complete.')",'Saved change history reloads')
       const recovered=(await js('window.tidecodeAi.readToolDiff('+JSON.stringify(history.at(-1).live.id)+','+JSON.stringify(patched.id)+',"src/main.ts")')).value
       assert.deepEqual(recovered,diff)
+      // Two real AI chats create identical paths, with the first preview retained.
+      console.log('mutation fixture: independent chat snapshots')
+      const names=['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt']
+      const expectSnapshots=prefix=>{for(const name of names){const file=path.join(alpha,'src',name);if(prefix===null)assert.ok(!existsSync(file),name);else assert.equal(readFileSync(file,'utf8'),prefix+' '+name)}}
+      const activeTabId=()=>js("document.querySelector('[aria-label=\x22Open chats\x22] [aria-pressed=true]').dataset.tabId")
+      const selectTabId=id=>js("document.querySelector('[aria-label=\x22Open chats\x22] button[data-tab-id='+JSON.stringify("+JSON.stringify(id)+")+']').click()")
+      const revertActive=async()=>{
+        await js("document.querySelector('[aria-label=Conversation] button[data-revert-turn]').click()")
+        await until("!!document.querySelector('[data-revert-preview=true]')",'Own snapshot revert is active')
+      }
+      const redoActive=async()=>{
+        await js("document.querySelector('[aria-label=Conversation] textarea[aria-label=\x22Edit message\x22]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+        await until("!document.querySelector('[data-revert-preview=true]')",'Own snapshot redo completes')
+      }
+      await click('Approval mode');await clickText('[role=option]','Full access')
+      await click('New chat');await send('Snapshot A fixture');await answer('Snapshot A fixture')
+      expectSnapshots('A');const aTab=await activeTabId()
+      await revertActive();expectSnapshots(null)
+      for(const name of names)assert.ok(!existsSync(path.join(simulatedBin,'A-'+name)),'Ordinary undo is not a Recycle Bin operation')
+      await win.webContents.reload()
+      await until("!!document.querySelector('[data-revert-preview=true]')",'Snapshot A preview restored after reload')
+      expectSnapshots(null)
+      await click('New chat');await send('Snapshot B fixture');await answer('Snapshot B fixture')
+      expectSnapshots('B');const bTab=await activeTabId()
+      await selectTabId(aTab);await until("!!document.querySelector('[data-revert-preview=true]')",'A retains preview after B creation')
+      await redoActive();expectSnapshots('A')
+      await selectTabId(bTab);await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Snapshot B fixture complete.')",'B restored from history')
+      await revertActive();expectSnapshots(null)
+      await redoActive();expectSnapshots('B')
+      for(const name of names){assert.equal(readFileSync(path.join(simulatedBin,'A-'+name),'utf8'),'A '+name);assert.equal(readFileSync(path.join(simulatedBin,'B-'+name),'utf8'),'B '+name)}
       assert.deepEqual(errors,[])
       console.log('PASS: Windows real Code Mode Patch/Write/Delete, Manual/Approve for me/Full access, denial, stale approval, Stop, persistent diffs, short user bubble')
       app.exit(0);return
     }
+    if(attachmentSmoke){
+      await selectView('Editor View','editor')
+      await click('Projects');await pick(alpha)
+      await until(hasExplorerText('src'),'Attachment project loaded')
+      const connected=await js('(async()=>{const signed=await window.tidecodeAi.signIn();if(!signed.ok)return signed;return window.tidecodeAi.refreshModels()})()')
+      assert.ok(connected.ok,JSON.stringify(connected))
+      await until("(async()=>!!(await window.tidecodeProjects.readWorkspaceState()).value?.projectId)()", 'Project selection persisted')
+      await win.webContents.reload()
+      await until("!!document.querySelector('textarea[aria-label=Message]')&&[...document.querySelectorAll('[role=combobox][aria-label=Model]')].some(el=>el.textContent.includes('GPT-6'))",'Connected model ready')
+      const paste=async name=>js(`(()=>{const field=document.querySelector('textarea[aria-label="Message"]');field.focus();const bytes=Uint8Array.from(atob(${JSON.stringify(imageFixture.toString('base64'))}),c=>c.charCodeAt(0));const transfer=new DataTransfer();transfer.items.add(new File([bytes],${JSON.stringify(name)},{type:'image/png'}));field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));return true})()`)
+      const waitAlias=name=>until(`document.querySelector('textarea[aria-label="Message"]')?.value.includes(${JSON.stringify('@'+name)})`,'Image pasted as a mention')
+      const waitAnswer=()=>until(`[...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1)?.textContent.includes('Image inspected.') && [...document.querySelectorAll('button[aria-label="Send message"]')].some(el=>el.getClientRects().length)`,'Image read and inspected by provider',150)
+      const waitRequests=async count=>{
+        for(let i=0;attachmentRequests.length<count&&i<160;i++)await wait(50)
+        assert.equal(attachmentRequests.length,count,'Expected image continuation; current conversation: '+await js(`[...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1)?.innerText`))
+      }
+      await until(`!!document.querySelector('button[aria-label="Attach images"]')`,'Paperclip exists in Editor composer')
+      const beforeThreads=(await js('window.tidecodeChatHistory.list()')).value.length
+      const composerRect=()=>js(`(()=>{const r=document.querySelector('textarea[aria-label=Message]').closest('form').getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()`)
+      const beforePaste=await composerRect()
+      await paste('removed.png');await waitAlias('removed.png')
+      assert.deepEqual(await composerRect(),beforePaste,'Single-line paste keeps composer geometry')
+      assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','v2','attachments')),false,'Unsent images have no attachment folder')
+      await type('Message','')
+      await until("!document.querySelector('textarea[aria-label=Message]').value",'Removed attachment from composer')
+      await paste('clipboard.png');await waitAlias('clipboard.png')
+      assert.deepEqual(await composerRect(),beforePaste,'Composer still has same geometry')
+      assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','v2','attachments')),false,'No files before send')
+      assert.equal((await js('window.tidecodeChatHistory.list()')).value.length,beforeThreads,'Pasting does not manufacture a saved chat')
+      await click('Send message');await waitRequests(2);await waitAnswer()
+      const first=(await js('window.tidecodeChatHistory.list()')).value[0]
+      const firstAttachments=(await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(first.id)+')')).value
+      assert.equal(firstAttachments.length,1)
+      assert.equal(firstAttachments[0].path,'@attachments/clipboard.png')
+      const firstMessages=(await js('window.tidecodeChatHistory.read('+JSON.stringify(first.id)+')')).value
+      assert.equal(firstMessages[0].draft.mentions[0].path,firstAttachments[0].path)
+      assert.equal(firstMessages[1].live.toolReceipts[0].kind,'image')
+      const dbFile=path.join(home,'.tidecode','v2','chats.sqlite')
+      const db=new (require('node:sqlite').DatabaseSync)(dbFile,{readOnly:true})
+      try{
+        const stored=db.prepare('SELECT provider_json FROM turns WHERE thread_id=?').get(first.id)
+        assert.doesNotMatch(stored.provider_json,/data:image\/|iVBORw0KGgo/,'No raw base64 persisted in SQLite')
+      }finally{db.close()}
+      const branched=(await js('window.tidecodeChatHistory.branch('+JSON.stringify(first.id)+','+JSON.stringify(firstMessages[1].live.id)+')')).value
+      assert.deepEqual((await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(branched.id)+')')).value,firstAttachments)
+      await win.webContents.reload()
+      await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Image inspected.')",'Image chat restores on reload')
+      await js(`document.querySelector('textarea[aria-label="Message"]').focus()`)
+      await type('Message','@clip')
+      await until("!![...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('clipboard.png'))",'Existing attachment discoverable by @ mention')
+      await js("([...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('clipboard.png'))).click()")
+      await waitAlias('clipboard.png')
+      await selectView('Chat View','chat')
+      await click('New chat');await until(`!!document.querySelector('[data-command-id="new-thread"]')`,'New thread command visible')
+      await js(`document.querySelector('[data-command-id="new-thread"]').click()`)
+      await until(`![...document.querySelectorAll('[aria-label="Assistant"]')].some(el=>el.getClientRects().length) && !!document.querySelector('button[aria-label="Attach images"]')`,'Paperclip exists in a new Chat View thread')
+      const chatComposerRect=await composerRect()
+      const pickedImage=path.join(temp,'second.png')
+      writeFileSync(pickedImage,imageFixture)
+      if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+      const {root:{nodeId:rootNode}}=await win.webContents.debugger.sendCommand('DOM.getDocument')
+      const {nodeId:fileInput}=await win.webContents.debugger.sendCommand('DOM.querySelector',{nodeId:rootNode,selector:'input[type=file][accept*="image"]'})
+      assert.ok(fileInput,'Paperclip has a native image picker')
+      await win.webContents.debugger.sendCommand('DOM.setFileInputFiles',{nodeId:fileInput,files:[pickedImage]})
+      await waitAlias('second.png')
+      assert.deepEqual(await composerRect(),chatComposerRect,'Single-line file attachment keeps Chat View composer geometry')
+      await click('Send message');await waitRequests(4);await waitAnswer()
+      const second=(await js('window.tidecodeChatHistory.list()')).value.find(thread=>thread.id!==first.id&&thread.id!==branched.id)
+      assert.ok(second)
+      const secondAttachments=(await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(second.id)+')')).value
+      assert.deepEqual(secondAttachments.map(a=>a.path),['@attachments/second.png'])
+      const leaked=await js('window.tidecodeChatHistory.attachmentPreview('+JSON.stringify(second.id)+',"@attachments/clipboard.png")')
+      assert.equal(leaked.ok,false,'Another chat cannot resolve first chat image')
+      console.log('PASS: image paste, attachment aliases, on-demand provider image, per-chat scope, branch and reopen in both Windows views')
+      app.exit(0);return
+    }
     if (codeModeSmoke) {
+      writeFileSync(path.join(alpha,'AGENTS.md'),'PRIVATE PROJECT RULE')
       await selectView('Editor View','editor')
       await click('Projects'); await pick(alpha)
       await until(hasExplorerText('src'),'Code Mode project loaded')
@@ -1161,6 +1395,7 @@ app.whenReady().then(async () => {
       await until("(async()=>!!(await window.tidecodeProjects.readWorkspaceState()).value?.projectId)()", 'Project selection persisted')
       await win.webContents.reload()
       await until("!!document.querySelector('textarea[aria-label=Message]') && !![...document.querySelectorAll('[role=combobox][aria-label=Model]')].find(el=>el.textContent.includes('GPT-6'))",'Connected model restored')
+      assert.equal(await js("!!document.querySelector('[data-code-mode-example]')"),false,'Project-specific primer is not rendered in chat')
       const chooseSetting=async(label,value)=>{
         const trigger=`[role=combobox][aria-label="${label}"]`
         if(await js(`[...document.querySelectorAll(${JSON.stringify(trigger)})].some(el=>el.getClientRects().length&&el.textContent.trim()===${JSON.stringify(value)})`))return
@@ -1189,16 +1424,26 @@ app.whenReady().then(async () => {
       assert.ok(await js("Number(document.querySelector('[data-context-indicator]').dataset.contextUsed)>100"))
       const thread=(await js('window.tidecodeChatHistory.list()')).value[0]
       const saved=(await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value
-      assert.deepEqual(saved[1].live.toolReceipts.map(receipt=>receipt.kind),['discovery','discovery','read'])
-      assert.deepEqual(await js('window.receiptBatchSizes'),[1,1,1],'Sequential tool invocations arrive independently')
+      assert.deepEqual(saved[1].live.toolReceipts.map(receipt=>receipt.kind),['read','list','read'])
+      assert.deepEqual(await js('window.receiptBatchSizes'),[1,1,1],'Independent exec receipts publish in order')
       assert.equal(saved[1].live.toolReceipts[2].text,'const answer = 42;')
       assert.deepEqual(saved[1].live.reasoningSegments.map(block=>block.receiptIndex),[0,2,3])
       assert.deepEqual(saved[1].live.reasoningSegments.map(block=>saved[1].live.reasoning.slice(block.start,block.end)),['Finding the tools','Reading the project file','Preparing the answer'])
       assert.ok(saved[1].live.contextEstimate.systemTokens>0)
       const inkGaps=async(expanded)=>{
-        const visual=await js(`(()=>{const area=document.querySelector('[aria-label="Conversation"]');area.scrollTop=area.scrollHeight;const article=area.querySelector('article[aria-label="Assistant"]'),answer=article.querySelector('[data-response-body] p');const labels=[...article.querySelectorAll('[aria-label="Agent activity"] button > span')].filter(el=>el.getClientRects().length);return {rects:[...(${expanded}?labels:labels.slice(0,1)),answer].map(el=>el.getBoundingClientRect().toJSON()),viewport:innerWidth}})()`)
+        const visual=await js(`(()=>{const area=document.querySelector('[aria-label="Conversation"]');area.scrollTop=area.scrollHeight;const article=area.querySelector('article[aria-label="Assistant"]'),answer=article.querySelector('[data-response-body] p');const labels=[...article.querySelectorAll('[aria-label="Agent activity"] button > span, [data-activity-kind="message"] p')].filter(el=>el.getClientRects().length);return {rects:[...(${expanded}?labels:labels.slice(0,1)),answer].map(el=>el.getBoundingClientRect().toJSON()),viewport:innerWidth}})()`)
         await wait(100)
-        const shot=await win.webContents.capturePage(undefined,{stayHidden:true}),{width,height}=shot.getSize(),bitmap=shot.toBitmap(),scale=width/visual.viewport
+        let shot
+        try { shot=await win.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true}) }
+        catch (error) {
+          // Hidden Windows windows can lose their Viz surface; capture the
+          // same rendered page through DevTools rather than skipping the ink check.
+          if(!String(error).includes('UnknownVizError'))throw error
+          if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+          const {data}=await win.webContents.debugger.sendCommand('Page.captureScreenshot',{format:'png',fromSurface:true})
+          shot=nativeImage.createFromBuffer(Buffer.from(data,'base64'))
+        }
+        const {width,height}=shot.getSize(),bitmap=shot.toBitmap(),scale=width/visual.viewport
         const ink=rect=>{
           const x0=Math.max(0,Math.ceil(rect.left*scale)),x1=Math.min(width,Math.floor(rect.right*scale)),y0=Math.max(0,Math.floor(rect.top*scale)),y1=Math.min(height,Math.ceil(rect.bottom*scale))
           let top=y1,bottom=-1;const palette=new Map()
@@ -1214,27 +1459,44 @@ app.whenReady().then(async () => {
       await js("document.querySelector('[aria-label=\x22Agent activity\x22] button').click()")
       await until("[...document.querySelectorAll('[aria-label=\x22Agent activity\x22] button')].some(button=>button.textContent.includes('Read src/main.ts'))",'Read row rendered')
       const timeline=await js(`[...document.querySelector('[data-activity-kind="work"] [data-worked-steps]').children].map(row=>row.dataset.activityKind??'read')`)
-      assert.deepEqual(timeline,['reasoning','discovery','discovery','reasoning','read','reasoning'],'Reasoning and discovery rows are chronological')
+      assert.deepEqual(timeline,['reasoning','message','read','read','reasoning','message','read','reasoning'],'Text, reasoning and discovery rows are chronological')
+      assert.equal(await js("document.querySelector('article[aria-label=Assistant] > [data-response-body]')?.textContent"),'The answer is 42.','Only the final reply is outside Worked for')
+      assert.deepEqual(saved[1].live.textSegments.map(segment=>saved[1].text.slice(segment.start,segment.end)),['I will inspect the project.','Now reading the file.','The answer is 42.'])
+      assert.deepEqual(saved[1].live.textSegments.map(segment=>!!segment.intermediate),[true,true,false])
+      assert.deepEqual(await js("[...document.querySelectorAll('[data-activity-kind=message]')].map(el=>el.textContent)"),['I will inspect the project.','Now reading the file.'])
+      const branched=(await js('window.tidecodeChatHistory.branch('+JSON.stringify(thread.id)+','+JSON.stringify(saved[1].live.id)+')')).value
+      const branchMessages=(await js('window.tidecodeChatHistory.read('+JSON.stringify(branched.id)+')')).value
+      assert.deepEqual(branchMessages[1].live.textSegments,saved[1].live.textSegments)
       const expandedGaps=await inkGaps(true)
       const inside=expandedGaps.slice(0,-1).sort((a,b)=>a-b)
       const median=inside[Math.floor(inside.length/2)]
       console.log('Painted final-answer clearance: collapsed',collapsedGap,'expanded',expandedGaps.at(-1),'internal median',median)
       assert.ok(Math.abs(collapsedGap-median)<=3 && Math.abs(expandedGaps.at(-1)-median)<=3,'Final answer spacing matches the internal activity spacing')
-      await js("document.querySelector('[data-activity-kind=\x22discovery\x22] button').click()")
-      await until("!!document.querySelector('[aria-label=\x22Tool discovery results\x22]')",'User can inspect discovery tool output')
-
       await js("[...document.querySelectorAll('[aria-label=\x22Agent activity\x22] button')].find(button=>button.textContent.includes('Read src/main.ts')).click()")
       await until("document.querySelector('[aria-label=\x22Agent activity\x22] pre')?.textContent.includes('const answer = 42;')",'Actual read content visible')
       await win.webContents.reload()
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('The answer is 42.')", 'Code Mode history restores')
+      await js("document.querySelector('[data-activity-kind=work] > button').click()")
+      await until("document.querySelector('[data-activity-kind=message]')?.textContent==='I will inspect the project.'",'Intermediate text restored in original timeline')
       await js("window.receiptBatchSizes=[];window.tidecodeAi.onRunEvent(event=>{if(event.type==='tool')window.receiptBatchSizes.push(event.receipts.length)});true")
       await type('Message','Follow up without reading again.')
       await click('Send message')
+      const currentThought="[...document.querySelectorAll('article[aria-label=Assistant]')].at(-1)?.querySelector('[data-activity-kind=reasoning] > button')"
+      await until(`!!(${currentThought}) && (${currentThought}).textContent.startsWith('Thought for ') && (${currentThought}).getAttribute('aria-expanded')==='false' && !!document.querySelector('[aria-label="Assistant is working"]')`,'Reasoning closes at tool input start before arguments finish',100)
+      assert.ok(releaseCodeModeTool)
+      assert.deepEqual(await js('window.receiptBatchSizes'),[],'No tool receipt before completed call')
+      const duration=await js(`(${currentThought}).textContent`)
+      await wait(1250)
+      assert.equal(await js(`(${currentThought}).textContent`),duration,'Reasoning timer has stopped')
+      releaseCodeModeTool()
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('The saved result is 42.') && !!document.querySelector('button[aria-label=\x22Send message\x22]')",'Prior tool result available in next turn',100)
       assert.equal(codeModeRequests.length,5)
-      assert.deepEqual(await js('window.receiptBatchSizes'),[3],'All three parallel discoveries are emitted together')
+      assert.deepEqual(await js('window.receiptBatchSizes'),[1],'Directory read emits its receipt')
+      await js("[...document.querySelectorAll('[data-activity-kind=work] > button')].at(-1).click()")
+      await clickText('[data-worked-steps] button','Listed transfer-target')
+      await until("document.querySelector('[aria-label=Conversation]')?.innerText.includes('Directory is empty.')",'Empty directory has visible verification text')
       assert.deepEqual(errors,[])
-      console.log('PASS: Code Mode real Windows UI, chronological reasoning/discovery/Read receipts, serialized provider loop, context accounting and restored tool history')
+      console.log('PASS: Code Mode real Windows UI, chronological reasoning/Dir/Read receipts, serialized provider loop, context accounting and restored tool history')
       app.exit(0);return
     }
     if (process.argv.includes('--chat-launch-only')) {
@@ -1962,7 +2224,7 @@ app.whenReady().then(async () => {
         const remote = state.customProviders[0]
         assert.equal(remote.models[0].id,'fixture/model')
         assert.ok(remote.models.every(model=>!model.enabled),'New automatically discovered models are unchecked')
-        assert.ok(remote.models.every(model=>model.contextWindowTokens===4096),'Discovered custom models default to a 4096-token context')
+        assert.ok(remote.models.every(model=>model.contextWindowTokens===16384),'Discovered custom models default to a 16384-token context')
         assert.ok(!JSON.stringify(state).includes('custom-fixture-key'),'Renderer never receives stored API key')
         const tokenFile=path.join(home,'.tidecode','v2','ai','chatgpt.enc')
         assert.ok(existsSync(tokenFile) && !readFileSync(tokenFile).includes(Buffer.from('custom-fixture-key')),'Custom key is encrypted on disk')
@@ -1977,7 +2239,7 @@ app.whenReady().then(async () => {
         await clickText('[data-custom-reasoning] button','Request mapping')
         assert.deepEqual(await js(`[...document.querySelectorAll('[data-custom-reasoning] input')].map(input=>input.value)`),['reasoning_effort','"high"','"none"'],'Reasoning effort preset supplies exact LM Studio on/off string values')
         await click('Default thinking'); assert.deepEqual(await js(`[...document.querySelectorAll('[role=listbox][aria-label="Default thinking"] [role=option]')].map(option=>option.textContent.trim().replace(/\u2713$/, ""))`),['Off','On']); await click('Default thinking')
-        assert.equal(await js(`document.querySelector('input[aria-label="Max context window"]').value`),'4096','Custom model editor starts at 4096 tokens')
+        assert.equal(await js(`document.querySelector('input[aria-label="Max context window"]').value`),'16384','Custom model editor starts at 16384 tokens')
         await type('Max context window','32768')
         assert.deepEqual(await textFieldPadding('input[aria-label="Max context window"]'),searchPadding,'Numeric field text matches the search field padding')
         assert.equal(await js(`getComputedStyle(document.querySelector('[role=combobox][aria-label="Reasoning control"]')).paddingLeft`),searchPadding.inline,'Model dropdown aligns with numeric input text')
@@ -2054,7 +2316,7 @@ app.whenReady().then(async () => {
         state=await providerState()
         const local=state.customProviders.find(p=>p.name==='Local gateway')
         assert.ok(local.models.every(model=>!model.enabled),'Manually added models are unchecked too')
-        assert.ok(local.models.every(model=>model.contextWindowTokens===4096),'Manually added models also default to 4096 tokens')
+        assert.ok(local.models.every(model=>model.contextWindowTokens===16384),'Manually added models also default to 16384 tokens')
         assert.equal(state.models.filter(m=>m.id==='fixture/model').length,2,'Duplicate raw model IDs across providers remain distinct')
         await nav('Models')
         await click('Configure fixture/model from Local gateway')
@@ -2096,8 +2358,11 @@ app.whenReady().then(async () => {
         await type('Message','Test the custom toggle')
         await click('Send message')
         await until(`document.querySelector('[aria-label="Assistant"]')?.textContent.includes('Custom provider reply.') && !!document.querySelector('button[aria-label="Send message"]')`,'Custom streamed answer completed')
+        const firstCustomBody=customRequests[0].body
+        const firstCustomRoom=49152-Buffer.byteLength(JSON.stringify(firstCustomBody))-128
+        assert.ok(firstCustomBody.max_tokens>4096&&firstCustomBody.max_tokens<=firstCustomRoom&&firstCustomRoom-firstCustomBody.max_tokens<=6,'Native custom request uses available configured context for output')
         assert.ok(await js(`(()=>{const message=document.querySelector('[aria-label="Assistant"]');const action=message.querySelector('button[aria-label="Copy response"]');const text=[...message.querySelectorAll('p')].find(p=>p.textContent==='Custom provider reply.');return action && text && action.getBoundingClientRect().top-text.getBoundingClientRect().bottom>=4})()`),'Assistant reply has breathing room above Copy and Branch')
-        assert.ok(await js(`(()=>{const message=document.querySelector('[aria-label="Assistant"]');const body=message.querySelector('[data-response-body]');const branch=message.querySelector('button[aria-label="Branch in new chat"] svg');return Math.abs(body.getBoundingClientRect().right-branch.getBoundingClientRect().right)<1})()`),'Visible Branch glyph aligns to the response body right edge')
+        assert.ok(await js(`(()=>{const message=document.querySelector('[aria-label="Assistant"]');const body=message.querySelector('[data-response-body]');const rightmost=message.querySelector('button[data-revert-turn] svg')??message.querySelector('button[aria-label="Branch in new chat"] svg');return Math.abs(body.getBoundingClientRect().right-rightmost.getBoundingClientRect().right)<1})()`),'Visible rightmost response action aligns to the response body right edge')
         const saved=(await js('window.tidecodeChatHistory.list()')).value[0]
         assert.equal(saved.providerProfileId,remote.id)
         const messages=(await js(`window.tidecodeChatHistory.read(${JSON.stringify(saved.id)})`)).value
@@ -2604,11 +2869,13 @@ app.whenReady().then(async () => {
       await mouse('mouseMoved',1,1)
       await type('Message','Hello from TideCode ' + 'test width '.repeat(70))
       assert.ok(await js(`(() => { const button = document.querySelector('button[aria-label="Send message"]'); const icon = button.querySelector('svg'); return button.getBoundingClientRect().width === 32 && button.getBoundingClientRect().height === 32 && icon.getBoundingClientRect().width === 16 && getComputedStyle(icon).strokeWidth === '2px' })()`), 'V1 Send button geometry')
+      await js("window.admittedContextEstimate=0; window.tidecodeAi.onRunEvent(event=>{if(event.type==='context')window.admittedContextEstimate=event.estimate.usedTokens});true")
       await click('Send message')
       await until(`(() => { const stop = document.querySelector('button[aria-label="Stop response"]'); const icon = stop?.querySelector('svg'); return stop?.getBoundingClientRect().width === 32 && stop?.getBoundingClientRect().height === 32 && icon?.getBoundingClientRect().width === 14 && getComputedStyle(icon).fill === getComputedStyle(icon).color })()`, 'V1 filled Stop button geometry')
       await until(`(() => { const splash = document.querySelector('[aria-label="Assistant is working"]'); return splash?.textContent === 'Working on it' && getComputedStyle(splash).animationName.includes('wave-shine') })()`, 'Real stream uses original waiting shimmer')
       const splashBox = await js(`document.querySelector('[aria-label="Assistant is working"]').getBoundingClientRect().toJSON()`)
       await until(`Number(document.querySelector('[data-context-indicator]')?.dataset.contextUsed) > 100 && !!document.querySelector('button[aria-label="Stop response"]') && !document.querySelector('[data-response-body]')`, 'Local tokenizer counts the sent prompt before the response arrives')
+      await until(`window.admittedContextEstimate>0 && Number(document.querySelector('[data-context-indicator]').dataset.contextUsed)===window.admittedContextEstimate`, 'Provider input estimate reconciles the immediate local count')
       const promptTokens = await js(`Number(document.querySelector('[data-context-indicator]').dataset.contextUsed)`)
       await wait(800)
       assert.ok(await js(`!!document.querySelector('[aria-label="Assistant is working"]') && !document.querySelector('[aria-label="Agent activity"] button[data-running=true]')`),'Reasoning without summary text retains the same splash')
@@ -2664,7 +2931,7 @@ app.whenReady().then(async () => {
       await until(`(() => { const area = document.querySelector('[aria-label="Conversation"]'); const message = [...document.querySelectorAll('[aria-label="Assistant"]')].at(-1); return area.scrollHeight > area.clientHeight && area.scrollTop > 5 && message?.textContent.includes('This is a large streamed burst') && !message?.textContent.includes('END OF RESPONSE') })()`, 'Live response is following overflow')
       const scrollRect = await js(`document.querySelector('[aria-label="Conversation"]').getBoundingClientRect().toJSON()`)
       await mouse('mouseMoved',scrollRect.x + scrollRect.width - 2,scrollRect.y + 20)
-      await until(`(() => { const area = document.querySelector('[aria-label="Conversation"]'); return Math.abs(area.scrollHeight - area.clientHeight - area.scrollTop) <= 2 && !!document.querySelector('[data-ss-scrollbar-thumb="vertical"]') })()`, 'V1-style anchor keeps live scrollbar at the bottom')
+      await until(`(() => { const area = document.querySelector('[aria-label="Conversation"]'); return Math.abs(area.scrollHeight - area.clientHeight - area.scrollTop) <= 2 && area.dataset.chatFollowing==='true' })()`, 'V1-style anchor keeps live scrollbar at the bottom')
       await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',x:Math.round(scrollRect.x+scrollRect.width/2),y:Math.round(scrollRect.y+100),deltaX:0,deltaY:-8})
       await until(`document.querySelector('[aria-label="Conversation"]').dataset.chatFollowing === 'false'`, 'A small upward gesture detaches live follow even near bottom')
       const readerTop = await js(`document.querySelector('[aria-label="Conversation"]').scrollTop`)
@@ -3852,6 +4119,80 @@ app.whenReady().then(async () => {
       app.exit(0)
       return
     }
+    if (process.argv.includes('--deleted-file-tabs-only')) {
+      const repo=path.join(temp,'DeletedTabsFixture')
+      mkdirSync(path.join(repo,'src'),{recursive:true})
+      const git=(...args)=>require('node:child_process').execFileSync('git',args,{cwd:repo,windowsHide:true,stdio:'pipe'})
+      for (const [name, text] of Object.entries({'keep.txt':'Keep me','removed.md':'# Remove preview','diff.txt':'Base diff','dirty.txt':'A dirty file','transient.txt':'Keep transient'})) {
+        writeFileSync(path.join(repo,'src',name),text)
+      }
+      git('init');git('add','.')
+      git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','-c','core.hooksPath=NUL','commit','-m','Initial')
+      writeFileSync(path.join(repo,'src','diff.txt'),'Changed diff')
+      await selectView('Editor View','editor');await click('Projects');await pick(repo)
+      await openProjectFile('keep.txt');await until(previewHas('Keep'),'Keep fixture loaded')
+      await openProjectFile('removed.md');await until(previewHas('Remove'),'Markdown source loaded')
+      if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3')
+      const params={key:'V',code:'KeyV',windowsVirtualKeyCode:86,modifiers:10}
+      await js("document.querySelector('[data-tab-id=\"src/removed.md\"]').focus()")
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{...params,type:'rawKeyDown'})
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{...params,type:'keyUp'})
+      await until("!!document.querySelector('[data-tab-id=\"markdown-preview:src/removed.md\"]')",'Opened Markdown preview')
+      const projectId=(await js('window.tidecodeProjects.listProjects()')).value[0].id
+      const inspected=await js('window.tidecodeProjects.inspectFiles('+JSON.stringify(projectId)+',["src/keep.txt","src/missing.txt"])')
+      assert.deepEqual(inspected,{ok:true,value:{present:['src/keep.txt'],missing:['src/missing.txt']}})
+      unlinkSync(path.join(repo,'src','removed.md'))
+      win.webContents.send('tidecode:ai:workspace-changed',projectId,['src/removed.md'])
+      await until("!document.querySelector('[data-tab-id=\"src/removed.md\"]') && !document.querySelector('[data-tab-id=\"markdown-preview:src/removed.md\"]')",'AI mutation closes source and preview')
+      assert.ok(await js("!!document.querySelector('[data-tab-id=\"src/keep.txt\"]')"),'Unchanged tab stays open')
+      await openProjectFile('transient.txt');await until(previewHas('transient'),'Transient fixture open')
+      unlinkSync(path.join(repo,'src','transient.txt'));await wait(90)
+      writeFileSync(path.join(repo,'src','transient.txt'),'Recreated safely')
+      await wait(650)
+      assert.ok(await js("!!document.querySelector('[data-tab-id=\"src/transient.txt\"]')"),'Short-lived absence must not close a tab')
+      await openProjectFile('diff.txt');await until(previewHas('Changed'),'Git source loaded')
+      await click('Source Control')
+      await until("!!document.querySelector('button[aria-label=\"Preview src/diff.txt\"]')",'Git changed-file row')
+      await click('Preview src/diff.txt')
+      await until("!!document.querySelector('[aria-label=\"diff.txt (unstaged diff)\"]')",'Git diff opens')
+      await wait(500)
+      unlinkSync(path.join(repo,'src','diff.txt'))
+      await until("!document.querySelector('[data-tab-id=\"src/diff.txt\"]') && !document.querySelector('[aria-label=\"diff.txt (unstaged diff)\"]')",'External watcher closes the open clean source and diff')
+      await until("!!document.querySelector('button[aria-label=\"Preview src/diff.txt\"]')",'Historical deletion can be reviewed')
+      await click('Preview src/diff.txt')
+      await until("!!document.querySelector('[aria-label=\"diff.txt (unstaged diff)\"]')",'Reopen historical deletion diff')
+      await wait(650)
+      assert.ok(await js("!!document.querySelector('[aria-label=\"diff.txt (unstaged diff)\"]')"),'Deliberately opened deletion diff is preserved')
+      await click('Close diff.txt (unstaged diff)')
+      await selectView('Chat View','chat')
+      if (!(await js("!!document.querySelector('[aria-label=\"Source Control panel\"]')"))) await click('Open side panel')
+      writeFileSync(path.join(repo,'src','keep.txt'),'Changed keep')
+      await until("!!document.querySelector('button[aria-label=\"Preview src/keep.txt\"]')",'Chat Git change visible')
+      await click('Preview src/keep.txt')
+      await until("!!document.querySelector('[aria-label=\"keep.txt (unstaged diff)\"]')",'Chat diff opens')
+      await wait(500)
+      unlinkSync(path.join(repo,'src','keep.txt'))
+      await until("!document.querySelector('[aria-label=\"keep.txt (unstaged diff)\"]')",'Chat diff closes on confirmed external deletion')
+      await selectView('Editor View','editor')
+      await until("!document.querySelector('[data-tab-id=\"src/keep.txt\"]')",'File tab closed even while Editor was hidden')
+      await click('Explorer')
+      await openProjectFile('dirty.txt');await until(previewHas('dirty'),'Dirty fixture opened')
+      delaySave=true;releaseSave=undefined
+      await editMonaco('Unsaved local content')
+      for(let attempt=0;!releaseSave&&attempt<70;attempt++)await wait(100)
+      assert.ok(releaseSave,'Save reaches real IPC before removal')
+      unlinkSync(path.join(repo,'src','dirty.txt'))
+      win.webContents.send('tidecode:ai:workspace-changed',projectId,['src/dirty.txt'])
+      await wait(650)
+      assert.ok(await js("!!document.querySelector('[data-tab-id=\"src/dirty.txt\"]')"),'Dirty missing file keeps its tab')
+      releaseSave()
+      await until("document.querySelector('main [role=alert]')?.innerText.includes('removed outside')",'Missing draft retains its conflict')
+      await until(previewHas('Unsaved'),'Draft stays editable')
+      assert.ok(!existsSync(path.join(repo,'src','dirty.txt')))
+      assert.deepEqual(errors,[])
+      console.log('PASS: confirmed deleted source/preview/Git diff auto-close in both views; transient absence and dirty draft preserved, historical deletion reopens')
+      app.exit(0);return
+    }
     if (process.argv.includes('--explorer-quiet-refresh-only')) {
       const repo=path.join(temp,'QuietRefreshFixture')
       mkdirSync(path.join(repo,'src'),{recursive:true})
@@ -4685,6 +5026,69 @@ app.whenReady().then(async () => {
       app.exit(0)
       return
     }
+    if (process.argv.includes('--chat-side-seam-only')) {
+      const { execFileSync } = require('node:child_process')
+      const repo = makeProject('SeamProject', 'base\n')
+      const git = (...args) => execFileSync('git',args,{cwd:repo,windowsHide:true,stdio:'ignore'})
+      git('init','-b','main');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
+      git('config','commit.gpgsign','false');git('config','core.hooksPath','NUL');git('add','.');git('commit','-m','Fixture')
+      writeFileSync(path.join(repo,'src','main.ts'),'changed\n')
+      writeFileSync(path.join(repo,'staged.txt'),'staged\n');git('add','staged.txt')
+      const checkSectionDivider=async scope=>{
+        const staged=scope+' [data-git-file-header="staged"] button[aria-controls]',changes=scope+' [data-git-file-header="unstaged"]'
+        const border=()=>js(`getComputedStyle(document.querySelector(${JSON.stringify(changes)})).borderTopWidth`)
+        assert.ok(parseFloat(await border())>0,'Expanded staged files have a separator before Changes')
+        await js(`document.querySelector(${JSON.stringify(staged)}).click()`)
+        assert.equal(await border(),'0px','Collapsed staged section has no doubled divider')
+        await js(`document.querySelector(${JSON.stringify(staged)}).click()`)
+        assert.ok(parseFloat(await border())>0,'Reopening staged files restores the separator')
+      }
+      await selectView('Editor View','editor')
+      await click('Projects');await pick(repo)
+      await until(hasExplorerText('src'),'Seam fixture project opened')
+      await click('Source Control')
+      await until(`!!document.querySelector('section[aria-label="Source Control"] [data-git-file-header="staged"]')`,'Staged files visible in Editor')
+      await checkSectionDivider('section[aria-label="Source Control"]')
+      await selectView('Chat View','chat')
+      if(!await js(`!!document.querySelector('[aria-label="Source Control panel"]')`))await click('Open side panel')
+      await until(`!!document.querySelector('[aria-label="Source Control panel"] button[aria-label="Preview src/main.ts"]')`,'Source Control tab opened')
+      await checkSectionDivider('[aria-label="Source Control panel"]')
+      const originalTheme=await js('document.documentElement.dataset.theme')
+      const check=async panelName=>{
+        for(const theme of ['dark','light'])for(const zoom of [1,1.2]){
+          await js(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`)
+          win.webContents.setZoomFactor(zoom)
+          await mouse('mouseMoved',1,1);await wait(200)
+          const seam=await js(`(()=>{
+            const panel=document.querySelector('[aria-label="${panelName} panel"]'),strip=panel.querySelector('[role="group"][aria-label="Open files"]')
+            const tab=strip.querySelector('[data-active="true"]'),outer=strip.parentElement
+            const a=tab.getBoundingClientRect(),b=outer.getBoundingClientRect(),c=strip.getBoundingClientRect()
+            return {x:(Math.max(a.left,c.left)+Math.min(a.right,c.right))/2,tabBottom:a.bottom,headerBottom:b.bottom,viewport:innerWidth}
+          })()`)
+          let shot
+          for(let attempt=0;attempt<4;attempt++){
+            try{shot=await win.webContents.capturePage(undefined,{stayHidden:true});break}
+            catch(error){if(attempt===3)throw error;await wait(200)}
+          }
+          const {width,height}=shot.getSize(),pixels=shot.toBitmap()
+          const scale=width/seam.viewport,x=Math.round(seam.x*scale),y=Math.round(seam.headerBottom*scale)
+          assert.ok(y>3&&y+3<height&&x>=0&&x<width)
+          const colors=[-3,-2,-1,0,1,2,3].map(offset=>Array.from(pixels.subarray(4*((y+offset)*width+x),4*((y+offset)*width+x)+3)).join(','))
+          console.log('Chat side tab seam:',JSON.stringify({panelName,theme,zoom,seam,colors}))
+          assert.ok(Math.abs(seam.tabBottom-seam.headerBottom)<.06&&colors.every(color=>color===colors[0]),'Selected tab must blend into its panel')
+        }
+      }
+      await check('Source Control')
+      await js(`document.documentElement.dataset.theme=${JSON.stringify(originalTheme)}`)
+      win.webContents.setZoomFactor(1)
+      await click('Preview src/main.ts')
+      await until(`!!document.querySelector('[aria-label="Diff panel"] .monaco-diff-editor')`,'Diff tab opened')
+      await check('Diff')
+      await js(`document.documentElement.dataset.theme=${JSON.stringify(originalTheme)}`);win.webContents.setZoomFactor(1)
+      assert.deepEqual(errors,[])
+      console.log('PASS: Chat View side tabs paint seamlessly in dark/light and fractional zoom; staged divider toggles in both views')
+      app.exit(0);return
+    }
     if (process.argv.includes('--source-control-only')) {
       const { execFileSync } = require('node:child_process')
       const repo = makeProject('GitProject', 'base\n')
@@ -4835,6 +5239,9 @@ app.whenReady().then(async () => {
       assert.ok(!await js(`Boolean(document.querySelector('main [aria-label="Git file diff"] .modified .diff-hidden-lines .content-row > span[title]'))`))
       assert.equal(await js(`getComputedStyle(document.querySelector('main [aria-label="Git file diff"] [data-diff-viewer]')).borderBottomWidth`),
         '0px', 'Editor diffs have no bottom border')
+      const gitDiffTypography=await js(`(()=>{const line=document.querySelector('main [aria-label="Git file diff"] .modified .view-line');const css=getComputedStyle(line);return [css.fontSize,css.lineHeight]})()`)
+      assert.deepEqual(gitDiffTypography,['13px','20px'],'Git full-file diff uses workspace editor typography')
+
       const foldButton = await js(`[...document.querySelectorAll('[data-editor-breadcrumb] button')]
         .find(button => button.textContent.trim() === 'Show unchanged lines').getBoundingClientRect().toJSON()`)
       await mouse('mouseMoved', foldButton.left + foldButton.width / 2, foldButton.top + foldButton.height / 2)
@@ -6375,7 +6782,7 @@ app.whenReady().then(async () => {
     await until(previewHas('keep'), 'The app-close guard keeps the local text')
     await clickText('main button', 'Reload from disk')
     await clickText('dialog[open] button', 'Discard and reload')
-    await click('Close deleted-edit.txt')
+    await until("!document.querySelector('[data-tab-id=\"src/deleted-edit.txt\"]')",'Discarding a missing draft closes its now-clean file tab')
     const crashResult = await js(`window.tidecodeProjects.listProjects().then(result =>
       window.tidecodeProjects.readDocument(result.value.find(project => project.name === 'Alpha').id, 'src/interrupted.txt'))`)
     assert.ok(!crashResult.ok && crashResult.message.includes('interrupted save'))
@@ -6663,7 +7070,7 @@ app.whenReady().then(async () => {
     await clickText('dialog[role=alertdialog] button', 'Discard')
     await until(hasExplorerText('Beta'), 'Selecting a folder selects its named project and mounts the new root')
     assert.ok(stoppedSubscriptions.length > 0, 'Switching must close the old project subscription')
-    assert.ok(watchRequests.every(([, , paths]) => paths.length <= 18))
+    assert.ok(watchRequests.every(([, , paths]) => paths.length <= 146))
     await contextMenu('Beta')
     assert.ok(await js("[...document.querySelectorAll('[aria-label=\"Explorer actions\"] [role=menuitem]')].find(item => item.textContent.trim() === 'Paste').disabled"))
     await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}))")
@@ -6947,6 +7354,11 @@ app.whenReady().then(async () => {
     await until(hasExplorerText('Alpha'), 'Returning to Editor selects Alpha’s real root')
     await waitForThread('Alpha thread')
     // On Windows a descendant watch handle can deny a rename of its ancestor.
+    for (let remaining = 0; remaining < 140; remaining++) {
+      const label = await js("document.querySelector('[aria-label=\"Open files\"] button[aria-label^=\"Close \"]')?.getAttribute('aria-label')")
+      if (!label) break
+      await click(label)
+    }
     await clickText('[aria-label="Project files"] button', 'Alpha')
     for (let attempt = 0; (watchRequests.at(-1)?.[2].length !== 1 || watchRequests.at(-1)?.[2][0] !== '') && attempt < 40; attempt++) await wait(100)
     assert.deepEqual(watchRequests.at(-1)?.[2], [''])

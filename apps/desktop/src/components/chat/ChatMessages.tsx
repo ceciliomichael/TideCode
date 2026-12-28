@@ -1,17 +1,18 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref, type MouseEvent, type ReactNode } from 'react'
 import { ArrowDown, Check, Copy, GitBranch, Undo2 } from 'lucide-react'
 import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
 import { FileDiffPreview, type PreviewFileDiff } from './FileDiffPreview'
 import { ChatDiffTabHost, ChatFolderRevealHost } from './ChatDiffTab'
-import { Markdown } from '../ui/components/markdown/Markdown'
+import { LazyMarkdown as Markdown } from '../../shared/LazyMarkdown'
 import { ChatActivity, LiveChatActivity, mockTimeline, requiresMockApproval, useMockClock, type MockActivity } from './ChatActivity'
 import { ChatApprovalDock, type ApprovalChange, type ApprovalDecision, type ChatApprovalPresentation, type ChatApprovalHandle } from './ChatApproval'
 import { useChatFollowScroll, type ChatScrollState } from './useChatFollowScroll'
 import type { ComposerDraft } from '../../shared/composerMentions'
 import type { ApprovalMode } from '../../shared/ai'
 import { ChatUserMessage } from './ChatUserMessage'
+import { finalAssistantText } from '../../shared/reasoningTimeline'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import styles from './ChatMessages.module.css'
 
@@ -20,7 +21,7 @@ export interface ChatMessage {
   text: string
   turnId?: string
   draft?: ComposerDraft
-  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
+  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
   fileDiffs?: PreviewFileDiff[]
   activity?: MockActivity
   demo?: { id: string; startedAt: number; mode: ApprovalMode; decision?: ApprovalDecision; decidedAt?: number }
@@ -47,6 +48,7 @@ interface ChatMessagesProps {
   approvalState?: ChatApprovalState
   visible?: boolean
   tabId?: string
+  threadId?: string
   onEditMessage?: (message: ChatMessage) => void
   onRevertMessage?: (message: ChatMessage) => void
   editingTurnId?: string
@@ -96,14 +98,14 @@ function ResponseActions({ text, onBranch, finishedAt, revert }: { text?: string
     </Tooltip>}
   </div>
 }
-function AssistantBody({ message, compact }: { message: ChatMessage; compact: boolean }) {
+const AssistantBody = memo(function AssistantBody({ message, compact }: { message: ChatMessage; compact: boolean }) {
   return <div className={styles.responseBody} data-response-body><DiagramGallery>
     <Markdown content={message.text} size="md" variant={compact ? 'compact' : 'default'}
       className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary}`}
-      codeOptions={{ lineNumbers: true }} showDiagramSource={false} />
+      codeOptions={{ lineNumbers: true, lightweight: true }} showDiagramSource={false} />
     {message.fileDiffs && <FileDiffPreview files={message.fileDiffs} />}
   </DiagramGallery></div>
-}
+}, (previous, next) => previous.compact === next.compact && previous.message.text === next.message.text && previous.message.fileDiffs === next.message.fileDiffs)
 
 function MockAssistant({ message, demo, compact, lastInTurn }: {
   message: ChatMessage; demo: NonNullable<ChatMessage['demo']>; compact: boolean; lastInTurn: boolean
@@ -129,8 +131,10 @@ function MockAssistant({ message, demo, compact, lastInTurn }: {
   </>
 }
 
+// App-authored provider prefix shown in the conversation. These bubbles
+// are rendered separately from real messages and have no edit/revert/actions.
 export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
-  visible = true, tabId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
+  visible = true, tabId, threadId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
   const approvalDock = useRef<ChatApprovalHandle>(null)
   const collapseOnScroll = useCallback(() => approvalDock.current?.collapse(), [])
   const streaming = messages.some(message => message.live?.status === 'running' || (message.demo && mockRunEndAt(message.demo) > Date.now()))
@@ -243,7 +247,8 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
             const editing = visible && !!editComposer && message.role === 'user' && !!message.turnId && message.turnId === editingTurnId
             const revert = message.role === 'user' ? revertFor(message) : revertFor(message.live ? userTurns.get(message.live.id) : undefined)
             const edit = message.role === 'user' && message.turnId && visible && onEditMessage ? () => onEditMessage(message) : undefined
-            const copyText = message.live?.status !== 'running' && message.text.trim() ? message.text : undefined
+            const finalText = finalAssistantText(message.text, message.live?.textSegments)
+            const copyText = message.live?.status !== 'running' && finalText.trim() ? finalText : undefined
             return (
             <article
               className={message.role === 'user' ? (editing ? styles.inlineEditor : styles.userMessage) : styles.assistantMessage + ' ' + compactMarkdown.container}
@@ -255,8 +260,8 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
               {message.role === 'assistant' ? (
                 message.demo ? <MockAssistant message={message} demo={message.demo} compact={compact} lastInTurn={lastInTurn} /> :
                   <>
-                    {message.live && <LiveChatActivity {...message.live} running={message.live.status === 'running'} hasText={!!message.text} />}
-                    {message.text && <AssistantBody message={message} compact={compact} />}
+                    {message.live && <LiveChatActivity threadId={threadId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} />}
+                    {finalText && <AssistantBody message={{...message,text:finalText}} compact={compact} />}
                     {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
                     {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
                     {lastInTurn && (copyText || revert) && <ResponseActions text={copyText} finishedAt={copyText ? message.live?.finishedAt : undefined} revert={revert}
@@ -265,7 +270,7 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
               ) : (
                 editing ? editComposer :
                   <>
-                    <ChatUserMessage text={message.text} draft={message.draft} onEdit={edit} />
+                    <ChatUserMessage threadId={threadId} text={message.text} draft={message.draft} onEdit={edit} />
                     {revert && !replyTurns.has(revert.turnId) && <ResponseActions revert={revert} />}
                   </>
               )}

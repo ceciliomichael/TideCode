@@ -1,4 +1,4 @@
-export const defaultCustomContextWindowTokens = 4096
+export const defaultCustomContextWindowTokens = 16_384
 
 export type ReasoningType = 'provider-default' | 'toggle' | 'effort' | 'budget' | 'always' | 'none'
 

@@ -11,6 +11,12 @@ const stress = process.argv.includes('--stress')
 const searchBenchmark = process.argv.includes('--search-benchmark')
 const resizeBenchmark = process.argv.includes('--resize-benchmark')
 const retention = process.argv.includes('--retention')
+const memoryExtended = process.argv.includes('--memory-extended')
+const memoryConnected = process.argv.includes('--memory-connected')
+const chatMemory = process.argv.includes('--chat-memory')
+const readonlyMemory = process.argv.includes('--readonly-memory')
+const assertMemory = process.argv.includes('--assert-memory-improved')
+const languageMemory = process.argv.includes('--language-memory')
 const began = performance.now()
 const tempRoot = fs.realpathSync(os.tmpdir())
 const scratch = fs.mkdtempSync(path.join(tempRoot, 'tidecode-perf-'))
@@ -26,6 +32,11 @@ function typescript(prefix) {
 }
 fs.writeFileSync(path.join(folder, 'alpha.ts'), typescript('alphaProbe'))
 fs.writeFileSync(path.join(folder, 'beta.ts'), typescript('betaProbe'))
+if(languageMemory){
+  fs.writeFileSync(path.join(folder,'style.css'),'body { color: #000; }')
+  fs.writeFileSync(path.join(folder,'data.json'),'{"memory": true}')
+  fs.writeFileSync(path.join(folder,'page.html'),'<html><body>memory fixture</body></html>')
+}
 fs.writeFileSync(path.join(folder, 'Dockerfile'), 'FROM scratch\nLABEL sample=\\"true\\"\n')
 const nested = path.join(folder, 'collapsed')
 fs.mkdirSync(nested)
@@ -75,8 +86,21 @@ const resizeMessages = resizeBenchmark ? Array.from({length:22},(_,i)=>{
   return [{role:'user',text:'Explain implementation '+i,turnId:id},{role:'assistant',text,turnId:id,live:{id,status:'completed',reasoning:'Fixture summary',model:'fixture',startedAt:1700000000000,finishedAt:1700000001000}}]
 }).flat() : []
 
+const memoryThreads=(chatMemory||readonlyMemory)?Array.from({length:5},(_,i)=>({id:'memory-chat-'+i,title:'Memory chat '+i,projectId:'chats',providerProfileId:'fixture-provider',updatedAt:Date.now()-i,pinned:false,archived:false})):[]
+const historyReads=new Map()
+function memoryMessages(thread){
+  return Array.from({length:20},(_,i)=>{
+    const id=thread.id+'-'+i
+    const code=readonlyMemory?typescript('readonlyFixture'):'const '+id.replaceAll('-','_')+' = "'+('quite long example '.repeat(8))+'";'
+    const text='Example '+id+'\n\n~~~ts\n'+code+'\n~~~'
+    return [{role:'user',text:'Show example '+id,turnId:id},{role:'assistant',text,turnId:id,live:{id,status:'completed',reasoning:('Reasoning '+id+' ').repeat(3000),model:'fixture',startedAt:1700000000000,reasoningStartedAt:1700000000100,finishedAt:1700000001000}}]
+  }).flat()
+}
 const register = ipcMain.handle.bind(ipcMain)
 ipcMain.handle = (channel, callback) => register(channel, (event, ...args) => {
+  if (memoryConnected && channel === 'tidecode:ai:state') return {ok:true,value:{activeId:'memory-profile',profiles:[{id:'memory-profile',label:'Fixture',connected:true,planEnabled:false}],models:[{id:'gpt-6.1-sol',name:'GPT-6.1 Sol',profileId:'memory-profile',enabled:true,efforts:['medium'],contextWindowTokens:272000}]}}
+  if ((chatMemory||readonlyMemory) && channel === 'tidecode:chat:list') return {ok:true,value:memoryThreads}
+  if ((chatMemory||readonlyMemory) && channel === 'tidecode:chat:read') {const thread=memoryThreads.find(item=>item.id===args[0]);if(thread){historyReads.set(thread.id,(historyReads.get(thread.id)||0)+1);return {ok:true,value:memoryMessages(thread)}}}
   if (resizeChat && channel === 'tidecode:chat:list') return {ok:true,value:[resizeChat]}
   if (resizeChat && channel === 'tidecode:chat:read' && args[0]===resizeChat.id) return {ok:true,value:resizeMessages}
   if (channel === 'tidecode:projects:directory') reads.directories.push(args[1] ?? '')
@@ -185,6 +209,74 @@ async function run() {
   const startupMs = ms(began)
   await wait(450)
   const chat = memory()
+  if(memoryConnected){
+    await until(()=>Number(document.querySelector('[data-context-indicator]')?.dataset.contextUsed)>0)
+    const tokenizerWarm=memory();await wait(7000);console.log(JSON.stringify({tokenizerWarm,tokenizerIdle:memory()}))
+    if(assertMemory){
+      if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+      await win.webContents.debugger.sendCommand('Page.enable')
+      await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument',{source:`const NativeWorker=window.Worker;window.contextWorkerStarts=0;window.Worker=class extends NativeWorker{constructor(url,options){super(url,options);if(String(url).includes('contextTokenizer'))window.contextWorkerStarts++}}`})
+      const reloaded = new Promise(resolve=>win.webContents.once('did-finish-load',resolve))
+      win.webContents.reload()
+      await reloaded
+      await until(()=>Number(document.querySelector('[data-context-indicator]')?.dataset.contextUsed)>0)
+      await wait(500)
+      assert.equal(await js(()=>window.contextWorkerStarts),0,'Cached exact system estimate avoids allocating a worker on blank restart')
+      console.log(JSON.stringify({cachedBlankRestart:memory(),contextWorkers:0}));return
+    }
+  }
+  if(readonlyMemory){
+    await js(()=>{const NativeWorker=window.Worker;window.readonlyWorkers=[];window.Worker=class extends NativeWorker{constructor(url,options){super(url,options);window.readonlyWorkers.push(String(url))}}})
+    await click('[aria-label="Conversation history"] button','Memory chat 0')
+    await until(()=>[...document.querySelectorAll('[data-code-block] .monaco-editor .view-line')].some(el=>el.textContent.includes('readonlyFixture0')))
+    await wait(1000)
+    const bottomViewers=await js(()=>[...document.querySelectorAll('[data-code-block] .monaco-editor')].map(el=>el.closest('article')?.dataset.turnId))
+    assert.ok(bottomViewers.length>0)
+    await js(()=>{document.querySelector('[aria-label="Conversation"]').scrollTop=0})
+    await wait(6000)
+    const topViewers=await js(()=>[...document.querySelectorAll('[data-code-block] .monaco-editor')].map(el=>el.closest('article')?.dataset.turnId))
+    assert.ok(topViewers.length>0&&bottomViewers.every(id=>!topViewers.includes(id)),'Offscreen large chat viewers released their editor instances')
+    const workers=await js(()=>window.readonlyWorkers)
+    const colors=await js(()=>{const line=[...document.querySelectorAll('[data-code-block] .monaco-editor .view-line')].find(el=>el.textContent.includes('readonlyFixture0'));return new Set([...line.querySelectorAll('span')].map(el=>getComputedStyle(el).color)).size})
+    assert.ok(colors>1,'Read-only code keeps syntax colors')
+    assert.ok(!workers.some(url=>url.includes('ts.worker')),'Read-only code never allocates a TypeScript semantic worker')
+    console.log(JSON.stringify({readonlySyntaxColors:colors,workers,bottomViewers:bottomViewers.length,topViewers:topViewers.length,memory:memory()}))
+    return
+  }
+  if(chatMemory){
+    const selectThread=async i=>{
+      await click('[aria-label="Conversation history"] button','Memory chat '+i)
+      await until(id=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example '+id+'-19'),'memory-chat-'+i)
+    }
+    await selectThread(0)
+    await until(()=>document.querySelectorAll('[data-code-block]').length===20)
+    // Visit every part of the conversation. The old code viewer permanently
+    // mounted Monaco instances for each fenced snippet brought near the viewport.
+    for(let step=0;step<=12;step++){
+      await js(step=>{const view=document.querySelector('[aria-label="Conversation"]');view.scrollTop=(view.scrollHeight-view.clientHeight)*(1-step/12)},step)
+      await wait(120)
+    }
+    await wait(700)
+    const codeViewers=await js(()=>({blocks:document.querySelectorAll('[data-code-block]').length,monaco:document.querySelectorAll('[data-code-block] .monaco-editor').length,static:document.querySelectorAll('[data-code-viewer="static"]').length}))
+    const afterCodeScroll=memory()
+    if(assertMemory){
+      assert.equal(codeViewers.static,20);assert.equal(codeViewers.monaco,0)
+      await js(()=>{const block=document.querySelector('[data-code-block]');block.scrollIntoView({block:'center'});block.style.width='175px'})
+      await until(()=>{const pre=document.querySelector('[data-code-block] pre');return pre&&pre.scrollWidth>pre.clientWidth})
+      const height=await js(()=>document.querySelector('[data-code-block] pre').scrollHeight)
+      await click('[data-code-block] button[aria-label="Word wrap"]')
+      await until(before=>{const pre=document.querySelector('[data-code-block] pre');return pre&&pre.scrollWidth<=pre.clientWidth+1&&pre.scrollHeight>before},height)
+      await click('[data-code-block] button[aria-label="Word wrap"]')
+      await until(()=>{const pre=document.querySelector('[data-code-block] pre');return pre&&pre.scrollWidth>pre.clientWidth})
+      await until(()=>[...document.querySelectorAll('[data-code-block] pre span')].some(el=>el.style.getPropertyValue('--ss-code-light')))
+    }
+    for(let i=1;i<5;i++)await selectThread(i)
+    const afterHistoryVisits=memory()
+    await selectThread(0)
+    if(assertMemory)assert.equal(historyReads.get(memoryThreads[0].id),2,'Old inactive history is rehydrated under budget pressure')
+    console.log(JSON.stringify({chat,codeViewers,afterCodeScroll,afterHistoryVisits,afterReopen:memory(),historyReads:Object.fromEntries(historyReads)}))
+    return
+  }
   await label('New chat')
   await click('[data-command-id="settings"]')
   await click('button', 'Editor View')
@@ -412,6 +504,14 @@ async function run() {
     assert.ok(!reads.directories.includes('collapsed'), 'Do not scan collapsed folders in order to warm syntax')
   }
   if (retention) await js(() => { const now=Date.now.bind(Date), later=window.setTimeout.bind(window); let offset=0; Date.now=()=>now()+offset; window.advanceRetentionClock=()=>{offset+=300100}; window.setTimeout=(callback,delay,...args)=>later(callback,delay>=290000&&delay<=300000?80:delay,...args) })
+  if(languageMemory)await js(()=>{
+    const NativeWorker=window.Worker
+    window.workerLifetimes=[]
+    window.Worker=class extends NativeWorker{
+      constructor(url,options){super(url,options);this.record={url:String(url),terminated:false};window.workerLifetimes.push(this.record)}
+      terminate(){this.record.terminated=true;return super.terminate()}
+    }
+  })
   const firstTsMs = await openColored('alpha.ts', 'alphaProbe0')
   await wait(650)
   const oneTab = memory()
@@ -428,6 +528,20 @@ async function run() {
   }
   await wait(650)
   console.log(JSON.stringify({ startupMs, projectMs, firstTsMs, secondTsMs, cachedTabsMs, chat, idleProject, oneTab, twoTabs: memory() }))
+  if(languageMemory){
+    for(const [file,marker] of [['style.css','color'],['data.json','memory'],['page.html','fixture']])await openColored(file,marker)
+    await wait(1200)
+    const active=await js(()=>window.workerLifetimes)
+    for(const language of ['ts','css','json','html'])assert.ok(active.some(item=>item.url.includes(language+'.worker')&&!item.terminated),language+' worker exists')
+    for(const file of ['alpha.ts','beta.ts','style.css','data.json','page.html'])await label('Close '+file)
+    await wait(6500)
+    const closed=await js(()=>window.workerLifetimes)
+    for(const language of ['ts','css','json','html'])assert.ok(closed.filter(item=>item.url.includes(language+'.worker')).every(item=>item.terminated),language+' worker released')
+    await openColored('data.json','memory')
+    await until(()=>window.workerLifetimes.some(item=>item.url.includes('json.worker')&&!item.terminated))
+    console.log(JSON.stringify({active,closed,reopened:await js(()=>window.workerLifetimes),memory:memory()}))
+    return
+  }
   if (verify) {
     const before = reads.documents.length
     const grammarBefore = loadedGrammar('python')
@@ -482,6 +596,7 @@ async function run() {
     }
     await wait(2000)
     const afterClose = memory()
+    if(memoryExtended){await wait(6000);console.log(JSON.stringify({closedEightSeconds:memory(),processes:app.getAppMetrics().map(row=>({type:row.type,privateMiB:Math.round((row.memory.privateBytes??row.memory.workingSetSize)/1024)}))}))}
     const projectId = await js(() => window.tidecodeProjects.listProjects().then(result => result.value[0].id))
     const searches = []
     for (const regex of [false, true, false, true]) {

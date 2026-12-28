@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AiRunEvent, ApprovalMode } from '../shared/ai'
-import type { ChatStartRequest, ChatThreadPatch } from '../shared/chatHistory'
-import { advanceReasoning } from '../shared/reasoningTimeline'
+import type { ChatStartRequest, ChatThreadPatch, FollowUpEntry } from '../shared/chatHistory'
+import { codeModeExample, type CodeModeExample } from '../shared/codeModePrompt'
+import { advanceReasoning, advanceAssistantText } from '../shared/reasoningTimeline'
+import { chatHistoryBytes, inactiveHistoryBudget } from '../shared/chatMemory'
+import { preloadMarkdown } from '../shared/markdownLoader'
+import { TabRetentionScope } from '../shared/tabRetention'
 import { blankComposer, type ComposerDraft } from '../shared/composerMentions'
 import { restoreEditorChatDecks, useEditorChatTabs } from './useEditorChatTabs'
 import type { EditorChatTabSnapshot } from '../shared/workspaceState'
@@ -15,6 +19,7 @@ export interface Conversation {
   updatedAt: number
   messages: ChatMessage[]
   providerProfileId?: string
+  codeModeExample?: CodeModeExample
   pinned: boolean
   archived: boolean
   loaded?: boolean
@@ -30,7 +35,7 @@ export const ARCHIVED_PROJECT = 'archived'
 type EndState = 'withdrawn' | 'cancelled' | 'completed' | 'error' | 'missing'
 interface TurnInFlight {
   threadId: string; draftKey: string; draft: ComposerDraft; projectId: string; newThread: boolean
-  title: string; editor: boolean; waiting: Array<(end: EndState) => void>; buffered?: AiRunEvent[]
+  title: string; editor: boolean; followUpId?: string; waiting: Array<(end: EndState) => void>; buffered?: AiRunEvent[]
 }
 
 const emptyChatTabs: EditorChatTabSnapshot[] = []
@@ -42,19 +47,65 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   const [retryVersion, retryHistory] = useState(0)
   const activeRuns = useRef(new Map<string, string>())
   const turns = useRef(new Map<string, TurnInFlight>())
+  const [followUps,setFollowUps] = useState<FollowUpEntry[]>([])
+  const followUpsRef=useRef<FollowUpEntry[]>([])
+  const pausedFollowUps=useRef(new Set<string>())
+  const [,setQueueVersion]=useState(0)
+  const queueOps=useRef(Promise.resolve())
+  const drainQueue=useRef<(threadId:string,forceSteer?:boolean)=>void>(()=>undefined)
+  const conversationsRef=useRef(conversations)
+  useLayoutEffect(()=>{conversationsRef.current=conversations},[conversations])
+  function updateFollowUps(entries:FollowUpEntry[]){
+    followUpsRef.current=entries;setFollowUps(entries)
+  }
+  function queueOperation(action:()=>Promise<void>){
+    const task=queueOps.current.then(action,action)
+    queueOps.current=task.catch(()=>undefined)
+    return task
+  }
+  async function refreshFollowUps(){
+    const result=await window.tidecodeAi?.followUps()
+    if(!result?.ok)throw new Error(result&&!result.ok?result.message:'Pending messages are unavailable.')
+    updateFollowUps(result.value)
+    return result.value
+  }
+  function pausePending(threadId:string,paused:boolean){
+    if(paused)pausedFollowUps.current.add(threadId)
+    else pausedFollowUps.current.delete(threadId)
+    setQueueVersion(value=>value+1)
+  }
+  useEffect(()=>{
+    if(!window.tidecodeAi?.followUps)return
+    let live=true
+    void queueOperation(async()=>{
+      const result=await window.tidecodeAi!.followUps()
+      if(!live)return
+      if(!result.ok){setHistoryError(result.message);return}
+      for(const entry of result.value)pausedFollowUps.current.add(entry.threadId)
+      updateFollowUps(result.value)
+    }).catch(()=>{if(live)setHistoryError('Pending messages could not be loaded.')})
+    return()=>{live=false}
+  },[])
+
   const [blankId, setBlankId] = useState<string>(() => crypto.randomUUID())
   // If Stop is acknowledged after leaving a first-turn draft, don't navigate
   // the user back. Recover it in the originating project's next blank chat.
   const recovered = useRef(new Map<string, string[]>())
   const [focusComposer, setFocusComposer] = useState(0)
-  const accessed = useRef(new Map<string, number>())
+  const [historyRetention] = useState(() => new TabRetentionScope(inactiveHistoryBudget))
+  const retainedHistories = useRef(new Map<string, readonly ChatMessage[]>())
+  const selectedHistory = useRef<string | null>(null)
   const [projects, setProjects] = useState(initialProjects)
   const [projectId, setProjectId] = useState(() =>
     initialProjectId && initialProjects.some(project => project.id === initialProjectId) ? initialProjectId : ALL_PROJECTS)
   const [activeId, setActiveId] = useState<string | null>(initialChatId ?? null)
   const branching = useRef(false)
   const branchLocation = useRef({activeId,editorView})
-  useLayoutEffect(() => { branchLocation.current = {activeId,editorView} }, [activeId,editorView])
+  useLayoutEffect(() => {
+    branchLocation.current = {activeId,editorView}
+    // Don't carry a failed send from a prior tab over an unrelated conversation.
+    setHistoryError(previous=>previous==='Resolve the pending workspace revert before sending another message.'?undefined:previous)
+  }, [activeId,editorView])
   const [draftVersion, setDraftVersion] = useState(0)
   const [chatDraftTitle, setChatDraftTitle] = useState('')
   const editorTabs = useEditorChatTabs()
@@ -86,43 +137,59 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   useEffect(() => {
     if (!history || !activeId || active?.loaded !== false) return
     let live = true
-    void history.read(activeId).then(result => {
+    void Promise.all([history.read(activeId), preloadMarkdown()]).then(([result]) => {
       if (!live) return
       if (!result.ok) { setHistoryError(result.message); return }
-      accessed.current.set(activeId, Date.now())
       setConversations(previous => previous.map(thread => thread.id === activeId && thread.loaded === false ? { ...thread, messages: result.value.map(message => message.live?.status === 'running' && !activeRuns.current.has(activeId) ? { ...message, live: { ...message.live, status: 'cancelled' as const, finishedAt: Date.now() } } : message), loaded: true } : thread))
       setHistoryError(undefined)
     }).catch(() => { if (live) setHistoryError('Chat history could not be loaded.') })
     return () => { live = false }
   }, [history,activeId,active?.loaded,retryVersion])
-  useEffect(() => {
-    if (!activeId) return
-    accessed.current.set(activeId,Date.now())
-    return () => { accessed.current.set(activeId,Date.now()) }
-  }, [activeId])
-  // Keep warm histories for five minutes, but never evict the selected or running thread.
-  useEffect(() => {
+  // Retain inactive histories only within the shared five-minute deadline
+  // and an actual byte budget. Selected/running conversations are never evicted.
+  useLayoutEffect(() => {
+    selectedHistory.current = activeId
     if (!history) return
-    const timer = window.setInterval(() => {
-      const cutoff = Date.now() - 300_000
-      setConversations(previous => {
-        let changed = false
-        const next = previous.map(thread => {
-          if (thread.id === activeId || thread.loaded === false || activeRuns.current.has(thread.id) || (accessed.current.get(thread.id) ?? Date.now()) >= cutoff) return thread
-          changed = true; accessed.current.delete(thread.id)
-          return { ...thread, messages: [],loaded: false }
-        })
-        return changed ? next : previous
+    const inactive = new Map<string, readonly ChatMessage[]>()
+    if (activeId) historyRetention.cancel(activeId)
+    for (const thread of conversations) {
+      if (thread.id === activeId || thread.loaded === false || activeRuns.current.has(thread.id)) {
+        historyRetention.cancel(thread.id)
+        continue
+      }
+      const id = thread.id
+      inactive.set(id, thread.messages)
+      if (retainedHistories.current.get(id) === thread.messages) continue
+      historyRetention.idle(id, chatHistoryBytes(thread.messages), () => {
+        setConversations(previous => previous.map(item =>
+          item.id === id && selectedHistory.current !== id && !activeRuns.current.has(id)
+            ? { ...item, messages: [], loaded: false } : item))
       })
-    }, 30_000)
-    return () => window.clearInterval(timer)
-  }, [activeId,history])
+    }
+    for (const id of retainedHistories.current.keys()) if (!inactive.has(id)) historyRetention.cancel(id)
+    retainedHistories.current = inactive
+  }, [history, historyRetention, activeId, conversations])
+  useLayoutEffect(() => () => historyRetention.clear(), [historyRetention])
 
   // Chat sidebar filters are not workspaces. An open thread owns its Editor context.
   const currentProjectId = active?.projectId ?? (
     projectId === ALL_PROJECTS || projectId === ARCHIVED_PROJECT ? UNASSIGNED_PROJECT : projectId
   )
 
+  const [projectExample, setProjectExample] = useState<{projectId: string; draftId: string; example: CodeModeExample}>()
+  // Preview the exact possible new-thread variant, without interpreting file
+  // content. The main process rechecks root filenames at the actual start.
+  const hasActiveThread = Boolean(active)
+  const previewDraftId = activeId ?? blankId
+  useEffect(() => {
+    if (!history?.projectExample || hasActiveThread || currentProjectId === UNASSIGNED_PROJECT) return
+    let live = true
+    void history.projectExample(currentProjectId).then(result => {
+      if (live) setProjectExample({projectId: currentProjectId, draftId:previewDraftId, example: result.ok ? result.value : codeModeExample})
+    }).catch(() => { if (live) setProjectExample({projectId:currentProjectId,draftId:previewDraftId,example:codeModeExample}) })
+    return () => { live = false }
+  }, [history, hasActiveThread, currentProjectId, previewDraftId])
+  const activeExample = active?.codeModeExample ?? (!active && projectExample?.projectId === currentProjectId && projectExample.draftId === previewDraftId ? projectExample.example : codeModeExample)
   const deck = editorTabs.decks[currentProjectId]
   const editorDraft = activeId ? editorTabs.draftFor(activeId) : { ...blankComposer, title: '' }
   const draftKey = editorView ? activeId ?? blankId : 'chat:' + (activeId ?? blankId)
@@ -268,20 +335,24 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     try {
       const result = await history.deleteArchived(id)
       if (!result.ok) { setHistoryError(result.message); return false }
-      setConversations(previous => previous.filter(thread => thread.id !== id)); accessed.current.delete(id)
+      setConversations(previous => previous.filter(thread => thread.id !== id))
       if (editorView && deck?.tabs.includes(id)) closeEditorTab(id)
       else { editorTabs.forget(id); setActiveId(current => current === id ? null : current) }
       setHistoryError(undefined); return true
     } catch { setHistoryError('Chat history could not be deleted.'); return false }
   }
-  function finish(id: string, run: TurnInFlight, state: EndState) {
+  function finish(id: string, run: TurnInFlight, state: EndState, forceSteer=false) {
     if (activeRuns.current.get(run.threadId) === id) activeRuns.current.delete(run.threadId)
     turns.current.delete(id)
     for (const resolve of run.waiting) resolve(state)
+    if(state==='completed'){
+      if(forceSteer||!pausedFollowUps.current.has(run.threadId))drainQueue.current(run.threadId,forceSteer)
+    }else pausePending(run.threadId,true)
+
   }
 
   function restore(run: TurnInFlight, runId: string, threadRemoved: boolean) {
-    editorTabs.recoverDraft(run.draftKey, run.draft, run.newThread ? run.title : '')
+    if(!run.followUpId)editorTabs.recoverDraft(run.draftKey, run.draft, run.newThread ? run.title : '')
     setConversations(previous => threadRemoved ? previous.filter(thread => thread.id !== run.threadId) :
       previous.map(thread => thread.id !== run.threadId ? thread : {
         ...thread, messages: thread.messages.filter(message => message.turnId !== runId && message.live?.id !== runId),
@@ -310,17 +381,18 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     const now = event.at ?? Date.now()
     setConversations(previous => previous.map(conversation => conversation.id !== run.threadId ? conversation : ({ ...conversation, messages: conversation.messages.map(message => {
       if (message.live?.id !== event.id) return message
+      const textSegments=advanceAssistantText(message.live.textSegments??[],event,message.text.length,message.live.toolReceipts?.length??0,message.live.reasoningSegments?.length??0)
       const reasoningSegments=advanceReasoning(message.live.reasoningSegments??[],event,message.live.reasoning.length,message.live.toolReceipts?.length??0,now)
-      if (event.type === 'text') return { ...message, text: message.text + event.delta, live: { ...message.live, firstTextAt: message.live.firstTextAt ?? now, reasoningSegments, activityPhase: event.delta.trim() ? 'text' : message.live.activityPhase } }
-      if (event.type === 'reasoning') return { ...message, live: { ...message.live, reasoning: message.live.reasoning + event.delta, reasoningStartedAt: message.live.reasoningStartedAt ?? now, reasoningSegments, activityPhase: event.delta.trim() ? 'reasoning' : message.live.activityPhase } }
-      if (event.type === 'working') return { ...message, live: { ...message.live, reasoningSegments, activityPhase: 'waiting' } }
+      if (event.type === 'text') return { ...message, text: message.text + event.delta, live: { ...message.live, firstTextAt: message.live.firstTextAt ?? now, reasoningSegments, textSegments, activityPhase: event.delta.trim() ? 'text' : message.live.activityPhase } }
+      if (event.type === 'reasoning') return { ...message, live: { ...message.live, reasoning: message.live.reasoning + event.delta, reasoningStartedAt: message.live.reasoningStartedAt ?? now, reasoningSegments, textSegments, activityPhase: event.delta.trim() ? 'reasoning' : message.live.activityPhase } }
+      if (event.type === 'working') return { ...message, live: { ...message.live, reasoningSegments, textSegments, activityPhase: 'waiting' } }
       if (event.type === 'context') return { ...message, live: { ...message.live, contextEstimate: event.estimate } }
-      if(event.type==='approval')return {...message,live:{...message.live,pendingApproval:event.proposal}}
+      if(event.type==='approval')return {...message,live:{...message.live,pendingApproval:event.proposal,textSegments}}
       if(event.type==='approval-cleared')return {...message,live:{...message.live,pendingApproval:message.live.pendingApproval?.id===event.proposalId?undefined:message.live.pendingApproval}}
-      if (event.type === 'tool') return { ...message, live: { ...message.live, reasoningSegments, activityPhase: 'waiting', toolReceipts: [...(message.live.toolReceipts ?? []), ...event.receipts] } }
-      return { ...message, live: { ...message.live, status: event.type, reasoningSegments, pendingApproval:undefined, finishedAt: now, error: event.type === 'error' ? event.message : undefined, usage: event.type === 'completed' ? event.usage : undefined } }
+      if (event.type === 'tool') return { ...message, live: { ...message.live, reasoningSegments, textSegments, activityPhase: 'waiting', toolReceipts: [...(message.live.toolReceipts ?? []), ...event.receipts] } }
+      return { ...message, live: { ...message.live, status: event.type, reasoningSegments, textSegments, pendingApproval:undefined, finishedAt: now, error: event.type === 'error' ? event.message : undefined, usage: event.type === 'completed' ? event.usage : undefined } }
     }) })))
-    if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'working' && event.type !== 'context' && event.type !== 'tool' && event.type !== 'approval' && event.type !== 'approval-cleared') finish(event.id, run, event.type)
+    if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'working' && event.type !== 'context' && event.type !== 'tool' && event.type !== 'approval' && event.type !== 'approval-cleared') finish(event.id, run, event.type,event.type==='completed'&&event.steered===true)
   }
   const deliver = useRef(applyEvent)
   const restoreCurrent = useRef(restore)
@@ -329,10 +401,13 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
 
   /** Ordinary turns paint immediately; a replacement must not truncate the UI
    * until the single guarded SQLite transaction actually committed. */
-  function start(text: string, original: ComposerDraft, profileId: string, model: string, effort?: string, replace?: ChatStartRequest['replace'], switchFromProfileId?: string): Promise<boolean> | undefined {
+  function start(text: string, original: ComposerDraft, profileId: string, model: string, effort?: string, replace?: ChatStartRequest['replace'], switchFromProfileId?: string, queued?:FollowUpEntry): Promise<boolean> | undefined {
     const bridge = window.tidecodeAi
-    if (!bridge || !historyReady || active?.loaded === false || !model || !text || active?.archived || (active?.providerProfileId && active.providerProfileId !== profileId && active.providerProfileId !== switchFromProfileId)) return
-    const id = active?.id ?? (editorView ? activeId ?? blankId : blankId)
+    const thread=queued?conversationsRef.current.find(item=>item.id===queued.threadId):active
+    const targetProject=queued?.projectId??currentProjectId
+    if (!bridge || !historyReady || thread?.loaded === false || !model || !text || thread?.archived || (thread?.providerProfileId && thread.providerProfileId !== profileId && thread.providerProfileId !== switchFromProfileId)) return
+    if(queued&&!thread)return
+    const id = thread?.id ?? (editorView ? activeId ?? blankId : blankId)
     if (activeRuns.current.has(id)) return
     if (replace && (!active || active.messages.at(-1)?.live?.id !== replace.expectedTailId ||
         !active.messages.some(message => message.role === 'user' && message.turnId === replace.turnId))) {
@@ -340,20 +415,20 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     }
     const now = Date.now(), runId = crypto.randomUUID()
     const draft: ComposerDraft = { text: original.text, mentions: original.mentions }
-    const title = active?.title ?? (draftTitle.trim() || text.replace(/\s+/g, ' ').slice(0,100)).slice(0,500)
-    const run: TurnInFlight = { threadId: id, projectId: currentProjectId, draftKey, draft, title: draftTitle, newThread: !active, editor: editorView, waiting: [], buffered: replace ? [] : undefined }
+    const title = thread?.title ?? (draftTitle.trim() || text.replace(/\s+/g, ' ').slice(0,100)).slice(0,500)
+    const run: TurnInFlight = { threadId: id, projectId: targetProject, draftKey:queued?(editorView?queued.threadId:'chat:'+queued.threadId):draftKey, draft, title: draftTitle, newThread: !thread, editor: editorView, followUpId:queued?.id, waiting: [], buffered: replace ? [] : undefined }
     const pair = (canonical: string): ChatMessage[] => [
       { role: 'user', turnId: runId, text: canonical, draft },
-      { role: 'assistant', text: '', live: { id: runId, status: 'running', reasoning: '', reasoningSegments: [], activityPhase: 'waiting', model, startedAt: now } },
+      { role: 'assistant', text: '', live: { id: runId, status: 'running', reasoning: '', reasoningSegments: [], textSegments: [], activityPhase: 'waiting', model, startedAt: now } },
     ]
-    accessed.current.set(id, now)
+    void preloadMarkdown().catch(() => undefined)
     activeRuns.current.set(id, runId)
     turns.current.set(runId, run)
     setHistoryError(undefined)
     if (!replace) {
-      if (active) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, updatedAt: now, messages: [...thread.messages, ...pair(text)] } : thread))
+      if (thread) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, updatedAt: now, messages: [...thread.messages, ...pair(text)] } : thread))
       else {
-        setConversations(previous => [{ id, title, projectId: currentProjectId, providerProfileId: profileId, updatedAt: now, messages: pair(text), loaded: true, pinned: false, archived: false }, ...previous])
+        setConversations(previous => [{ id, title, projectId: currentProjectId, providerProfileId: profileId, codeModeExample: activeExample, updatedAt: now, messages: pair(text), loaded: true, pinned: false, archived: false }, ...previous])
         if (editorView) { editorTabs.open(currentProjectId, id); editorTabs.updateDraft(id, { title: '' }) }
         setActiveId(id)
         if (projectId === ARCHIVED_PROJECT) setProjectId(ALL_PROJECTS)
@@ -364,9 +439,10 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       finish(runId, run, 'error'); setHistoryError(message)
       return false
     }
-    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: currentProjectId, title, text, draft, replace, switchFromProfileId,approvalMode }).then(result => {
+    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: targetProject, title, text, draft, replace, switchFromProfileId,approvalMode:queued?.approvalMode??approvalMode,followUpId:queued?.id }).then(result => {
       if (!result.ok) return fail(result.message)
       const canonical = result.value.text
+      if (result.value.codeModeExample) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, codeModeExample: result.value.codeModeExample } : thread))
       if (switchFromProfileId) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, providerProfileId: profileId } : thread))
       if (replace) {
         setConversations(previous => previous.map(thread => {
@@ -387,12 +463,57 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     }).catch(() => fail('Could not save the message or start the ChatGPT request.'))
   }
 
+  // Queue jobs are serialized with enqueue/reorder/removal. The database
+  // consumes an entry only in the transaction which creates its actual turn.
+  function drainPending(threadId:string,forceSteer=false){
+    void queueOperation(async()=>{
+      if((pausedFollowUps.current.has(threadId)&&!forceSteer)||activeRuns.current.has(threadId))return
+      const entries=await refreshFollowUps()
+      const entry=entries.find(item=>item.threadId===threadId)
+      if(!entry||(pausedFollowUps.current.has(threadId)&&!(forceSteer&&entry.behavior==='steer'))||activeRuns.current.has(threadId))return
+      const accepted=await start(entry.text,entry.draft,entry.profileId,entry.model,entry.effort,undefined,undefined,entry)
+      if(!accepted)pausePending(threadId,true)
+      await refreshFollowUps()
+    }).catch(error=>{
+      pausePending(threadId,true);setHistoryError(error instanceof Error?error.message:'Pending message could not be sent.')
+    })
+  }
+  useLayoutEffect(()=>{drainQueue.current=drainPending})
+  function enqueueActive(text:string,draft:ComposerDraft,behavior:'queue'|'steer',model?:string,effort?:string){
+    if(!active||active.archived||!window.tidecodeAi?.enqueueFollowUp)return false
+    const threadId=active.id,runId=activeRuns.current.get(threadId)
+    if(!runId)return false
+    const originalKey=draftKey
+    if(!followUpsRef.current.some(entry=>entry.threadId===threadId))pausePending(threadId,false)
+    const id=crypto.randomUUID()
+    void queueOperation(async()=>{
+      const result=await window.tidecodeAi!.enqueueFollowUp(runId,{id,text,draft,behavior,model,effort,approvalMode})
+      if(!result.ok)throw new Error(result.message)
+      // Persistence succeeded. A failed refresh must not restore a duplicate draft.
+      try{await refreshFollowUps()}
+      catch{setHistoryError('Pending message saved; the queue list could not refresh.')}
+    }).catch(error=>{
+      editorTabs.recoverDraft(originalKey,draft,'')
+      setHistoryError(error instanceof Error?error.message:'Follow-up could not be queued.')
+    })
+    return true
+  }
+  function removePending(id:string){
+    void queueOperation(async()=>{const result=await window.tidecodeAi!.removeFollowUp(id);if(!result.ok)throw new Error(result.message);await refreshFollowUps()})
+      .catch(error=>setHistoryError(error instanceof Error?error.message:'Pending message could not be removed.'))
+  }
+  function movePending(id:string,beforeId:string|null){
+    void queueOperation(async()=>{const result=await window.tidecodeAi!.moveFollowUp(id,beforeId);if(!result.ok)throw new Error(result.message);await refreshFollowUps()})
+      .catch(error=>setHistoryError(error instanceof Error?error.message:'Pending messages could not be reordered.'))
+  }
+
   function cancelThread(threadId: string, withdrawEmpty: boolean): Promise<EndState> {
     const id = activeRuns.current.get(threadId), run = id && turns.current.get(id)
     if (!id || !run || !window.tidecodeAi) return Promise.resolve('missing')
+    pausePending(threadId,true)
     return new Promise(resolve => {
       run.waiting.push(resolve)
-      void window.tidecodeAi!.cancel(id, withdrawEmpty).then(result => {
+      void window.tidecodeAi!.cancel(id, withdrawEmpty&&!run.followUpId).then(result => {
         if (!result.ok) { setHistoryError(result.message); resolve('error') }
       }).catch(() => { setHistoryError('Could not stop this response.'); resolve('error') })
     })
@@ -420,7 +541,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     currentProjectId,
     switchProject,
     setProjectId,
-    active,
+    active, activeExample,
     editorTabs: {
       ids: deck?.tabs ?? [],
       activeId: editorView ? activeId ?? undefined : undefined,
@@ -435,7 +556,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       select: (id: string) => { if (deck?.tabs.includes(id)) activateEditorTab(id) },
       close: closeEditorTab,
     },
-    draftVersion,
+    draftVersion, composerThreadId: activeId ?? blankId,
     draftTitle,
     setDraftTitle,
     newChat,
@@ -449,7 +570,12 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     send: (text: string, draft: ComposerDraft, profile: string, model: string, effort?: string, switchFromProfileId?: string) => !!start(text,draft,profile,model,effort,undefined,switchFromProfileId),
     replaceTurn: (text: string, draft: ComposerDraft, profile: string, model: string, effort: string | undefined, replace: NonNullable<ChatStartRequest['replace']>, switchFromProfileId?: string) =>
       start(text,draft,profile,model,effort,replace,switchFromProfileId) ?? Promise.resolve(false),
-    cancelActive: () => { if (activeId) void cancelThread(activeId, true) }, cancelThread, focusComposer,
+    cancelActive: () => { if (activeId) void cancelThread(activeId, false) }, cancelThread, focusComposer,
+    pendingFollowUps: followUps.filter(entry=>entry.threadId===activeId),
+    followUpsPaused: !!activeId&&pausedFollowUps.current.has(activeId),
+    enqueueFollowUp:enqueueActive,removeFollowUp:removePending,moveFollowUp:movePending,
+    resumeFollowUps:()=>{if(activeId){pausePending(activeId,false);drainQueue.current(activeId)}},
+
 
     decideMockAction,
     decideRealApproval:(id:string,proposalId:string,decision:ApprovalDecision)=>{

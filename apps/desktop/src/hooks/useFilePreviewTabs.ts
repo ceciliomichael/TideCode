@@ -35,10 +35,17 @@ export function useFilePreviewTabs(projectId: string | null, sources: readonly s
     setSelected(previous => previous && matches(previous) ? undefined : previous)
   }
 
+  function closeProjectPaths(id: string, paths: ReadonlySet<string>) {
+    const matches = (tab: { projectId: string; source: string }) =>
+      tab.projectId === id && paths.has(tab.source)
+    setPreviews(previous => previous.filter(tab => !matches(tab)))
+    setSelected(previous => previous && matches(previous) ? undefined : previous)
+  }
+
   function page(path: string) {
     if (active?.kind !== 'svg') return
     setPreviews(previous => previous.map(tab => tab === active ? { ...tab, path } : tab))
   }
 
-  return { tabs, allTabs: previews, active, show, close, page, deselect: () => setSelected(undefined) }
+  return { tabs, allTabs: previews, active, show, close, closeProjectPaths, page, deselect: () => setSelected(undefined) }
 }

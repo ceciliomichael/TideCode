@@ -56,16 +56,21 @@
   padding-bottom: 10px;
 }
 
-.archived {
-  display: flex;
+.historyNotice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-block-end: var(--chat-block-gap, 6px);
   border: 1px solid var(--ss-line);
   border-radius: var(--ss-card-radius);
   color: var(--ss-muted);
+  font-size: 13px;
+  line-height: 18px;
 }
+.historyNotice > span { min-width: 0; overflow-wrap: anywhere; }
+.historyDismiss.historyDismiss { min-height: 26px; padding: 3px 7px; font-size: 12px; line-height: 16px; white-space: nowrap; }
 
 .archivedThread.archivedThread {
   min-width: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px;

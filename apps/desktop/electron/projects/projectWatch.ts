@@ -2,7 +2,7 @@ import { watch, type FSWatcher, type Stats } from 'node:fs'
 import type { ProjectChange } from '../../src/shared/projectWorkspace'
 import { inspectProjectTarget, parseProjectReference, sameEntry, WorkspaceAccessError } from './projectFilesystem'
 
-const maxWatchers = 18
+import { maxWorkspaceWatchers as maxWatchers } from '../../src/shared/workspaceState.ts'
 const maxNames = 32
 const batchDelay = 85
 

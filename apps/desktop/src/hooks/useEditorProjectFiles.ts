@@ -3,7 +3,7 @@ import { compareWorkspaceEntries, directoryPageSize, type DirectoryListing, type
 import { rasterMediaType, type ProjectImage } from '../shared/projectPreview'
 import { documentKey, recentDocumentBytes, retainDocument, sourceBytes } from '../shared/documentCache'
 import { TabRetentionScope } from '../shared/tabRetention'
-import { maxExpandedFolders, maxWorkspaceTabs, type ProjectTabs } from '../shared/workspaceState'
+import { maxExpandedFolders, maxWorkspaceTabs, maxWorkspaceWatchers, type ProjectTabs } from '../shared/workspaceState'
 import type { UpdateProjectTabs } from './useWorkspaceState'
 
 interface ExplorerSnapshot {
@@ -115,7 +115,8 @@ function nextDirectory(
 
 export function useEditorProjectFiles(
   projectId: string | null, explorerVisible: boolean, projectTabs: ProjectTabs[], onChangeProjectTabs: UpdateProjectTabs,
-  onWorkspaceChange?: () => void, readActive = true,
+  onWorkspaceChange?: () => void, readActive = true, watchProjectId = projectId,
+  openWatchPaths: readonly string[] = [], onWatchChange?: (projectId: string) => void,
 ) {
   const bridge = window.tidecodeProjects
   const current = projectTabs.find(project => project.projectId === projectId)
@@ -154,10 +155,10 @@ export function useEditorProjectFiles(
   const cachedKeys = useRef(new Set<string>())
   const [preview, setPreview] = useState<Preview>({ key: previewKey })
   const [watchFailure, setWatchFailure] = useState<{ subscription: string; message: string }>()
-  const subscription = projectId ? `${watchId}:${projectId}:${revision}` : undefined
+  const subscription = watchProjectId ? `${watchId}:${watchProjectId}:${revision}` : undefined
   const activeParent = active ? parentFolder(active) : undefined
   const watched = [...new Set(['', ...(explorerVisible ? expanded.filter(id => directories[id]?.ok) : []),
-    ...(activeParent === undefined ? [] : [activeParent])])]
+    ...(activeParent === undefined ? [] : [activeParent]), ...openWatchPaths.map(parentFolder)])].slice(0, maxWorkspaceWatchers)
   const watchedPaths = JSON.stringify(watched)
   const requestedDirectory = batch ? undefined : nextDirectory(directories, dirty, explorerVisible ? expanded : [], currentSnapshot.pendingRestore, currentSnapshot.pageLimits, currentSnapshot.revealPath)
   const requestVersion = requestedDirectory === undefined || !Object.hasOwn(dirty, requestedDirectory) ? 0 : dirty[requestedDirectory]
@@ -241,7 +242,9 @@ export function useEditorProjectFiles(
   }
 
   const receiveChange = useEffectEvent((update: ProjectWatchUpdate) => {
-    if (update.projectId !== projectId || update.subscription !== subscription) return
+    if (update.projectId !== watchProjectId || update.subscription !== subscription) return
+    if (!batches.current.has(update.projectId) && update.changes.length) onWatchChange?.(update.projectId)
+    if (update.projectId !== projectId) return
     if (explorerVisible && !batch && update.changes.some(change => change.names?.some(name => !name.startsWith('.tidecode-')))) {
       onWorkspaceChange?.()
     }
@@ -284,14 +287,14 @@ export function useEditorProjectFiles(
   }, [projectId, revision])
 
   useEffect(() => {
-    if (!bridge || !projectId || !subscription) return
+    if (!bridge || !watchProjectId || !subscription) return
     let live = true
     const paths = JSON.parse(watchedPaths) as string[]
-    void bridge.watchDirectories(projectId, subscription, paths).then(result => {
+    void bridge.watchDirectories(watchProjectId, subscription, paths).then(result => {
       if (live) setWatchFailure(result.ok ? undefined : { subscription, message: result.message })
     }, () => { if (live) setWatchFailure({ subscription, message: 'Live Explorer updates are unavailable.' }) })
     return () => { live = false }
-  }, [bridge, projectId, subscription, watchedPaths])
+  }, [bridge, watchProjectId, subscription, watchedPaths])
 
   useEffect(() => {
     if (!bridge || !projectId) return

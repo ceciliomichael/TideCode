@@ -95,23 +95,27 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await clickText('dialog[open] button','Got it')
   await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(item=>item.textContent.startsWith('General')).click()`)
   await click('Back to app')
-  // Standalone Chat View allocates a new thread id on send (unlike a preexisting
-  // Editor tab); first-turn withdrawal must restore to the original draft key.
+  // Standalone Chat View Stop retains the first reasoning-only turn.
   await setText(main,'EDIT hold early standalone')
   await send()
   await awaitReasoning()
   await click('Stop response')
   await awaitDone()
-  await matches(main+'.value','EDIT hold early standalone','Standalone first-turn Stop restores draft')
-  assert.equal((await savedThreads()).length,0,'Standalone first-turn Stop removes fresh thread')
-  assert.equal(await js(users+'.length'),0)
-  await setText(main,'')
+  await matches(main+'.value','','Standalone Stop leaves the composer empty')
+  const standalone=(await savedThreads())[0]
+  assert.equal((await read(standalone.id)).at(-1).live.status,'cancelled')
+  assert.equal(await js(users+'.length'),1,'Stopped first turn remains visible')
+  // Remove only this disposable standalone fixture so project-scoped tests
+  // start with an empty project rather than inheriting its unassigned thread.
+  assert.ok((await js('window.tidecodeChatHistory.update('+JSON.stringify(standalone.id)+',{archived:true})')).ok)
+  assert.ok((await js('window.tidecodeChatHistory.deleteArchived('+JSON.stringify(standalone.id)+')')).ok)
+  await win.webContents.reload()
+  await until('!!'+main,'Blank standalone composer after fixture cleanup')
   await selectView('Editor View','editor')
   await click('Projects')
   await pick(alpha)
 
-  // A first-turn Stop during reasoning must remove the generated thread, not
-  // merely hide an empty assistant bubble, and put the exact selected draft back.
+  // Editor Stop during reasoning must retain the sent message and partial work.
   const pending = 'EDIT hold early literal @main.ts '
   await bindBoth(main,pending)
   const original = await js(main+'.value')
@@ -129,19 +133,22 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   assert.equal(await js('!!'+visibleButton('Stop response')),true,'Generation continues after editing is cancelled')
   await click('Stop response')
   await awaitDone()
-  await matches(main+'.value',original,'First-turn Stop restores original draft immediately')
-  assert.deepEqual(await js(marks(main+'.parentElement')),mentionMarks)
-  assert.equal((await savedThreads()).length,0,'No ghost fresh thread remains in SQLite')
-  assert.equal(await js(users+'.length'),0)
+  await matches(main+'.value','','Editor Stop leaves the composer empty')
+  assert.deepEqual(await js(marks(lastUser)),mentionMarks)
+  const stoppedCount=(await savedThreads()).length
+  assert.equal((await read((await savedThreads())[0].id)).at(-1).live.status,'cancelled')
+  assert.equal(await js(users+'.length'),1)
 
-  // First-turn Revert behaves the same as Stop, including after reasoning starts.
+  // Explicit early Revert still returns the exact draft.
+  await newThread()
+  await bindBoth(main,pending)
   await send()
   await awaitReasoning()
   await hoverRevert(lastUser)
   await awaitDone()
   await matches(main+'.value',original,'Pending Revert restores original draft to main composer')
   assert.equal(await js('!!'+edit),false,'Pending Revert must not open inline edit')
-  assert.equal((await savedThreads()).length,0)
+  assert.equal((await savedThreads()).length,stoppedCount)
   assert.deepEqual(await js(marks(main+'.parentElement')),mentionMarks)
 
   // Completed bound references remain distinguished from manually typed @text.
@@ -224,21 +231,24 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   assert.equal(replaced[0].text,'EDIT replacement ' + absoluteReferences)
   assert.deepEqual(await js(marks(firstUser)),mentionMarks)
 
-  // Existing-thread early Stop only withdraws the pending tail.
+  // Existing-thread Stop retains the reasoning-only tail.
   await bindBoth(main,pending)
   await send()
   await awaitReasoning()
   await click('Stop response')
   await awaitDone()
-  await matches(main+'.value',original,'Existing-thread Stop restores pending draft')
-  assert.deepEqual(await read(thread.id),replaced,'Existing messages remain intact after tail withdrawal')
+  await matches(main+'.value','','Existing-thread Stop leaves draft empty')
+  const stopped=await read(thread.id)
+  assert.deepEqual(stopped.slice(0,2),replaced,'Prior messages stay intact')
+  assert.equal(stopped.length,4)
+  assert.equal(stopped.at(-1).live.status,'cancelled')
   await setText(main,'EDIT hold partial')
   await send()
   await until(assistants+'.at(-1)?.querySelector("[data-response-body]")?.textContent.includes("Hello from ChatGPT")','Actual assistant answer starts')
   await click('Stop response')
   await awaitDone()
   const partial = await read(thread.id)
-  assert.equal(partial.length,4)
+  assert.equal(partial.length,6)
   assert.equal(partial.at(-1).live.status,'cancelled')
   assert.ok(partial.at(-1).text.includes('Hello from ChatGPT'))
   assert.equal(await js(main+'.value'),'','Partial response Stop retains turn rather than restoring draft')
@@ -246,7 +256,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   // The newest user message can be edited near the lower end of the viewport.
   // Move that inline textarea close to the scroll viewport's bottom, then open
   // @ while the small window cannot fit a full list below the trigger.
-  await hoverRevert(lastUser)
+  await js(revert(lastUser)+'.click()')
   await until('!!'+edit,'A retained stopped partial turn can be edited normally')
   await setText(edit,'Near bottom ')
   win.setSize(1280,480)
@@ -278,7 +288,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const otherTab = await currentTab()
   await setText(main,'Unrelated tab draft')
   await selectTab(originalTab)
-  await until(users+'.length===2','Return to the existing chat')
+  await until(users+'.length===3','Return to the existing chat')
   await bindBoth(main,pending)
   await send()
   await awaitReasoning()
@@ -287,14 +297,17 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const newer = await js(main+'.value')
   // Queue navigation immediately after Stop, before terminal IPC completion.
   await js(visibleButton('Stop response')+'.click();document.querySelector('+JSON.stringify('[data-tab-id="'+otherTab+'"]')+').click()')
-  await matches(main+'.value','Unrelated tab draft','Withdrawal must not restore into another active tab')
+  await matches(main+'.value','Unrelated tab draft','Stop must not replace another active tab draft')
   await wait(300)
-  assert.equal(await currentTab(),otherTab,'Terminal withdrawal must not change selected tab')
+  assert.equal(await currentTab(),otherTab,'Terminal Stop must not change selected tab')
   await selectTab(originalTab)
   await awaitDone()
-  await matches(main+'.value',original+'\n\n'+newer,'Withdrawal preserves both original and newly typed input')
-  assert.deepEqual(await js(marks(main+'.parentElement')),[...mentionMarks,['@src','directory']])
-  assert.deepEqual(await read(thread.id),partial,'Only the cancelled pending turn is withdrawn from the original tab')
+  await matches(main+'.value',newer,'Stop preserves the newly typed input without reinserting the sent message')
+  assert.deepEqual(await js(marks(main+'.parentElement')),[['@src','directory']])
+  const afterStop=await read(thread.id)
+  assert.deepEqual(afterStop.slice(0,6),partial)
+  assert.equal(afterStop.length,8)
+  assert.equal(afterStop.at(-1).live.status,'cancelled')
   assert.deepEqual(errors,[])
-  console.log('PASS: durable bound user mentions, confirmed inline replacement, cancelled edit, early Stop/Revert with reasoning, retained partial turn, and isolated Editor drafts in Windows Electron')
+  console.log('PASS: durable bound user mentions, confirmed inline replacement, cancelled edit, retained Stop and explicit early Revert with reasoning, retained partial turn, and isolated Editor drafts in Windows Electron')
 }
