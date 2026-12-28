@@ -124,12 +124,24 @@
   flex-direction: column;
   /* The space before activity uses the same gap as its following blocks. */
   --chat-block-gap: 6px;
+  --chat-assistant-width-inset: 32px;
+  --chat-assistant-content-inset: 8px;
   --chat-bubble-gap: calc(var(--chat-block-gap) + 5px);
   gap: var(--chat-block-gap);
   padding: 28px 4px;
 }
 
 .userMessage {
+  --chat-message-inset: calc(var(--chat-assistant-width-inset) / 2 + var(--chat-assistant-content-inset));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.userSurface {
   position: relative;
   align-self: flex-start;
   max-width: 100%;
@@ -142,40 +154,17 @@
   overflow-wrap: anywhere;
 }
 
-.userMessage[data-editable="true"] { cursor: pointer; }
+.userMessage[data-editable="true"] .userSurface { cursor: pointer; }
+.userMessage[data-editable="true"] .userSurface:hover { background: color-mix(in srgb, var(--ss-panel) 65%, var(--ss-hover)); }
 .userText { position: relative; }
 .userMentionOverlay { position: absolute; inset: 0; pointer-events: none; user-select: none; color: transparent; }
-.revertFade {
-  display: flex; justify-content: end; align-items: center;
-  position: absolute; inset: auto 0 0 auto; height: 100%;
-  border-end-end-radius: var(--ss-card-radius);
-  border-start-end-radius: var(--ss-card-radius);
-  overflow: hidden; opacity: 0;
-  pointer-events: none;
-}
-.userMessage[data-multiline="true"] .revertFade { height: 30px; max-height: 100%; border-start-end-radius: 0; }
-.revertFade::before { content: ''; width: 24px; height: 100%; background: linear-gradient(to right, transparent, var(--ss-panel)); }
-.revertButtonSurface { display: flex; align-items: center; height: 100%; padding-inline-end: 8px; background: var(--ss-panel); }
-.userMessage:is(:hover, :focus-within) .revertFade { opacity: 1; pointer-events: auto; }
-.revertButton.revertButton {
-  --ss-control-height-sm: 24px;
-  --ss-field-shadow: none;
-  color: var(--ss-muted);
-  width: 24px; height: 24px; min-height: 24px; padding: 0;
-  background: transparent; box-shadow: none; border-color: transparent;
-  transform: none; transition: none;
-}
-.revertButton.revertButton:is(:hover, :active) {
-  color: var(--ss-text); background: transparent; box-shadow: none; transform: none;
-}
-.revertFade svg { width: 13px; height: 13px; }
 .inlineEditor { width: 100%; min-width: 0; }
 .messages > .assistantMessage + :is(.userMessage, .inlineEditor) {
   margin-block-start: calc(var(--chat-bubble-gap) - var(--chat-block-gap));
 }
 .assistantMessage {
   --chat-content-indent: 6px;
-  --chat-message-inset: 8px;
+  --chat-message-inset: var(--chat-assistant-content-inset);
   position: relative;
   align-self: center;
   display: flex;
@@ -183,7 +172,7 @@
   gap: var(--chat-block-gap);
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(100% - 32px);
+  max-width: calc(100% - var(--chat-assistant-width-inset));
   min-width: 0;
   overflow-wrap: anywhere;
   padding-inline: var(--chat-message-inset);
@@ -194,7 +183,10 @@
   max-height: 360px;
 }
 
+/* Keep the final reply and its hover actions clear of the composer. */
+.messages > .assistantMessage:last-child { margin-block-end: 8px; }
 .assistantMessage > p { margin: 0; }
+.assistantMessage > [role="status"], .responseActions { user-select: none; }
 
 .userMessage p {
   margin: 0;
@@ -226,7 +218,7 @@
   line-height: 1.5;
 }
 
-[data-editor-chat="true"] .assistantMessage { max-width: calc(100% - 12px); --chat-message-inset: 3px; }
+[data-editor-chat="true"] .messages { --chat-assistant-width-inset: 12px; --chat-assistant-content-inset: 3px; }
 [data-editor-chat="true"] .streamed { line-height: 1.5; }
 .jump.jump {
   --ss-control-height-sm: 28px;
@@ -245,15 +237,15 @@
 [data-editor-chat="true"] .editorEmptyCopy h2 { font-size: 17px; line-height: 24px; }
 [data-editor-chat="true"] .editorEmptyCopy p { margin-top: 5px; font-size: var(--chat-message-font-size); line-height: 20px; }
 
-.assistantMessage:has(> .responseActions) { padding-block-end: calc(24px + var(--chat-block-gap)); }
-.responseActions { position: absolute; inset-block-end: 0; inset-inline-end: calc(var(--chat-message-inset) - 4px); display: flex; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
+:is(.assistantMessage, .userMessage):has(> .responseActions) { padding-block-end: calc(24px + var(--chat-block-gap)); }
+.responseActions { position: absolute; inset-block-end: 0; inset-inline: calc(var(--chat-message-inset) - 4px); display: flex; justify-content: flex-end; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
 .responseTime { font-size: 12px; line-height: 16px; color: var(--ss-muted); white-space: nowrap; font-variant-numeric: tabular-nums; margin-inline-end: 4px; }
-.assistantMessage:is(:hover, :has(.responseCopy:focus-visible)) .responseActions { opacity: 1; pointer-events: auto; }
-.responseCopy.responseCopy {
+:is(.assistantMessage, .userMessage):is(:hover, :has(.messageAction:focus-visible)) .responseActions { opacity: 1; pointer-events: auto; }
+.messageAction.messageAction {
   --ss-control-height-sm: 24px;
   --ss-icon-size-sm: 16px;
   --ss-field-shadow: none;
   width: 24px; height: 24px; min-height: 24px;
   color: var(--ss-muted); box-shadow: none;
 }
-.responseCopy.responseCopy:hover { color: var(--ss-text); }
+.messageAction.messageAction:hover { color: var(--ss-text); }

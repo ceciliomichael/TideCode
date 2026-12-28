@@ -1,6 +1,15 @@
+import { advanceReasoning, type ReasoningSegment } from '../../src/shared/reasoningTimeline'
+import { captureSnapshot, snapshotHash, planRollback, executeRollback, verifyRollback, type RollbackSession } from './codeMode/rollback'
+import type { ModelMessage } from 'ai'
+import { runCodeMode } from './codeMode/loop'
+import { createWorkspaceRegistry } from './codeMode/registry'
+import { appliedReceipt, type PreparedMutation } from './codeMode/mutations'
+import { approvalModes } from '../../src/shared/ai'
 import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { randomUUID } from 'node:crypto'
-import type { AiModel, AiProviderState, AiResult, AiRunEvent, AiRunRequest, AiTextMessage, GitMessageRequest } from '../../src/shared/ai'
+import { createHash, randomUUID } from 'node:crypto'
+import path from 'node:path'
+import { readProjectBytes, WorkspaceAccessError, workspaceErrorMessage } from '../projects/projectFilesystem'
+import type { AiModel, AiProviderState, AiResult, AiContextEstimate, AiRunEvent, MutationGuardRequest, MutationPreview, WorkspaceToolReceipt, AiRunRequest, AiTextMessage, GitMessageRequest } from '../../src/shared/ai'
 import type { ChatStartRequest } from '../../src/shared/chatHistory'
 import type { ChatStore } from '../chat/chatStore'
 import { CredentialStore, type AccountData, type Profile } from './providers/chatgpt/credentials'
@@ -47,9 +56,14 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   let closing = false
   const runs = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; threadId: string; withdrawEmpty: boolean }>()
   const gitRuns = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; projectId: string }>()
+  const reviews=new Map<string,{owner:WebContents;proposalId:string;resolve:(approved:boolean)=>void}>()
+  const draftGuards=new Map<string,{owner:WebContents;resolve:(safe:boolean)=>void}>()
+  const mutatingProjects=new Set<string>()
   const pendingGit = new Set<Promise<unknown>>()
   const pendingStarts = new Set<Promise<AiTextMessage[]>>()
   const pendingRuns = new Set<Promise<void>>()
+  const rollbackTasks = new Set<Promise<unknown>>()
+  async function trackRollback<T>(work:()=>Promise<T>){const task=work();rollbackTasks.add(task);try{return await task}finally{rollbackTasks.delete(task)}}
   const active = () => data?.profiles.find(p => p.id === data?.activeId)
   async function load() { if (!data) { data = await store.load(); restoreCatalog() }; return data }
   const custom = () => data?.customProviders ?? []
@@ -295,9 +309,128 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const run = typeof id === 'string' ? gitRuns.get(id) : undefined
     if (run?.owner === event.sender) run.controller.abort()
   })
+  handle('decide-approval',async(event,runId,proposalId,decision)=>{
+    if(typeof runId!=='string'||typeof proposalId!=='string'||(decision!=='approved'&&decision!=='denied'))throw new Error('Invalid approval decision.')
+    const pending=reviews.get(runId)
+    if(!pending||pending.owner!==event.sender||pending.proposalId!==proposalId||runs.get(runId)?.controller.signal.aborted)throw new Error('This approval is no longer active.')
+    reviews.delete(runId);pending.resolve(decision==='approved')
+  })
+  handle('mutation-guard-reply',async(event,id,safe)=>{
+    if(typeof id!=='string'||typeof safe!=='boolean')throw new Error('Invalid editor guard reply.')
+    const pending=draftGuards.get(id)
+    if(pending?.owner!==event.sender)return
+    draftGuards.delete(id);pending.resolve(safe)
+  })
+  async function guardPaths(owner:WebContents,projectId:string,paths:string[],folder:boolean,signal:AbortSignal,batch=false){
+    if(!paths.length)return undefined
+    const check:MutationGuardRequest={id:randomUUID(),projectId,paths:[...new Set(paths)],folder,batch}
+    let stop:()=>void=()=>undefined,timer:ReturnType<typeof setTimeout>|undefined,granted=false
+    try{
+      const safe=await new Promise<boolean>((resolve,reject)=>{
+        stop=()=>reject(signal.reason);draftGuards.set(check.id,{owner,resolve})
+        signal.addEventListener('abort',stop,{once:true});timer=setTimeout(()=>resolve(false),3000)
+        if(signal.aborted){stop();return}
+        if(owner.isDestroyed()){resolve(false);return}
+        owner.send('tidecode:ai:mutation-guard',check)
+      })
+      if(!safe)throw new WorkspaceAccessError('Save or resolve pending editor changes before this operation.')
+      granted=true;return check.id
+    }finally{
+      clearTimeout(timer);signal.removeEventListener('abort',stop);draftGuards.delete(check.id)
+      if(!granted&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',check.id)
+    }
+  }
+  const otherLiveOwner=(session:RollbackSession)=>{
+    if(!session.ownerPid||session.ownerPid===process.pid)return false
+    try{process.kill(session.ownerPid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=='ESRCH'}
+  }
+  const publicRevert=(session:RollbackSession):import('../../src/shared/ai').RevertPreview=>({
+    id:session.id,threadId:session.threadId,turnId:session.turnId,tailId:session.tailId,projectId:session.projectId,
+    paths:session.changes.map(change=>change.path),state:session.state
+  })
+  const affectedPaths=(session:RollbackSession)=>[...new Set(session.changes.flatMap(change=>[change.path,...change.original.map(entry=>entry.path),...change.reverted.map(entry=>entry.path)]))]
+  async function runRollback(session:RollbackSession,redo:boolean,recover:boolean,owner?:WebContents){
+    if(otherLiveOwner(session))throw new WorkspaceAccessError('This revert is active in another TideCode process.')
+    if(mutatingProjects.has(session.projectId))throw new WorkspaceAccessError('Another project change is running. Retry after it finishes.')
+    mutatingProjects.add(session.projectId)
+    let guardId:string|undefined
+    try{
+      if(session.root&&path.relative(session.root,await rootForProject(session.projectId))!=='')throw new WorkspaceAccessError('The project location changed.')
+      if(owner)guardId=await guardPaths(owner,session.projectId,session.changes.map(change=>change.path),true,new AbortController().signal,true)
+      await executeRollback(session,redo,recover,(state,inflight)=>history.markRollback(session.id,state,inflight),target=>shell.trashItem(target),!!owner)
+      if(redo)await history.clearRollback(session.id)
+    }finally{
+      if(owner&&!owner.isDestroyed()){
+        if(guardId)owner.send('tidecode:ai:mutation-guard-release',guardId)
+        if(session.changes.length)owner.send('tidecode:ai:workspace-changed',session.projectId,affectedPaths(session))
+      }
+      mutatingProjects.delete(session.projectId)
+    }
+  }
+  // An interrupted or abandoned preview is redone on restart only when every
+  // path is in a verified state. Otherwise keep its journal for explicit retry.
+  const recovery=(async()=>{
+    for(const session of await history.reverts()){
+      if(otherLiveOwner(session))continue
+      try{await runRollback(session,true,true)}
+      catch{const current=(await history.reverts()).find(item=>item.id===session.id);if(current)await history.markRollback(current.id,'blocked',current.inflight)}
+    }
+  })().catch(()=>undefined)
+  handle('pending-reverts',async()=>{await recovery;return (await history.reverts()).map(publicRevert)})
+  handle('preview-revert',async(event,threadId,turnId,tailId)=>trackRollback(async()=>{
+    if(!validId(threadId)||!validId(turnId)||!validId(tailId))throw new Error('Invalid revert target.')
+    await recovery
+    const source=await history.rollbackSource(threadId,turnId,tailId)
+    if(mutatingProjects.has(source.projectId))throw new Error('Another project change is running.')
+    mutatingProjects.add(source.projectId)
+    let session:RollbackSession|undefined
+    let guardId:string|undefined
+    try{
+      const root=source.operations.length?await rootForProject(source.projectId):null
+      if(root&&source.roots.some(original=>path.relative(root,original)!==''))throw new Error('The project location changed since the original edits.')
+      const changes=root?await planRollback(root,source.operations):[]
+      guardId=await guardPaths(event.sender,source.projectId,changes.map(change=>change.path),true,new AbortController().signal,true)
+      const preparedSession:RollbackSession={id:randomUUID(),threadId,turnId,tailId,projectId:source.projectId,root,changes,state:'undoing',inflight:null,ownerPid:process.pid}
+      session=preparedSession
+      await history.createRollback(preparedSession)
+      try{
+        await executeRollback(preparedSession,false,false,(state,inflight)=>history.markRollback(preparedSession.id,state,inflight),target=>shell.trashItem(target))
+      }catch(error){
+        // Undo itself failed. Redo the known states, retaining the journal if
+        // recovery has an external conflict or an uncertain intermediate state.
+        const current=(await history.reverts()).find(item=>item.id===preparedSession.id)
+        if(current){
+          try{await executeRollback(current,true,true,(state,inflight)=>history.markRollback(current.id,state,inflight),target=>shell.trashItem(target));await history.clearRollback(current.id)}
+          catch{const latest=(await history.reverts()).find(item=>item.id===current.id);if(latest)await history.markRollback(latest.id,'blocked',latest.inflight)}
+        }
+        throw error
+      }
+      return publicRevert({...preparedSession,state:'preview'})
+    }finally{
+      if(!event.sender.isDestroyed()){
+        if(guardId)event.sender.send('tidecode:ai:mutation-guard-release',guardId)
+        if(session&&session.changes.length)event.sender.send('tidecode:ai:workspace-changed',source.projectId,affectedPaths(session))
+      }
+      mutatingProjects.delete(source.projectId)
+    }
+  }))
+  handle('redo-revert',async(event,id)=>trackRollback(async()=>{
+    if(!validId(id))throw new Error('Invalid revert session.')
+    await recovery
+    const session=(await history.reverts()).find(item=>item.id===id)
+    if(!session)return
+    if(otherLiveOwner(session))throw new Error('This revert is active in another TideCode process.')
+    try{await runRollback(session,true,session.state!=='preview',event.sender)}
+    catch(error){const current=(await history.reverts()).find(item=>item.id===id);if(current)await history.markRollback(current.id,'blocked',current.inflight);throw error}
+  }))
+  handle('read-tool-diff',async(_event,runId,receiptId,relative)=>{
+    if(!validId(runId)||!validId(receiptId)||typeof relative!=='string'||relative.length>4096)throw new Error('Invalid change reference.')
+    return history.readToolDiff(runId,receiptId,relative)
+  })
   handle('start', async (event, input) => {
     const start = input as ChatStartRequest
     if (!start || !validId(start.id) || !validId(start.threadId) || !validId(start.projectId) || !validId(start.profileId) || !validId(start.model) || typeof start.title !== 'string' || !start.title.trim() || start.title.length > 500 || typeof start.text !== 'string' || !start.text.trim() || start.text.length > 2_000_000 || (start.effort !== undefined && typeof start.effort !== 'string') || runs.has(start.id) || [...runs.values()].some(run => run.threadId === start.threadId)) throw new Error('Invalid chat request.')
+    if(start.approvalMode!==undefined&&!approvalModes.includes(start.approvalMode))throw new Error('Invalid approval mode.')
     // Reserve synchronously: a Stop click can arrive while SQLite is opening,
     // and must be seen even before the user's turn has reached disk.
     const owner = event.sender, controller = new AbortController()
@@ -314,7 +447,15 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const getConnection = () => resolveConnection(start.profileId, start.model, start.effort, true)
     let connectionBeforeReplacement: Awaited<ReturnType<typeof getConnection>> | undefined
     let canonicalText = start.text
+    const codeModeHistory: ModelMessage[] = []
     const prepare = (async () => {
+      await recovery
+      const pending=(await history.reverts()).find(item=>item.projectId===start.projectId)
+      if(pending){
+        if(!start.replace||pending.threadId!==start.threadId||pending.turnId!==start.replace.turnId||pending.tailId!==start.replace.expectedTailId||pending.state!=='preview')
+          throw new Error('Resolve the pending workspace revert before sending another message.')
+        if(pending.root)await verifyRollback(pending.root,pending.changes,true)
+      }
       const canonical = await absoluteMentionText(start, rootForProject)
       canonicalText = canonical.text
       // Check account/model access before committing destructive conversation
@@ -323,33 +464,54 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         connectionBeforeReplacement = await untilCancelled(getConnection(), controller.signal)
         controller.signal.throwIfAborted()
       }
-      return history.begin({ ...start, draft: canonical.draft }, start.replace || start.switchFromProfileId ? controller.signal : undefined, canonicalText)
+      if(!pending)return history.begin({...start,draft:canonical.draft},start.replace||start.switchFromProfileId?controller.signal:undefined,canonicalText,codeModeHistory)
+      if(mutatingProjects.has(start.projectId))throw new Error('Another project change is running.')
+      mutatingProjects.add(start.projectId)
+      let guardId:string|undefined
+      try{
+        guardId=await guardPaths(owner,start.projectId,pending.changes.map(change=>change.path),true,controller.signal)
+        if(pending.root){
+          if(path.relative(pending.root,await rootForProject(start.projectId))!=='')throw new Error('The project location changed.')
+          await verifyRollback(pending.root,pending.changes,true)
+        }
+        return await history.begin({...start,draft:canonical.draft},controller.signal,canonicalText,codeModeHistory)
+      }finally{
+        if(guardId&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',guardId)
+        mutatingProjects.delete(start.projectId)
+      }
     })()
     pendingStarts.add(prepare)
     let messages: AiTextMessage[]
     try { messages = await prepare }
     catch (error) { cleanup(); throw error }
     finally { pendingStarts.delete(prepare) }
-    const request: AiRunRequest = { id: start.id, profileId: start.profileId, model: start.model, effort: start.effort, messages }
+    const request: AiRunRequest = { id: start.id, profileId: start.profileId, model: start.model, effort: start.effort, messages, codeModeHistory }
     const deliver = (part: AiRunEvent) => { if (!owner.isDestroyed() && owner.mainFrame.url === url) owner.send('tidecode:ai:run-event', part) }
+    let contextEstimate: AiContextEstimate | undefined
+    let reasoningSegments:ReasoningSegment[]=[], receiptCount=0
     let text = '', reasoning = '', textAt: number | null = null, thinkingAt: number | null = null
     let timer: ReturnType<typeof setTimeout> | undefined, checkpoint = Promise.resolve(), checkpointFailed = false
     let withdrawal: { removed: boolean; threadRemoved: boolean } | undefined
     function save(terminal?: Extract<AiRunEvent,{ type: 'completed' | 'cancelled' | 'error' }>) {
-      const snapshot = { text, reasoning, textAt, thinkingAt }
+      if(terminal)reasoningSegments=advanceReasoning(reasoningSegments,terminal,reasoning.length,receiptCount,Date.now())
+      const snapshot = { text, reasoning, reasoningSegments, textAt, thinkingAt, contextEstimate }
       checkpoint = checkpoint.then(async () => {
         const result = await history.checkpoint(request.id,snapshot.text,snapshot.reasoning,snapshot.textAt,snapshot.thinkingAt,terminal,
-          !checkpointFailed && terminal?.type === 'cancelled' && run.withdrawEmpty && !start.replace && !snapshot.text)
+          !checkpointFailed && terminal?.type === 'cancelled' && run.withdrawEmpty && !start.replace && !snapshot.text, snapshot.contextEstimate,snapshot.reasoningSegments)
         if (result.removed) withdrawal = result
       }).catch(() => { checkpointFailed = true; controller.abort() })
       return checkpoint
     }
     function emit(part: AiRunEvent) {
-      if (part.type === 'text') { text += part.delta; textAt ??= Date.now() }
-      else if (part.type === 'reasoning') { reasoning += part.delta; thinkingAt ??= Date.now() }
-      else return
+      const at=Date.now()
+      reasoningSegments=advanceReasoning(reasoningSegments,part,reasoning.length,receiptCount,at)
+      if (part.type === 'text') { text += part.delta; textAt ??= at }
+      else if (part.type === 'reasoning') { reasoning += part.delta; thinkingAt ??= at }
+      else if (part.type === 'context') contextEstimate = part.estimate
+      else if (part.type === 'tool') receiptCount+=part.receipts.length
+      else if (part.type !== 'working' && part.type !== 'approval' && part.type !== 'approval-cleared') return
       if (!timer) timer = setTimeout(() => { timer = undefined; void save() }, 1000)
-      deliver(part)
+      deliver({...part,at})
     }
     const task = (async () => {
       let result: Extract<AiRunEvent,{ type: 'completed' | 'cancelled' | 'error' }>
@@ -358,9 +520,97 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         controller.signal.throwIfAborted()
         const connection = connectionBeforeReplacement ?? await untilCancelled(getConnection(), controller.signal)
         controller.signal.throwIfAborted()
-        const usage = connection.kind === 'custom'
-          ? await (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, request, controller.signal, emit)
-          : await (await import('./providers/chatgpt/client')).streamChat(connection.token, request, controller.signal, emit)
+        // Persist each outcome immediately, but publish concurrent outcomes as a
+        // single activity update. Sequential dispatches still flush individually.
+        let activeDispatches=0
+        let pendingReceipts:WorkspaceToolReceipt[]=[]
+        const flushReceipts=()=>{
+          if(activeDispatches||!pendingReceipts.length)return
+          const receipts=pendingReceipts;pendingReceipts=[]
+          emit({id:request.id,type:'tool',receipts})
+        }
+        const publishReceipt=(value:WorkspaceToolReceipt)=>{pendingReceipts.push(value);flushReceipts()}
+        const receipt=async(value:WorkspaceToolReceipt)=>{
+          await history.appendToolReceipt(request.id,value)
+          publishReceipt(value)
+        }
+        const ask=async(proposal:MutationPreview,signal:AbortSignal)=>{
+          signal.throwIfAborted()
+          if(reviews.has(request.id))throw new Error('Another approval is pending.')
+          let abort:()=>void=()=>undefined
+          try{
+            return await new Promise<boolean>((resolve,reject)=>{
+              abort=()=>reject(signal.reason)
+              reviews.set(request.id,{owner,proposalId:proposal.id,resolve})
+              signal.addEventListener('abort',abort,{once:true})
+              if(signal.aborted){abort();return}
+              emit({id:request.id,type:'approval',proposal})
+            })
+          }finally{
+            signal.removeEventListener('abort',abort);reviews.delete(request.id)
+            emit({id:request.id,type:'approval-cleared',proposalId:proposal.id})
+          }
+        }
+        const checkDraft=(prepared:PreparedMutation,signal:AbortSignal)=>guardPaths(owner,start.projectId,
+          [prepared.preview.path,...prepared.preview.files.map(file=>file.path)],!!prepared.preview.folder,signal)
+        const apply=async(prepared:PreparedMutation,signal:AbortSignal)=>{
+          signal.throwIfAborted()
+          if(mutatingProjects.has(start.projectId))throw new WorkspaceAccessError('Another project change is running. Retry after it finishes.')
+          mutatingProjects.add(start.projectId)
+          let guardId:string|undefined
+          try{
+            if(path.relative(prepared.root,await rootForProject(start.projectId))!=='')throw new WorkspaceAccessError('The project location changed.')
+            if(await history.hasProjectRevert(start.projectId))throw new WorkspaceAccessError('Resolve the pending workspace revert before modifying files.')
+            guardId=await checkDraft(prepared,signal)
+            signal.throwIfAborted()
+            const success=appliedReceipt(prepared.preview)
+            const original=await captureSnapshot(prepared.root,prepared.preview.path,signal)
+            if(prepared.preview.kind!=='delete' && snapshotHash(original)!==prepared.beforeHash)throw new WorkspaceAccessError('The file changed since preparation.')
+            await history.beginMutation(request.id,prepared.root,prepared.preview,prepared.beforeHash,prepared.afterHash,success,original)
+            let applied:Awaited<ReturnType<PreparedMutation['apply']>>
+            let after:Awaited<ReturnType<typeof captureSnapshot>>
+            try{
+              applied=await prepared.apply(signal)
+              after=await captureSnapshot(prepared.root,prepared.preview.path)
+              if(snapshotHash(after)!==prepared.afterHash)throw new WorkspaceAccessError('Post-operation bytes could not be confirmed.')
+
+            }catch(error){
+              let detail=workspaceErrorMessage(error,'The operation could not be completed. Inspect the target before retrying.')
+              let state:'unchanged'|'uncertain'='uncertain'
+              if(prepared.preview.kind!=='delete'){
+                try{
+                  const current=createHash('sha256').update((await readProjectBytes(prepared.root,prepared.preview.path)).bytes).digest('hex')
+                  if(current===prepared.beforeHash)state='unchanged'
+                  else if(current===prepared.afterHash)detail+=' The current bytes match the proposal; verify the file before retrying.'
+                }catch(readError){if((readError as NodeJS.ErrnoException)?.code==='ENOENT'&&prepared.beforeHash===null)state='unchanged'}
+              }
+              const failure:WorkspaceToolReceipt={id:prepared.preview.id,kind:'error',label:'Change not confirmed: '+prepared.preview.path,message:detail}
+              await history.finishMutation(request.id,prepared.preview.id,state,failure)
+              publishReceipt(failure)
+              if(signal.aborted)throw signal.reason
+              return {status:'error',code:'MUTATION_NOT_CONFIRMED',message:detail}
+            }
+            // Once publication has succeeded, save the real receipt even if Stop
+            // arrived meanwhile. The worker has no authority to undo it.
+            await history.finishMutation(request.id,prepared.preview.id,applied.changed?'applied':'unchanged',applied.changed?success:undefined,after)
+            if(applied.changed){
+              publishReceipt(success)
+              if(!owner.isDestroyed())owner.send('tidecode:ai:workspace-changed',start.projectId,[prepared.preview.path,...prepared.preview.files.map(file=>file.path)])
+            }
+            return {status:applied.changed?'applied':'unchanged',path:prepared.preview.path,revision:applied.revision}
+          }finally{if(guardId&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',guardId);mutatingProjects.delete(start.projectId)}
+        }
+        const registry=createWorkspaceRegistry(()=>rootForProject(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)})
+        const dispatch:typeof registry.dispatch=async(...args)=>{
+          activeDispatches++
+          try{return await registry.dispatch(...args)}
+          finally{activeDispatches--;flushReceipts()}
+        }
+        const usage = await runCodeMode(request, connection.context, connection.kind === 'custom', controller.signal, emit, dispatch,
+          async (stepRequest, signal, deliverStep, step) => connection.kind === 'custom'
+            ? (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, stepRequest, signal, deliverStep, fetch, step)
+            : (await import('./providers/chatgpt/client')).streamChat(connection.token, stepRequest, signal, deliverStep, fetch, step),
+          providerMessages => history.saveProviderHistory(request.id, request.profileId, providerMessages),registry.runtime)
         result = { id: request.id, type: 'completed', usage }
       } catch (error) {
         result = controller.signal.aborted ? { id: request.id, type: 'cancelled' } : { id: request.id, type: 'error', message: safeError(error) }
@@ -383,5 +633,5 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     run.withdrawEmpty = withdrawEmpty !== false
     run.controller.abort()
   })
-  return async () => { closing = true; for (const refresh of customRefreshes.values()) refresh.controller.abort(); pendingSignIn?.abort(); stopRuns(); await serial; await Promise.allSettled([...pendingStarts]); await Promise.allSettled([...pendingRuns]); await Promise.allSettled([...pendingGit]) }
+  return async () => { closing = true; for (const refresh of customRefreshes.values()) refresh.controller.abort(); pendingSignIn?.abort(); stopRuns(); await serial; await Promise.allSettled([...pendingStarts]); await Promise.allSettled([...pendingRuns]); await Promise.allSettled([...pendingGit]); await recovery; await Promise.allSettled([...rollbackTasks]) }
 }

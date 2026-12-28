@@ -11,6 +11,8 @@
 .addedCount, .removedCount { flex: none; font-variant-numeric: tabular-nums; }
 .addedCount { color: var(--ss-green); }
 .removedCount { color: var(--ss-red); }
+/* Activity chrome is not conversation text. Keep expanded results selectable. */
+.trigger, .waiting, [data-activity-kind="change"] > .toolName { user-select: none; }
 .trigger:hover, .trigger:focus-visible { color: var(--ss-text); }
 .trigger:focus-visible { outline: 1px solid var(--ss-focus); outline-offset: 3px; }
 .trigger svg { flex: none; transition: rotate 140ms ease; }

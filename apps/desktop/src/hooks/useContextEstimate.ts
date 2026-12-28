@@ -3,18 +3,18 @@ import type { AiTextMessage } from '../shared/ai'
 import type { ChatMessage } from '../components/chat/ChatMessages'
 import { chatContextMessages, type ContextEstimate } from '../shared/chatContext'
 
-type Job = { key: string; messages: AiTextMessage[] }
+type Job = { key: string; messages: AiTextMessage[]; custom: boolean }
 const empty: readonly ChatMessage[] = []
 
 export function useContextEstimate(conversationId: string | undefined, model: string, messages: readonly ChatMessage[] = empty, rawModel = model): ContextEstimate {
   const latest = messages.at(-1)
-  const usage = latest?.live?.status === 'completed' && latest.live.model === rawModel ? latest.live.usage : undefined
-  const measured = usage ? usage.inputTokens + usage.outputTokens : undefined
+  const measured = latest?.live?.status === 'running' || latest?.live?.model === rawModel ? latest?.live?.contextEstimate : undefined
+  const custom = !!rawModel && model !== rawModel
   const key = `${conversationId ?? ''}:${model}:${latest?.live?.id ?? messages.length}`
   const context = useMemo(() => chatContextMessages(messages), [messages])
   const desired = useRef<Job | undefined>(undefined)
   const schedule = useRef<(() => void) | undefined>(undefined)
-  const [estimated, setEstimated] = useState<{ key: string; used: number }>()
+  const [estimated, setEstimated] = useState<{ key: string; used: number; system: number }>()
   const enabled = Boolean(model)
 
   // One lazy, session-local worker; no network calls, and at most one job in flight.
@@ -38,7 +38,7 @@ export function useContextEstimate(conversationId: string | undefined, model: st
       timer = window.setTimeout(flush, delay)
     }
     schedule.current = queue
-    worker.onmessage = (event: MessageEvent<{ key: string; used: number }>) => {
+    worker.onmessage = (event: MessageEvent<{ key: string; used: number; system: number }>) => {
       busy = false
       if (desired.current?.key === event.data.key) setEstimated(event.data)
       queue()
@@ -49,11 +49,13 @@ export function useContextEstimate(conversationId: string | undefined, model: st
   }, [enabled])
 
   useEffect(() => {
-    desired.current = enabled && measured === undefined && context.length ? { key, messages: context } : undefined
+    desired.current = enabled && measured === undefined ? { key, messages: context, custom } : undefined
     schedule.current?.()
-  }, [enabled, key, context, measured])
+  }, [enabled, key, context, measured, custom])
 
-  // In the current conversation-only request, the provider total (including its framing and reasoning) belongs to the conversation. System is zero because no TideCode instructions are sent.
-  const conversationTokens = measured ?? (context.length === 0 ? 0 : estimated?.key === key ? estimated.used : undefined)
-  return { usedTokens: conversationTokens, conversationTokens, systemTokens: 0 }
+  if (measured) return measured
+  const local = estimated?.key === key ? estimated : undefined
+  const conversationTokens = local?.used ?? (context.length === 0 ? 0 : undefined)
+  const systemTokens = local?.system ?? 0
+  return { usedTokens: conversationTokens === undefined ? undefined : conversationTokens + systemTokens, conversationTokens, systemTokens }
 }

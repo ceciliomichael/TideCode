@@ -4,7 +4,7 @@ import { Markdown } from '../ui/components/markdown/Markdown'
 import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import type { ApprovalDecision } from './ChatApproval'
-import type { ApprovalMode } from '../../shared/ai'
+import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../shared/ai'
 import { ChatToolResult, deletedFileDiff, type ToolResult } from './ChatToolResult'
 import { ChatDiffTabHost } from './ChatDiffTab'
 import styles from './ChatActivity.module.css'
@@ -23,7 +23,7 @@ export interface MockActivity {
 }
 
 function Disclosure({ label, active = false, kind, rejected = false, children }: {
-  label: string; active?: boolean; kind?: 'work' | 'change'; rejected?: boolean; children: ReactNode
+  label: string; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery'; rejected?: boolean; children: ReactNode
 }) {
   const [choice, setChoice] = useState<{ open: boolean; active: boolean }>()
   const open = choice?.active === active ? choice.open : active
@@ -68,20 +68,80 @@ function WaitingSplash() {
   return <p className={styles.waiting} role="status" aria-label="Assistant is working">{splashMessages[index]}</p>
 }
 
-export function LiveChatActivity({ reasoning, running, hasText, startedAt, reasoningStartedAt, firstTextAt, finishedAt }: {
-  reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number
+function LiveMutationReceipt({receipt,runId}:{receipt:Extract<WorkspaceToolReceipt,{kind:'mutation'}>;runId:string}){
+  const openDiff=useContext(ChatDiffTabHost)
+  const [error,setError]=useState<string>()
+  const [busy,setBusy]=useState(false)
+  async function inspect(relative:string){
+    if(!openDiff||busy)return
+    setBusy(true);setError(undefined)
+    try{
+      const result=await window.tidecodeAi?.readToolDiff(runId,receipt.id,relative)
+      if(!result?.ok){setError(result&&!result.ok?result.message:'Saved diff is unavailable.');return}
+      openDiff(runId+':'+receipt.id+':'+relative,result.value)
+    }catch{setError('Saved diff could not be opened.')}finally{setBusy(false)}
+  }
+  const count=(added:number,removed:number)=><><span className={styles.addedCount}>+{added}</span><span className={styles.removedCount}>-{removed}</span></>
+  if(receipt.folder)return <Disclosure label={receipt.label} kind="change">
+    <ul className={styles.directoryListing} aria-label="Deleted files">{receipt.files.map(file=><li key={file.path}>
+      {openDiff&&!file.binary?<button className={styles.trigger} type="button" data-deleted-file-diff disabled={busy} onClick={()=>void inspect(file.path)}>
+        <span className={styles.toolName}>{file.path}</span><span className={styles.removedCount}>-{file.removedLines}</span>
+      </button>:<span>{file.path}</span>}
+    </li>)}</ul>
+    {error&&<p role="alert">{error}</p>}
+  </Disclosure>
+  const file=receipt.files[0]
+  return <div data-activity-kind="change">
+    {openDiff&&file&&!file.binary?<button type="button" className={styles.trigger} data-chat-diff-action disabled={busy} onClick={()=>void inspect(file.path)}>
+      <span className={styles.toolName}>{receipt.label}</span>{count(receipt.addedLines,receipt.removedLines)}
+    </button>:<span className={styles.toolName}>{receipt.label}{file&&!file.binary&&count(receipt.addedLines,receipt.removedLines)}</span>}
+    {error&&<p role="alert">{error}</p>}
+  </div>
+}
+
+export function LiveChatActivity({ id, reasoning, running, hasText, startedAt, reasoningStartedAt, firstTextAt, finishedAt, toolReceipts = [], activityPhase, pendingApproval, reasoningSegments }: {
+  id:string; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]
 }) {
-  if (!reasoning.trim() && (!running || hasText)) return null
-  const thinking = running && !hasText
-  const thoughtEnd = firstTextAt ?? finishedAt
-  const label = thinking ? 'Thinking' : thoughtEnd !== undefined && reasoningStartedAt !== undefined ? 'Thought for ' + formatWorkDuration(thoughtEnd - reasoningStartedAt) : 'Thought'
+  const phase = activityPhase ?? (hasText ? 'text' : reasoning.trim() ? 'reasoning' : 'waiting')
+  const waiting = running && phase === 'waiting' && !pendingApproval
+  const thinking = running && phase === 'reasoning'
+  if (!toolReceipts.length && !reasoning.trim() && !waiting) return null
+  // New runs retain exact segment offsets and the receipt position. Legacy
+  // histories only have one combined reasoning string; display it honestly.
+  const segments = reasoningSegments ?? (reasoning.trim() ? [{
+    start: 0, end: reasoning.length, receiptIndex:0, startedAt:reasoningStartedAt??startedAt,
+    finishedAt:firstTextAt??finishedAt
+  }] : [])
+  const byReceipt = new Map<number, {segment:typeof segments[number];index:number}[]>()
+  segments.forEach((segment,index)=>{
+    if(!reasoning.slice(segment.start,segment.end).trim())return
+    const slot=Math.max(0,Math.min(toolReceipts.length,segment.receiptIndex))
+    const list=byReceipt.get(slot)??[];list.push({segment,index});byReceipt.set(slot,list)
+  })
+  const activityRows:ReactNode[]=[]
+  for(let position=0;position<=toolReceipts.length;position++){
+    for(const {segment,index} of byReceipt.get(position)??[]){
+      const active=thinking&&segment.finishedAt===undefined&&index===segments.length-1
+      const end=segment.finishedAt??(!running?finishedAt:undefined)
+      const label=active?'Thinking':end!==undefined?'Thought for '+formatWorkDuration(end-segment.startedAt):'Thought'
+      activityRows.push(<Disclosure key={'reasoning:'+index} label={label} active={active} kind="reasoning">
+        <ReasoningMarkdown content={reasoning.slice(segment.start,segment.end)} />
+      </Disclosure>)
+    }
+    const receipt=toolReceipts[position]
+    if(!receipt)continue
+    activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':undefined}
+      label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.label}>
+      {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt}/>}
+      {receipt.limited&&<div className={styles.result}><p>Limited result</p></div>}
+    </Disclosure>)
+  }
   const steps = <div className={styles.workBody} data-worked-steps>
-    {reasoning.trim() ? <Disclosure label={label} active={thinking}>
-      <ReasoningMarkdown content={reasoning} />
-    </Disclosure> : <WaitingSplash />}
+    {activityRows}
+    {waiting && <WaitingSplash />}
   </div>
   return <div className={styles.activity} aria-label="Agent activity">
-    {running || reasoningStartedAt === undefined || finishedAt === undefined ? steps :
+    {running || finishedAt === undefined || (!toolReceipts.length && reasoningStartedAt === undefined) ? steps :
       <Disclosure label={'Worked for ' + formatWorkDuration(finishedAt - startedAt)} kind="work">{steps}</Disclosure>}
   </div>
 }

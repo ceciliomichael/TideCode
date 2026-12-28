@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AiRunEvent } from '../shared/ai'
+import type { AiRunEvent, ApprovalMode } from '../shared/ai'
 import type { ChatStartRequest, ChatThreadPatch } from '../shared/chatHistory'
+import { advanceReasoning } from '../shared/reasoningTimeline'
 import { blankComposer, type ComposerDraft } from '../shared/composerMentions'
 import { restoreEditorChatDecks, useEditorChatTabs } from './useEditorChatTabs'
 import type { EditorChatTabSnapshot } from '../shared/workspaceState'
@@ -33,7 +34,7 @@ interface TurnInFlight {
 }
 
 const emptyChatTabs: EditorChatTabSnapshot[] = []
-export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void) {
+export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void, approvalMode:ApprovalMode='Manual') {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const history = window.tidecodeChatHistory
   const [historyReady, setHistoryReady] = useState(!history)
@@ -306,14 +307,20 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       finish(event.id, run, 'withdrawn')
       return
     }
-    const now = Date.now()
+    const now = event.at ?? Date.now()
     setConversations(previous => previous.map(conversation => conversation.id !== run.threadId ? conversation : ({ ...conversation, messages: conversation.messages.map(message => {
       if (message.live?.id !== event.id) return message
-      if (event.type === 'text') return { ...message, text: message.text + event.delta, live: { ...message.live, firstTextAt: message.live.firstTextAt ?? now } }
-      if (event.type === 'reasoning') return { ...message, live: { ...message.live, reasoning: message.live.reasoning + event.delta, reasoningStartedAt: message.live.reasoningStartedAt ?? now } }
-      return { ...message, live: { ...message.live, status: event.type, finishedAt: now, error: event.type === 'error' ? event.message : undefined, usage: event.type === 'completed' ? event.usage : undefined } }
+      const reasoningSegments=advanceReasoning(message.live.reasoningSegments??[],event,message.live.reasoning.length,message.live.toolReceipts?.length??0,now)
+      if (event.type === 'text') return { ...message, text: message.text + event.delta, live: { ...message.live, firstTextAt: message.live.firstTextAt ?? now, reasoningSegments, activityPhase: event.delta.trim() ? 'text' : message.live.activityPhase } }
+      if (event.type === 'reasoning') return { ...message, live: { ...message.live, reasoning: message.live.reasoning + event.delta, reasoningStartedAt: message.live.reasoningStartedAt ?? now, reasoningSegments, activityPhase: event.delta.trim() ? 'reasoning' : message.live.activityPhase } }
+      if (event.type === 'working') return { ...message, live: { ...message.live, reasoningSegments, activityPhase: 'waiting' } }
+      if (event.type === 'context') return { ...message, live: { ...message.live, contextEstimate: event.estimate } }
+      if(event.type==='approval')return {...message,live:{...message.live,pendingApproval:event.proposal}}
+      if(event.type==='approval-cleared')return {...message,live:{...message.live,pendingApproval:message.live.pendingApproval?.id===event.proposalId?undefined:message.live.pendingApproval}}
+      if (event.type === 'tool') return { ...message, live: { ...message.live, reasoningSegments, activityPhase: 'waiting', toolReceipts: [...(message.live.toolReceipts ?? []), ...event.receipts] } }
+      return { ...message, live: { ...message.live, status: event.type, reasoningSegments, pendingApproval:undefined, finishedAt: now, error: event.type === 'error' ? event.message : undefined, usage: event.type === 'completed' ? event.usage : undefined } }
     }) })))
-    if (event.type !== 'text' && event.type !== 'reasoning') finish(event.id, run, event.type)
+    if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'working' && event.type !== 'context' && event.type !== 'tool' && event.type !== 'approval' && event.type !== 'approval-cleared') finish(event.id, run, event.type)
   }
   const deliver = useRef(applyEvent)
   const restoreCurrent = useRef(restore)
@@ -337,7 +344,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     const run: TurnInFlight = { threadId: id, projectId: currentProjectId, draftKey, draft, title: draftTitle, newThread: !active, editor: editorView, waiting: [], buffered: replace ? [] : undefined }
     const pair = (canonical: string): ChatMessage[] => [
       { role: 'user', turnId: runId, text: canonical, draft },
-      { role: 'assistant', text: '', live: { id: runId, status: 'running', reasoning: '', model, startedAt: now } },
+      { role: 'assistant', text: '', live: { id: runId, status: 'running', reasoning: '', reasoningSegments: [], activityPhase: 'waiting', model, startedAt: now } },
     ]
     accessed.current.set(id, now)
     activeRuns.current.set(id, runId)
@@ -357,7 +364,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       finish(runId, run, 'error'); setHistoryError(message)
       return false
     }
-    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: currentProjectId, title, text, draft, replace, switchFromProfileId }).then(result => {
+    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: currentProjectId, title, text, draft, replace, switchFromProfileId,approvalMode }).then(result => {
       if (!result.ok) return fail(result.message)
       const canonical = result.value.text
       if (switchFromProfileId) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, providerProfileId: profileId } : thread))
@@ -445,5 +452,8 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     cancelActive: () => { if (activeId) void cancelThread(activeId, true) }, cancelThread, focusComposer,
 
     decideMockAction,
+    decideRealApproval:(id:string,proposalId:string,decision:ApprovalDecision)=>{
+      void window.tidecodeAi?.decideApproval(id,proposalId,decision).then(result=>{if(!result.ok)setHistoryError(result.message)}).catch(()=>setHistoryError('Approval could not be submitted.'))
+    },
   }
 }

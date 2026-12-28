@@ -9,20 +9,22 @@ import styles from './ChatActivity.module.css'
 export interface ChatApprovalHandle { collapse: () => void }
 export interface ChatApprovalPresentation { seen: boolean; open: boolean }
 export type ApprovalDecision = 'approved' | 'denied'
-export type ApprovalChange = { kind: 'edit' | 'create' | 'delete'; path: string; folder?: boolean; onInspect?: () => void }
+export type ApprovalChange = { kind: 'edit' | 'create' | 'delete' | 'inspect'; path: string; folder?: boolean; summary?:string; onInspect?: () => void }
 const changeStatuses = {
   edit: { letter: 'M', label: 'Modified' },
   create: { letter: 'A', label: 'Added' },
   delete: { letter: 'D', label: 'Deleted' },
+  inspect:{letter:'R',label:'Inspection'},
 } as const
 
-export function ChatApprovalDock({ ref, changes, onDecision, composerMenuOpen, presentation, initialOpen = false }: {
+export function ChatApprovalDock({ ref, changes, onDecision, composerMenuOpen, presentation, initialOpen = false, real=false }: {
   ref?: Ref<ChatApprovalHandle>
   changes: ApprovalChange[]
   onDecision: (decision: ApprovalDecision) => void
   composerMenuOpen: boolean
   presentation?: ChatApprovalPresentation
   initialOpen?: boolean
+  real?:boolean
 }) {
   const [open, setOpen] = useState(() => !composerMenuOpen && (presentation?.seen ? presentation.open : initialOpen))
   const autoPending = useRef(!presentation?.seen && !initialOpen && !composerMenuOpen)
@@ -119,22 +121,23 @@ export function ChatApprovalDock({ ref, changes, onDecision, composerMenuOpen, p
       {open && <Badge tone="warning" className={styles.approvalCount} aria-hidden="true">{changes.length}</Badge>}
     </Button>
     <div id={panel} ref={detailClip} inert={!open} className={styles.approvalDetails}>
-      <ChatApproval changes={changes} onDecision={onDecision} />
+      <ChatApproval changes={changes} onDecision={onDecision} real={real} />
     </div>
   </div>
 }
 
-function ChatApproval({ changes, onDecision }: {
+function ChatApproval({ changes, onDecision, real }: {
   changes: ApprovalChange[]
   onDecision: (decision: ApprovalDecision) => void
+  real:boolean
 }) {
-  return <section className={styles.approval} aria-label="Mock approval request">
-    <ul className={styles.approvalChanges}>{changes.map(({ kind, path, folder, onInspect }) => {
+  return <section className={styles.approval} aria-label={real?'Approval request':'Mock approval request'}>
+    <ul className={styles.approvalChanges}>{changes.map(({ kind, path, folder, onInspect,summary }) => {
       const status = changeStatuses[kind]
       const filename = path.replace(/\/$/, '').split('/').at(-1) ?? path
       const contents = <>
         {folder ? <Folder size={14} aria-hidden="true" /> : <WorkspaceFileIcon filename={filename} />}
-        <span className={styles.approvalPath}>{path}{folder && !path.endsWith('/') ? '/' : ''}</span>
+        <span className={styles.approvalPath}>{summary??path}{folder && !path.endsWith('/') ? '/' : ''}</span>
         <span className={styles.approvalStatus} data-status={status.letter} role="img" aria-label={status.label}>{status.letter}</span>
       </>
       return <li key={kind + path} data-change={kind} className={onInspect ? styles.approvalInteractive : styles.approvalRow}>

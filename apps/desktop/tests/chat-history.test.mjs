@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -191,4 +193,103 @@ test('provider transfer is explicit, atomic and preserves conversation history',
     await store.begin({...request('another'),profileId:'account-2'})
     assert.equal((await store.read('thread-1')).length,6)
   } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
+})
+
+
+test('Code Mode receipts and matched provider history survive restart, branching and provider switch', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-code-history-'))
+  let store=new ChatStore(home)
+  try {
+    const initial=request('code-source')
+    await store.begin(initial)
+    const receipt={id:'read-1',kind:'read',label:'Read theme.ts',path:'theme.ts',startLine:1,endLine:1,text:'const theme = "blue";'}
+    const trace=[{role:'assistant',content:[{type:'tool-call',toolCallId:'call-1',toolName:'exec',input:{code:'return await tools.read({path:"theme.ts"})'}}]},
+      {role:'tool',content:[{type:'tool-result',toolCallId:'call-1',toolName:'exec',output:{type:'text',value:'blue'}}]},
+      {role:'assistant',content:[{type:'text',text:'Blue.'}]}]
+    await store.appendToolReceipt(initial.id,receipt)
+    await store.saveProviderHistory(initial.id,initial.profileId,trace)
+    await store.checkpoint(initial.id,'Blue.','',3,null,{id:initial.id,type:'completed'},false,{usedTokens:300,conversationTokens:100,systemTokens:200})
+    await store.close();store=new ChatStore(home)
+    assert.deepEqual((await store.read(initial.threadId))[1].live.toolReceipts,[receipt])
+    const branch=await store.branch(initial.threadId,initial.id)
+    const context=[]
+    await store.begin({...request('branch-code',branch.id),text:'Continue'},undefined,undefined,context)
+    assert.deepEqual(context,[{role:'user',content:'Hello'},...trace,{role:'user',content:'Continue'}])
+    await store.checkpoint('branch-code','Follow-up','',4,null,{id:'branch-code',type:'completed'})
+    const transferred=[]
+    await store.begin({...request('switch-code',branch.id),profileId:'other',switchFromProfileId:initial.profileId,text:'Continue elsewhere'},undefined,undefined,transferred)
+    assert.ok(transferred.some(message=>message.role==='tool' && message.content[0].toolCallId==='call-1'))
+    assert.deepEqual((await store.read(initial.threadId))[1].live.toolReceipts,[receipt])
+  } finally {await store.close();await rm(home,{recursive:true,force:true})}
+})
+
+
+test('mutation journal persists historical diff, branch copies it, and early Stop cannot withdraw applied work', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-mutation-history-'))
+  const store=new ChatStore(home)
+  try{
+    const run=request('mutation-source')
+    await store.begin(run)
+    const diff={filename:'file.ts',oldContent:'one',newContent:'two',status:'modified'}
+    const file={path:'file.ts',addedLines:1,removedLines:1}
+    const preview={id:'operation-1',kind:'edit',path:'file.ts',summary:'Edit file.ts',files:[file],diffs:[diff]}
+    const receipt={id:preview.id,kind:'mutation',label:'Edited file.ts',action:'edit',path:'file.ts',files:[file],addedLines:1,removedLines:1}
+    await store.beginMutation(run.id,home,preview,'old','new',receipt)
+    await store.finishMutation(run.id,preview.id,'applied',receipt)
+    assert.deepEqual(await store.readToolDiff(run.id,preview.id,'file.ts'),diff)
+    const stopped=await store.checkpoint(run.id,'','',null,null,{id:run.id,type:'cancelled'},true)
+    assert.equal(stopped.removed,false)
+    const context=[]
+    await store.begin({...request('after-mutation'),text:'Continue'},undefined,undefined,context)
+    assert.ok(context.some(message=>message.role==='assistant'&&String(message.content).includes('do not replay')))
+    await store.checkpoint('after-mutation','Done.','',1,null,{id:'after-mutation',type:'completed'})
+    const branch=await store.branch(run.threadId,'after-mutation')
+    const copied=await store.read(branch.id)
+    assert.deepEqual(await store.readToolDiff(copied[1].live.id,preview.id,'file.ts'),diff)
+    // A read-only receipt does not prevent recovering an early-stopped draft.
+    await store.begin(request('read-only','read-thread'))
+    await store.appendToolReceipt('read-only',{id:'read-receipt',kind:'read',label:'Read file.ts',path:'file.ts',text:'two',startLine:1,endLine:1})
+    assert.equal((await store.checkpoint('read-only','','',null,null,{id:'read-only',type:'cancelled'},true)).removed,true)
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
+})
+
+test('abrupt mutation interruption reconciles disk bytes and never replays a saved operation', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-mutation-recovery-'))
+  const project=path.join(home,'project');await mkdir(project)
+  const file=path.join(project,'file.txt');await writeFile(file,'before')
+  const hash=value=>createHash('sha256').update(value).digest('hex')
+  const preview={id:'interrupted',kind:'edit',path:'file.txt',summary:'Edit file.txt',files:[{path:'file.txt',addedLines:1,removedLines:1}],diffs:[{filename:'file.txt',oldContent:'before',newContent:'after',status:'modified'}]}
+  const receipt={id:'interrupted',kind:'mutation',label:'Edited file.txt',action:'edit',path:'file.txt',files:preview.files,addedLines:1,removedLines:1}
+  const moduleUrl=pathToFileURL(path.resolve('electron/chat/chatStore.ts')).href
+  const source='import {ChatStore} from '+JSON.stringify(moduleUrl)+'; import {writeFile} from "node:fs/promises"; const s=new ChatStore('+JSON.stringify(home)+');await s.begin('+JSON.stringify(request('interrupted-run'))+');await s.beginMutation("interrupted-run",'+JSON.stringify(project)+','+JSON.stringify(preview)+','+JSON.stringify(hash('before'))+','+JSON.stringify(hash('after'))+','+JSON.stringify(receipt)+');await writeFile('+JSON.stringify(file)+',"after");process.exit(0)'
+  const child=spawnSync(process.execPath,['--input-type=module','-e',source],{encoding:'utf8'})
+  assert.equal(child.status,0,child.stderr)
+  const store=new ChatStore(home,async()=>project)
+  try{
+    const messages=await store.read('thread-1')
+    assert.equal(messages[1].live.status,'cancelled')
+    assert.match(messages[1].live.toolReceipts[0].message,/matches the proposed bytes/)
+    assert.equal(await readFile(file,'utf8'),'after')
+    await assert.rejects(store.readToolDiff('interrupted-run','interrupted','file.txt'),/not available/)
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
+})
+
+
+test('distinct reasoning spans and discovery receipts retain chronology after reopen and branch', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-reasoning-spans-'))
+  let store=new ChatStore(home)
+  try {
+    await store.begin(request('spans'))
+    await store.appendToolReceipt('spans',{id:'discovery',kind:'discovery',label:'Listed tools',entries:[{name:'read',description:'Read files'}]})
+    const reasoning='First thoughtSecond thought'
+    const spans=[{start:0,end:13,receiptIndex:0,startedAt:1,finishedAt:2},{start:13,end:27,receiptIndex:1,startedAt:3,finishedAt:4}]
+    await store.checkpoint('spans','Answer',reasoning,5,1,{id:'spans',type:'completed'},false,undefined,spans)
+    await store.close();store=new ChatStore(home)
+    const restored=(await store.read('thread-1'))[1].live
+    assert.deepEqual(restored.reasoningSegments,spans)
+    assert.deepEqual(restored.reasoningSegments.map(span=>restored.reasoning.slice(span.start,span.end)),['First thought','Second thought'])
+    assert.equal(restored.toolReceipts[0].kind,'discovery')
+    const branch=await store.branch('thread-1','spans')
+    assert.deepEqual((await store.read(branch.id))[1].live.reasoningSegments,spans)
+  } finally { await store.close();await rm(home,{recursive:true,force:true}) }
 })

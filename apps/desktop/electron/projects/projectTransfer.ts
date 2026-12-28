@@ -49,6 +49,15 @@ export async function captureProjectFolder(root: string, relative: unknown): Pro
   return { parts, info }
 }
 
+/** Verify the captured entry again immediately before a batch operation. */
+export async function inspectCapturedEntry(root: string, source: CapturedFile) {
+  if (source.info.isFile()) return verifyCaptured(root, source)
+  const current = await inspectProjectTarget(root, source.parts)
+  if (!source.parts.length || !current.info.isDirectory() || !sameEntry(source.info, current.info) ||
+      source.info.mtimeMs !== current.info.mtimeMs || source.info.ctimeMs !== current.info.ctimeMs) throw changedEntry()
+  return current
+}
+
 export function folderRenameDestination(source: CapturedFile, basename: unknown) {
   if (!source.parts.length || !source.info.isDirectory() || typeof basename !== 'string' || basename.length > 255) {
     throw new WorkspaceAccessError('Enter a valid folder name.')
@@ -62,7 +71,7 @@ export function folderRenameDestination(source: CapturedFile, basename: unknown)
   return [...source.parts.slice(0, -1), name].join('/')
 }
 
-async function moveDirectoryWithoutReplacing(from: string, to: string) {
+export async function moveDirectoryWithoutReplacing(from: string, to: string) {
   const windows = process.env.SystemRoot
   if (process.platform !== 'win32' || !windows || !path.win32.isAbsolute(windows)) {
     throw new WorkspaceAccessError('This operation is only available on Windows.')
@@ -119,7 +128,7 @@ async function inspectDroppedPath(source: string) {
   return info
 }
 
-export async function importDroppedEntries(root: string, directory: unknown, input: unknown) {
+export async function importDroppedEntries(root: string, directory: unknown, input: unknown, expected?: CapturedFile) {
   if (!Array.isArray(input) || input.length === 0 || input.length > 128 ||
       !input.every(source => typeof source === 'string' && source.length <= 4096 && path.isAbsolute(source))) {
     throw new WorkspaceAccessError('Drop up to 128 items from Windows File Explorer.')
@@ -132,6 +141,10 @@ export async function importDroppedEntries(root: string, directory: unknown, inp
   for (const source of new Set<string>(input.map(source => path.normalize(source)))) {
     try {
       const info = await inspectDroppedPath(source)
+      if (expected) {
+        const captured=await inspectCapturedEntry(root,expected)
+        if (path.relative(captured.target,source)) throw changedSource()
+      }
       const basename = path.basename(source)
       if (parseProjectReference(basename).length !== 1) throw new WorkspaceAccessError('The dropped item has no usable name.')
       if (info.isDirectory()) {
@@ -155,6 +168,7 @@ export async function importDroppedEntries(root: string, directory: unknown, inp
           },
         })
         const staged = await stagedFile(root, stage)
+        if (expected) await inspectCapturedEntry(root,expected)
         const suffix = info.isDirectory() ? '' : path.extname(basename)
         const base = suffix ? basename.slice(0, -suffix.length) : basename
         for (let attempt = 0; ; attempt++) {
@@ -326,6 +340,12 @@ export async function recycleProjectFile(root: string, source: CapturedFile, rec
   await recycleVerifiedFile(current.target, recycle)
 }
 
+export async function recycleProjectEntry(root: string, source: CapturedFile, recycle: (filename: string) => Promise<void>) {
+  const current = await inspectCapturedEntry(root, source)
+  requireRecyclable(current.target)
+  await recycleVerifiedFile(current.target, recycle)
+}
+
 type RecycleBackup = { name: string; info: Stats }
 type RecycleUndo = { root: string; parts: string[]; parent: Stats; backup: RecycleBackup }
 
@@ -333,7 +353,7 @@ const maxRecycleUndoEntries = 8
 const maxRecycleUndoBytes = 32 * 1024 * 1024
 
 export function createRecycleUndoStore(home: string) {
-  const history = new Map<string, RecycleUndo>()
+  const history = new Map<string, RecycleUndo[]>()
   const owned = new Map<string, Stats>()
   const preparing = new Set<Promise<unknown>>()
   let directory: Promise<{ target: string; info: Stats }> | undefined
@@ -441,12 +461,14 @@ export function createRecycleUndoStore(home: string) {
   function retire(project: string) {
     const entry = history.get(project)
     history.delete(project)
-    if (entry) void removeBackup(entry.backup.name)
+    if (entry) for (const item of entry) void removeBackup(item.backup.name)
   }
 
   return {
-    last: (project: string) => history.get(project),
-    async recycle(project: string, root: string, source: CapturedFile, recycle: (filename: string) => Promise<void>) {
+    last: (project: string) => history.get(project)?.at(-1),
+    lastBatch: (project: string) => [...(history.get(project) ?? [])],
+    forget: retire,
+    async recycle(project: string, root: string, source: CapturedFile, recycle: (filename: string) => Promise<void>, append = false) {
       const original = await verifyCaptured(root, source)
       requireRecyclable(original.target)
       const pending = stage(root, source, original.target)
@@ -459,19 +481,19 @@ export function createRecycleUndoStore(home: string) {
       try {
         const confirmed = pending ? await verifyCaptured(root, { ...source, info: staged?.expected ?? source.info }) : original
         await recycleVerifiedFile(confirmed.target, recycle)
-        retire(project)
+        if (!append) retire(project)
         if (!staged || closed) return
         const file = await readBackup(staged.backup.name).catch(() => undefined)
         if (!file || !sameVersion(staged.backup.info, file.info) || closed) return
-        if (history.size >= maxRecycleUndoEntries) retire(history.keys().next().value!)
-        history.set(project, { root, parts: source.parts, parent: staged.parent, backup: { name: staged.backup.name, info: file.info } })
+        if (!history.has(project) && history.size >= maxRecycleUndoEntries) retire(history.keys().next().value!)
+        history.set(project, [...(history.get(project) ?? []), { root, parts: source.parts, parent: staged.parent, backup: { name: staged.backup.name, info: file.info } }])
         retained = true
       } finally {
         if (!retained && staged) await removeBackup(staged.backup.name)
       }
     },
     async undo(project: string, root: string, entry: RecycleUndo, authorize: () => void) {
-      if (closed || history.get(project) !== entry || entry.root !== root) {
+      if (closed || !history.get(project)?.includes(entry) || entry.root !== root) {
         throw new WorkspaceAccessError('There is no recent file deletion to undo.')
       }
       const backup = entry.backup
@@ -510,14 +532,15 @@ export function createRecycleUndoStore(home: string) {
         const currentParent = await inspectProjectTarget(root, parts)
         if (!sameEntry(entry.parent, currentParent.info)) throw changedEntry()
         authorize()
-        if (closed || history.get(project) !== entry) throw changedEntry()
+        if (closed || !history.get(project)?.includes(entry)) throw changedEntry()
         try {
           await link(staged.target, path.join(currentParent.target, entry.parts.at(-1)!))
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw taken()
           throw new WorkspaceAccessError('This folder does not support a safe restore. Use the Windows Recycle Bin.')
         }
-        history.delete(project)
+        const remaining = history.get(project)?.filter(item => item !== entry) ?? []
+        if (remaining.length) history.set(project, remaining); else history.delete(project)
         await removeBackup(backup.name)
         return entry.parts.join('/')
       } finally {

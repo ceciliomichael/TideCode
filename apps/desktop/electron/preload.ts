@@ -33,6 +33,11 @@ const projects: ProjectWorkspaceBridge = {
     ipcRenderer.on('tidecode:projects:changed', handle)
     return () => { ipcRenderer.removeListener('tidecode:projects:changed', handle) }
   },
+  captureEntries: (id, entries, slot) => ipcRenderer.invoke('tidecode:projects:capture-entries', id, entries, slot),
+  transferEntries: (id, token, directory, move) => ipcRenderer.invoke('tidecode:projects:transfer-entries', id, token, directory, move),
+  recycleEntries: (id, token) => ipcRenderer.invoke('tidecode:projects:recycle-entries', id, token),
+  listUndoEntries: id => ipcRenderer.invoke('tidecode:projects:list-undo-entries',id),
+  undoRecycleEntries: (id,expected) => ipcRenderer.invoke('tidecode:projects:undo-recycle-entries', id,expected),
   captureFile: (id, relative, slot) => ipcRenderer.invoke('tidecode:projects:capture', id, relative, slot),
   transferFile: (id, token, folder, move) => ipcRenderer.invoke('tidecode:projects:transfer', id, token, folder, move),
   importDroppedEntries: (id, folder, files) => {
@@ -87,6 +92,30 @@ const ai: import('../src/shared/ai').AiBridge = {
   cancelGitMessage: id => ipcRenderer.invoke('tidecode:ai:cancel-git-message', id),
   start: request => ipcRenderer.invoke('tidecode:ai:start', request),
   cancel: (id, withdrawEmpty) => ipcRenderer.invoke('tidecode:ai:cancel', id, withdrawEmpty),
+  decideApproval: (runId,proposalId,decision) => ipcRenderer.invoke('tidecode:ai:decide-approval',runId,proposalId,decision),
+  onMutationGuardRelease:receive=>{
+    const handle=(_event:Electron.IpcRendererEvent,id:string)=>receive(id)
+    ipcRenderer.on('tidecode:ai:mutation-guard-release',handle)
+    return ()=>ipcRenderer.removeListener('tidecode:ai:mutation-guard-release',handle)
+  },
+  onMutationGuard: receive => {
+    const handle=(_event:Electron.IpcRendererEvent,request:import('../src/shared/ai').MutationGuardRequest)=>{
+      let safe=false
+      try{safe=receive(request)}catch{/* Fail closed. */}
+      void ipcRenderer.invoke('tidecode:ai:mutation-guard-reply',request.id,safe)
+    }
+    ipcRenderer.on('tidecode:ai:mutation-guard',handle)
+    return ()=>ipcRenderer.removeListener('tidecode:ai:mutation-guard',handle)
+  },
+  onWorkspaceChanged: receive=>{
+    const handle=(_event:Electron.IpcRendererEvent,projectId:string,paths:string[])=>receive(projectId,paths)
+    ipcRenderer.on('tidecode:ai:workspace-changed',handle)
+    return ()=>ipcRenderer.removeListener('tidecode:ai:workspace-changed',handle)
+  },
+  readToolDiff:(runId,receiptId,relative)=>ipcRenderer.invoke('tidecode:ai:read-tool-diff',runId,receiptId,relative),
+  previewRevert:(threadId,turnId,tailId)=>ipcRenderer.invoke('tidecode:ai:preview-revert',threadId,turnId,tailId),
+  redoRevert:id=>ipcRenderer.invoke('tidecode:ai:redo-revert',id),
+  pendingReverts:()=>ipcRenderer.invoke('tidecode:ai:pending-reverts'),
   onRunEvent: receive => {
     const handler = (_event: Electron.IpcRendererEvent, part: import('../src/shared/ai').AiRunEvent) => receive(part)
     ipcRenderer.on('tidecode:ai:run-event', handler)

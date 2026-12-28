@@ -1,7 +1,8 @@
 .explorer {
-  display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; user-select: none;
   --explorer-drop-fill: color-mix(in srgb, var(--ss-text) 12%, var(--ss-bg));
 }
+.explorer :is(input, textarea, [contenteditable="true"]) { user-select: text; }
 .explorer:focus-visible { outline: 1px solid var(--ss-focus); outline-offset: -1px; }
 .dropTarget.dropTarget { background: var(--explorer-drop-fill); color: var(--ss-text); }
 .cutRow { opacity: .55; }
@@ -53,6 +54,7 @@
   color: var(--ss-muted);
 }
 .creationIcon [data-file-icon] { scale: .84; }
+.creationChevron { scale: .75; }
 .nameError { margin: 0; color: var(--ss-red); }
 .explorer :has(> .renameRow) { position: relative; }
 .explorer .renameRow.renameRow.renameRow {

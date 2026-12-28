@@ -8,7 +8,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const main = field('Message'), edit = field('Edit message')
   const users = 'Array.from(document.querySelectorAll(\'[aria-label="You"]\')).filter(e=>e.getClientRects().length)'
   const assistants = 'Array.from(document.querySelectorAll(\'[aria-label="Assistant"]\')).filter(e=>e.getClientRects().length)'
-  const revert = user => user + '.querySelector(\'button[aria-label="Revert and edit this message"]\')'
+  const revert = user => `document.querySelector('button[data-revert-turn="'+CSS.escape((${user}).dataset.turnId)+'"]')`
   const lastUser = users + '.at(-1)'
   const firstUser = users + '[0]'
   const visibleButton = label => 'Array.from(document.querySelectorAll(' + JSON.stringify('button[aria-label="' + label + '"]') + ')).find(e=>e.getClientRects().length)'
@@ -53,29 +53,33 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
     await until('!!' + main + ' && ' + users + '.length===0','New thread has its own empty message list')
   }
   const hoverRevert = async target => {
-    await js(target + '.scrollIntoView({block:"center"})')
+    await until('!!' + revert(target),'Each turn has its Revert action')
+    const owner = revert(target) + '.closest("article")'
+    assert.equal(await js(owner + '.getAttribute("aria-label")'),'Assistant','Revert lives in the assistant turn footer')
+    await js(revert(target) + '.scrollIntoView({block:"center"})')
     await wait(100)
     await mouse('mouseMoved',1,1)
-    await until('!!' + revert(target),'User bubble contains a revert control')
-    const ancestors = await js(`(() => { let el=${revert(target)}, result=[]; while(el && el!==${target}){ result.push({className:el.className,opacity:getComputedStyle(el).opacity});el=el.parentElement } return result })()`)
-    assert.ok(ancestors.some(item=>item.opacity==='0'), 'Revert controls are visually hidden without hover: '+JSON.stringify(ancestors))
-    const rect = await js(target + '.getBoundingClientRect().toJSON()')
-    await mouse('mouseMoved',rect.left+rect.width/2,rect.top+rect.height/2)
-    try {
-      await until(`(() => { let el=${revert(target)}; while(el && el!==${target}) { if(getComputedStyle(el).opacity!=='1') return false; el=el.parentElement } return true })()`,'User bubble hover exposes revert')
-    } catch (error) {
-      const detail = await js(`(() => { let el=${revert(target)}, result=[]; while(el && el!==${target}){ result.push({className:el.className,opacity:getComputedStyle(el).opacity,pointerEvents:getComputedStyle(el).pointerEvents,animations:el.getAnimations().map(a=>[a.playState,a.currentTime])});el=el.parentElement }; const article=${target}, rect=article.getBoundingClientRect(); return {result,rect:rect.toJSON(),articleClass:article.className,hover:article.matches(':hover'),hit:document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)?.outerHTML.slice(0,300)} })()`)
-      throw new Error(error.message+' '+JSON.stringify(detail))
-    }
+    await until(`getComputedStyle(${revert(target)}.closest('[class*="responseActions"]')).opacity==='0'`,'Revert is hidden when not hovering')
+    const rect = await js(owner + '.getBoundingClientRect().toJSON()')
     const button = await js(revert(target) + '.getBoundingClientRect().toJSON()')
+    await mouse('mouseMoved',rect.left+rect.width/2,button.top+button.height/2)
+    await until(`getComputedStyle(${revert(target)}.closest('[class*="responseActions"]')).opacity==='1'`,'Assistant turn hover reveals Revert')
     const baseStyle = await js(`(() => { const s=getComputedStyle(${revert(target)}); return {color:s.color, background:s.backgroundColor, shadow:s.boxShadow, transform:s.transform} })()`)
     await mouse('mouseMoved',button.left+button.width/2,button.top+button.height/2)
     try { await until(`getComputedStyle(${revert(target)}).color!==${JSON.stringify(baseStyle.color)}`,'Undo icon changes foreground on direct hover') }
     catch(error) { throw new Error(error.message+' '+JSON.stringify(await js(`(() => { const b=${revert(target)},r=b.getBoundingClientRect();return { hovered:b.matches(':hover'),hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,300),color:getComputedStyle(b).color,base:${JSON.stringify(baseStyle)},animations:b.getAnimations().map(a=>[a.playState,a.currentTime])} })()`))) }
+    await js(`${revert(target)}.getAnimations().forEach(animation=>{if(Number.isFinite(animation.effect.getComputedTiming().endTime))animation.finish()})`)
+    await until(`getComputedStyle(${revert(target)}).backgroundColor!==${JSON.stringify(baseStyle.background)}`,'Revert uses the same animated ghost hover as Copy')
     const hoverStyle = await js(`(() => { const s=getComputedStyle(${revert(target)}); return {background:s.backgroundColor,shadow:s.boxShadow,transform:s.transform} })()`)
-    assert.deepEqual(hoverStyle,{background:baseStyle.background,shadow:baseStyle.shadow,transform:baseStyle.transform},'Undo hover has no extra background, shadow or scale')
+    assert.notEqual(hoverStyle.background,baseStyle.background,'Revert uses the shared ghost-action hover background')
+    assert.equal(hoverStyle.shadow,baseStyle.shadow); assert.equal(hoverStyle.transform,baseStyle.transform)
     await mouse('mousePressed',button.left+button.width/2,button.top+button.height/2,true)
     await mouse('mouseReleased',button.left+button.width/2,button.top+button.height/2)
+  }
+  const clickChatOutside=async()=>{
+    const point=await js(`(()=>{const area=document.querySelector('[aria-label="Conversation"]'),r=area.getBoundingClientRect();for(const x of [r.left+18,r.right-18,r.left+r.width/2])for(const y of [r.bottom-16,r.top+16,r.top+r.height/2]){const el=document.elementFromPoint(x,y);if(el&&area.contains(el)&&!el.closest('form,button'))return {x,y}}})()`)
+    assert.ok(point,'Blank chat point outside the inline editor')
+    await mouse('mousePressed',point.x,point.y,true);await mouse('mouseReleased',point.x,point.y)
   }
   const awaitReasoning = async () => {
     const reasoning = assistants + '.at(-1)?.querySelector("[data-worked-steps] button")'
@@ -113,6 +117,16 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const original = await js(main+'.value')
   await send()
   await awaitReasoning()
+  const previewTurn=await js(lastUser+'.dataset.turnId')
+  await js(lastUser+'.querySelector("[data-user-surface]").click()')
+  await until('!!'+edit,'Clicking user bubble opens a non-destructive inline draft')
+  assert.equal(await js('!!'+visibleButton('Stop response')),true,'Opening edit preview does not stop live generation')
+  assert.ok(await js(`!!document.querySelector('button[data-revert-turn="${previewTurn}"]')`),'Revert stays in its original action row while editing')
+  await js("document.querySelector('[aria-label=\x22Explorer background\x22]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}))")
+  assert.equal(await js('!!'+edit),true,'Other workspace panels do not dismiss the edit preview')
+  await clickChatOutside()
+  await until('!'+edit,'Outside click within the chat dismisses only the preview')
+  assert.equal(await js('!!'+visibleButton('Stop response')),true,'Generation continues after editing is cancelled')
   await click('Stop response')
   await awaitDone()
   await matches(main+'.value',original,'First-turn Stop restores original draft immediately')
@@ -133,7 +147,14 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   // Completed bound references remain distinguished from manually typed @text.
   await bindBoth(main,'EDIT original literal @main.ts ')
   await send()
+  const workingStatus = assistants + `.at(-1)?.querySelector('[aria-label="Assistant is working"]')`
+  await until('!!' + workingStatus, 'Pre-reasoning loading status is visible')
+  assert.equal(await js('getComputedStyle(' + workingStatus + ').userSelect'),'none','Animated loading text cannot be selected')
+  await awaitReasoning()
+  assert.equal(await js('getComputedStyle(' + assistants + '.at(-1).querySelector("[data-worked-steps] button")).userSelect'),'none','Thinking control cannot be selected')
+  assert.notEqual(await js('getComputedStyle(' + assistants + '.at(-1).querySelector("[data-worked-steps] strong")).userSelect'),'none','Reasoning content remains selectable')
   await awaitDone()
+  assert.notEqual(await js('getComputedStyle(' + assistants + '.at(-1).querySelector("[data-response-body]")).userSelect'),'none','Final answer remains selectable')
   assert.deepEqual(await js(marks(lastUser)),mentionMarks)
   const [thread] = await savedThreads()
   const originalMessages = await read(thread.id)
@@ -164,13 +185,14 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await until('!!'+edit,'Completed message opens inline editor')
   assert.ok((await js(edit+'.value')).includes('literal @main.ts'))
   assert.deepEqual(await js(marks(edit+'.parentElement')),mentionMarks)
+  await mouse('mouseMoved',1,1)
+  await wait(160) // Inline editor and scroll position settle before measuring the hover target.
   const indicator = await js(edit+'.closest("form").querySelector("[data-context-indicator]").getBoundingClientRect().toJSON()')
   await mouse('mouseMoved',indicator.x+indicator.width/2,indicator.y+indicator.height/2)
   const contextTooltip = "Array.from(document.querySelectorAll('[role=tooltip]:popover-open')).find(t=>t.querySelector('[data-context-breakdown]'))"
   await until(contextTooltip+"?.dataset.side==='bottom' && "+contextTooltip+"?.dataset.ssPlacement==='bottom'",'Inline context tooltip requests and uses bottom placement when it fits')
   assert.equal(await js('!!'+visibleButton('Cancel edit')),false,'Inline editor has no Cancel button')
-  await mouse('mousePressed',5,5,true)
-  await mouse('mouseReleased',5,5)
+  await clickChatOutside()
   await until('!'+edit,'Click outside cancels inline edit and restores original user bubble')
   assert.deepEqual(await js(marks(firstUser)),mentionMarks)
   assert.deepEqual(await read(thread.id),beforeCancel,'Cancel makes no durable changes')
@@ -243,8 +265,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await until('!!'+edit,'Selecting from portal does not cancel inline edit')
   win.setSize(1280,800)
   await wait(150)
-  await mouse('mousePressed',5,5,true)
-  await mouse('mouseReleased',5,5)
+  await clickChatOutside()
   await until('!'+edit,'Discard near-bottom test edit')
   assert.deepEqual(await read(thread.id),partial,'Popup placement and dismissal do not modify retained turn')
   assert.ok(await js("!document.querySelector('form [class*=paperclip]') && !document.querySelector('form svg.lucide-paperclip')"),'Decorative paperclip removed from composer')

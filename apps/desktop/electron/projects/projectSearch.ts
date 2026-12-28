@@ -25,7 +25,7 @@ export interface ProjectSearchSnapshot {
   misses?: LiteralMisses
 }
 
-export async function searchProject(root: string, query: unknown, raw: unknown, signal: AbortSignal, previous?: LiteralMisses, engine: 'auto' | 'guarded' = 'auto'): Promise<ProjectSearchSnapshot> {
+export async function searchProject(root: string, query: unknown, raw: unknown, signal: AbortSignal, previous?: LiteralMisses, engine: 'auto' | 'guarded' = 'auto', singleFile?: string): Promise<ProjectSearchSnapshot> {
   const options = raw as Partial<ProjectSearchOptions> | undefined
   if (typeof query !== 'string' || !query.trim() || query.length > 256 || /[\r\n]/.test(query) ||
       typeof options?.matchCase !== 'boolean' || typeof options.wholeWord !== 'boolean' || typeof options.regex !== 'boolean') {
@@ -53,6 +53,7 @@ export async function searchProject(root: string, query: unknown, raw: unknown, 
   // cap immediately. Probe a few live files, then use ripgrep only for sparse work.
   // The same walker continues if native discovery is unavailable or exceeds a budget.
   async function* searchFiles() {
+    if (singleFile !== undefined) { yield* projectSearchCandidates(root, [singleFile], signal, budget); return }
     const walker = projectSearchFiles(root, signal, budget)
     const visited = new Set<string>()
     let bytes = 0

@@ -152,11 +152,11 @@ export function useProjectDocument({ projectId, active, document, onSaved, onClo
       const key = keyFor(projectId, relative)
       return pool.current.has(key) || (descendants && [...pool.current.keys()].some(candidate => candidate.startsWith(key + '/')))
     },
-    hasProjectDraft: (id: string, paths?: readonly string[]) => {
+    hasProjectDraft: (id: string, paths?: readonly string[], descendants=false) => {
       const canonical = (name: string) => navigator.userAgent.includes('Windows') ? name.toLowerCase() : name
       const candidates = paths && new Set(paths.map(canonical))
       return [...pool.current.values()].some(draft => draft.projectId === id &&
-        (!candidates || candidates.has(canonical(draft.relative))))
+        (!candidates || candidates.has(canonical(draft.relative)) || (descendants&&[...candidates].some(candidate=>canonical(draft.relative).startsWith(candidate+'/')))))
     },
     retrySave: () => { if (activeKey) void flush(activeKey, true) },
     reloadDiscardingDraft,

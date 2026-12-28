@@ -1,13 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Folder } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { WorkspaceFileIcon } from './WorkspaceFileIcon'
 import { Button } from '../ui/components/button/Button'
 import { Dialog } from '../ui/components/dialog/Dialog'
 import { DropdownMenu, type MenuItem } from '../ui/components/dropdown-menu/DropdownMenu'
 import { Input } from '../ui/components/input/Input'
 import type { FileExplorerNode, FileExplorerRowProps } from '../ui/components/file-explorer/FileExplorer'
-import type { ProjectTransferSource, WorkspaceResult } from '../../shared/projectWorkspace'
+import type { ProjectBatchEntry, ProjectBatchOutcome, ProjectTransferSource, WorkspaceResult } from '../../shared/projectWorkspace'
 import styles from './ExplorerFileActions.module.css'
 
 const dragType = 'application/x-tidecode-explorer'
@@ -22,6 +22,16 @@ interface FileSource {
 }
 
 interface FileTarget { relative: string; label: string }
+interface BatchSource { entries: FileExplorerNode[]; move: boolean; ticket: Promise<WorkspaceResult<ProjectTransferSource>> }
+const maxBatch = 128
+function normalizeSelection(nodes: readonly FileExplorerNode[]) {
+  const entries = [...new Map(nodes.filter(node=>node.id && !node.id.startsWith(':')).map(node=>[node.id,node])).values()]
+  const parents=new Set(entries.filter(node=>node.children!==undefined).map(node=>node.id))
+  return entries.filter(node=>{const parts=node.id.split('/'); for(let i=1;i<parts.length;i++) if(parents.has(parts.slice(0,i).join('/')))return false;return true})
+}
+function batchEntries(nodes: FileExplorerNode[]):ProjectBatchEntry[] { return nodes.map(node=>({path:node.id,folder:node.children!==undefined})) }
+function batchLabel(nodes: FileExplorerNode[]) { return nodes.length===1 ? nodes[0].label : `${nodes.length} items` }
+
 
 type FileMutation = ({ kind: 'rename'; anchor: HTMLElement; parent: HTMLElement; inset: number; blockInset: number; lineBox: number } | { kind: 'delete' }) & {
   node: FileExplorerNode
@@ -41,34 +51,40 @@ interface ExplorerFileActionsProps {
   expandFolder: (id: string) => boolean
   onOpen: (id: string) => void
   onSelect: (id: string) => void
+  onClearSelection: () => void
+  selectedNodes: readonly FileExplorerNode[]
+  selectionCleared: boolean
   onTreeKeyDown: (event: KeyboardEvent<HTMLElement>, id?: string) => void
   getRowClass: (id: string, isDropTarget: boolean) => string
   gitStatus: ReadonlyMap<string, 'modified' | 'untracked'>
   onMoved: (source: string, destination: string, folder?: boolean) => void
-  onRemoved: (relative: string) => void
+  onRemoved: (relative: string, folder?: boolean) => void
   onRestored: (relative: string) => void
   onCreated: (relative: string, folder: boolean) => void
+  entryLoaded: (parent: string, name: string) => boolean
   onImported: (directory: string) => void
   hasDraft: (relative: string, descendants?: boolean) => boolean
   lockRename: (source: string, destination: string, descendants?: boolean) => (() => void) | undefined
+  lockPaths: (paths: string[], descendants?: boolean) => (() => void) | undefined
   renamePending: boolean
-  children: (props: (node: FileExplorerNode) => FileExplorerRowProps, draft?: { parent: string; row: FileExplorerNode }) => ReactNode
+  children: (props: (node: FileExplorerNode) => FileExplorerRowProps, draft?: { parent: string; row: FileExplorerNode; pendingRelative?: string }) => ReactNode
 }
 
 function existingFolder(relative: string) { return relative.slice(0, Math.max(0, relative.lastIndexOf('/'))) }
 
 export function ExplorerFileActions({
-  projectId, projectName, expandFolder, onOpen, onSelect, onTreeKeyDown, getRowClass, onMoved, onRemoved, onRestored, onCreated,
-  hasDraft, lockRename, renamePending, onImported, gitStatus, children,
+  projectId, projectName, expandFolder, onOpen, onSelect, onClearSelection, selectedNodes, selectionCleared, onTreeKeyDown, getRowClass, onMoved, onRemoved, onRestored, onCreated, entryLoaded,
+  hasDraft, lockRename, lockPaths, renamePending, onImported, gitStatus, children,
 }: ExplorerFileActionsProps) {
   const bridge = window.tidecodeProjects
-  const [clipboard, setClipboard] = useState<FileSource>()
+  const [clipboard, setClipboard] = useState<BatchSource>()
   const [menu, setMenu] = useState<ContextMenu>()
   const [dropTarget, setDropTarget] = useState<string>()
-  const [pending, setPending] = useState<{ source: FileSource; target: FileTarget }>()
+  const [pending, setPending] = useState<{ source: BatchSource; target: FileTarget }>()
+  const [pendingDelete, setPendingDelete] = useState<BatchSource>()
   const [error, setError] = useState<string>()
   const [errorTitle, setErrorTitle] = useState('File transfer unavailable')
-  const [creation, setCreation] = useState<{ parent: string; folder: boolean; anchor: HTMLElement }>()
+  const [creation, setCreation] = useState<{ parent: string; folder: boolean; anchor: HTMLElement; pendingRelative?: string }>()
   const creationInput = useRef<HTMLInputElement>(null)
   const cancelingCreation = useRef(false)
   const creationErrorId = useId()
@@ -137,18 +153,79 @@ export function ExplorerFileActions({
     }
   }
 
-  function remember(node: FileExplorerNode, move: boolean) {
-    const source = sourceFor(node, move, 'clipboard')
-    if (!source) return
+  function selectionFor(node?: FileExplorerNode) {
+    return node && !selectedNodes.some(entry=>entry.id===node.id) ? [node] : [...selectedNodes]
+  }
+  function checkBatch(nodes: FileExplorerNode[]) {
+    const entries=normalizeSelection(nodes)
+    if (!entries.length) return undefined
+    if (entries.length>maxBatch) {setErrorTitle('Too many items');setError(`Select up to ${maxBatch} independent items at a time.`);return undefined}
+    if (entries.some(node=>hasDraft(node.id,node.children!==undefined))) {setErrorTitle('Save your edits first');setError('One or more selected items have unsaved edits. Save them before continuing.');return undefined}
+    return entries
+  }
+  function remember(nodes: FileExplorerNode[], move: boolean) {
+    if (!bridge || !projectId || busy.current || renamePending) return
+    const entries=checkBatch(nodes)
+    if (!entries) return
+    const source:BatchSource={entries,move,ticket:bridge.captureEntries(projectId,batchEntries(entries),'clipboard').catch(()=>({ok:false,message:'The items could not be selected.'}))}
     setClipboard(source)
     const request = ++capture.current
     void source.ticket.then(result => {
       if (capture.current !== request) return
-      if (!result.ok) {
-        setClipboard(undefined)
-        setError(result.message)
-      }
+      if (!result.ok) { setClipboard(undefined); setErrorTitle('File selection unavailable'); setError(result.message) }
     })
+  }
+  function reportBatch(outcome:ProjectBatchOutcome,verb:string) {
+    if (outcome.error) {setErrorTitle('File operation incomplete');setError(`${outcome.completed.length} item(s) ${verb}. ${outcome.error}`)}
+  }
+  async function transferBatch(source:BatchSource,target:FileTarget) {
+    if(!bridge||!projectId||busy.current) return
+    const paths=source.entries.flatMap(node=>[node.id,[target.relative,node.label].filter(Boolean).join('/')])
+    if(source.entries.some(node=>hasDraft(node.id,node.children!==undefined)||hasDraft([target.relative,node.label].filter(Boolean).join('/'),node.children!==undefined))) {setErrorTitle('Save your edits first');setError('Resolve pending edits before transferring the selected items.');return}
+    const unlock=lockPaths(paths,source.entries.some(node=>node.children!==undefined))
+    if(!unlock){setErrorTitle('File transfer unavailable');setError('Wait for the current file operation to finish.');return}
+    busy.current=true
+    try {
+      const ticket=await source.ticket
+      if(!ticket.ok){setError(ticket.message);return}
+      if(source.entries.some(node=>latestHasDraft.current(node.id,node.children!==undefined))){setError('Save the pending edits first.');return}
+      const result=await bridge.transferEntries(projectId,ticket.value.token,target.relative,source.move)
+      if(!result.ok){setErrorTitle('File transfer unavailable');setError(result.message);return}
+      const completed=new Set(result.value.completed.map(item=>item.path))
+      if(source.move){
+        for(const item of result.value.completed) if(item.destination) onMoved(item.path,item.destination,item.folder)
+        setClipboard(previous=>previous===source ? (source.entries.some(node=>!completed.has(node.id)) ? {...source,entries:source.entries.filter(node=>!completed.has(node.id))}:undefined):previous)
+      }
+      if(result.value.completed.length) onImported(target.relative)
+      reportBatch(result.value,source.move?'moved':'copied')
+    } catch {setErrorTitle('File transfer unavailable');setError('The selected items could not be transferred.')}
+    finally {unlock();busy.current=false}
+  }
+  function beginDelete(nodes:FileExplorerNode[]) {
+    if(!bridge||!projectId||busy.current||renamePending) return
+    const entries=checkBatch(nodes)
+    if(!entries) return
+    if(entries.length===1 && entries[0].children===undefined){beginMutation(entries[0],'delete');return}
+    setPendingDelete({entries,move:true,ticket:bridge.captureEntries(projectId,batchEntries(entries),'mutation').catch(()=>({ok:false,message:'The selection could not be captured.'}))})
+  }
+  async function deleteBatch(source:BatchSource) {
+    if(!bridge||!projectId||busy.current) return
+    if(source.entries.some(node=>hasDraft(node.id,node.children!==undefined))){setErrorTitle('Save your edits first');setError('Save pending edits before deleting these items.');return}
+    const unlock=lockPaths(source.entries.map(node=>node.id),source.entries.some(node=>node.children!==undefined))
+    if(!unlock){setErrorTitle('Delete unavailable');setError('Wait for the current file operation.');return}
+    busy.current=true
+    try{
+      const ticket=await source.ticket
+      if(!ticket.ok){setError(ticket.message);return}
+      if(source.entries.some(node=>latestHasDraft.current(node.id,node.children!==undefined))){setError('Save pending edits first.');return}
+      const result=await bridge.recycleEntries(projectId,ticket.value.token)
+      if(!result.ok){setErrorTitle('Delete unavailable');setError(result.message);return}
+      for(const item of result.value.completed) onRemoved(item.path,item.folder)
+      setClipboard(previous=>previous&&result.value.completed.some(item=>previous.entries.some(node=>node.id===item.path||(item.folder&&node.id.startsWith(item.path+'/'))))?undefined:previous)
+      reportBatch(result.value,'moved to the Recycle Bin')
+      explorer.current?.focus({preventScroll:true})
+    } catch {setErrorTitle('Delete unavailable');setError('The selected items could not be recycled.')}
+    finally {unlock();busy.current=false}
   }
 
   async function transfer(source: FileSource, target: FileTarget, drop = false) {
@@ -183,7 +260,6 @@ export function ExplorerFileActions({
       if (!result.ok) { reportFailure(result.message); return }
       if (source.move) {
         onMoved(source.relative, result.value, source.folder)
-        if (source === clipboard) setClipboard(undefined)
       }
     } catch {
       reportFailure('The file could not be transferred.')
@@ -195,16 +271,14 @@ export function ExplorerFileActions({
 
   function paste(target: FileTarget) {
     if (!clipboard || busy.current) return
-    if (clipboard.folder && (target.relative === clipboard.relative || target.relative.startsWith(clipboard.relative + '/'))) {
-      setError('A folder cannot be moved inside itself.')
-      return
+    if (clipboard.entries.some(node=>node.children!==undefined && (target.relative===node.id || target.relative.startsWith(node.id+'/')))) {
+      setErrorTitle('File transfer unavailable');setError('A folder cannot be transferred inside itself.');return
     }
-    if (existingFolder(clipboard.relative) === target.relative) {
-      setError('The file is already in this folder.')
-      return
+    if (clipboard.move && clipboard.entries.some(node=>existingFolder(node.id)===target.relative)) {
+      setErrorTitle('File transfer unavailable');setError('One or more items are already in this folder.');return
     }
     if (clipboard.move) setPending({ source: clipboard, target })
-    else void transfer(clipboard, target)
+    else void transferBatch(clipboard,target)
   }
 
   function targetFor(node: FileExplorerNode): FileTarget {
@@ -317,8 +391,7 @@ export function ExplorerFileActions({
         }
         onRemoved(request.node.id)
       }
-      setClipboard(previous => previous && (previous.relative === request.node.id ||
-        (folder && previous.relative.startsWith(request.node.id + '/'))) ? undefined : previous)
+      setClipboard(previous => previous && previous.entries.some(node=>node.id===request.node.id || (folder && node.id.startsWith(request.node.id+'/'))) ? undefined : previous)
       setMutation(undefined)
     } catch {
       reportError('The file operation could not be completed.')
@@ -341,10 +414,13 @@ export function ExplorerFileActions({
   async function submitCreation() {
     if (!bridge || !projectId || !creation || busy.current || cancelingCreation.current || !name.trim()) return
     busy.current = true
+    const basename = name.trim()
+    const pendingRelative = entryLoaded(creation.parent, basename) ? undefined : [creation.parent, basename].filter(Boolean).join('/')
+    setCreation({ ...creation, pendingRelative })
     setCreating(true)
     setCreateError(undefined)
     try {
-      const result = await bridge.createEntry(projectId, creation.parent, name.trim(), creation.folder)
+      const result = await bridge.createEntry(projectId, creation.parent, basename, creation.folder)
       if (!result.ok) {
         setCreateError(result.message)
         return
@@ -368,52 +444,49 @@ export function ExplorerFileActions({
 
   function undoDelete(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
-        event.key.toLowerCase() !== 'z' || !bridge || !projectId || busy.current || menu || mutation || pending || creation || error) return false
+        event.key.toLowerCase() !== 'z' || !bridge || !projectId || busy.current || menu || mutation || pending || pendingDelete || creation || error) return false
     event.preventDefault()
-    if (!bridge.undoRecycleFile) return true
     busy.current = true
-    void bridge.undoRecycleFile(projectId).then(result => {
-      if (result.ok) onRestored(result.value)
-    }, () => undefined).finally(() => { busy.current = false })
+    void (async()=>{
+      const paths=await bridge.listUndoEntries(projectId)
+      if(!paths.ok||!paths.value.length)return
+      if(paths.value.some(relative=>latestHasDraft.current(relative))){setErrorTitle('Undo unavailable');setError('Save the affected editor drafts before restoring files.');return}
+      const unlock=lockPaths(paths.value)
+      if(!unlock)return
+      try{const result=await bridge.undoRecycleEntries(projectId,paths.value)
+        if(result.ok){for(const item of result.value.completed)onRestored(item.path);if(paths.value.length>1||result.value.completed.length)reportBatch(result.value,'restored')}
+      }finally{unlock()}
+    })().catch(()=>undefined).finally(()=>{busy.current=false})
     return true
   }
 
-  function keyboard(event: KeyboardEvent<HTMLButtonElement>, node: FileExplorerNode) {
-    if (undoDelete(event)) return
-    if (event.key === 'Escape' && clipboard?.move && !busy.current && !mutation && !creation && !menu && !pending) {
+  function keyboard(event: KeyboardEvent<HTMLElement>, node?: FileExplorerNode) {
+    if (undoDelete(event) || event.defaultPrevented) return
+    if (busy.current || mutation || creation || menu || pending || pendingDelete || error) return
+    if (event.key === 'Escape' && clipboard?.move) {capture.current++;setClipboard(undefined);return}
+    if (node && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
       event.preventDefault()
-      capture.current++
-      setClipboard(undefined)
+      if(!selectedNodes.some(entry=>entry.id===node.id)) onSelect(node.id)
+      const anchor=event.currentTarget,position=anchor.getBoundingClientRect()
+      setMenu({node,anchor,x:position.left+12,y:position.bottom});return
+    }
+    const ctrl=event.ctrlKey||event.metaKey
+    const items=selectionCleared ? [] : selectedNodes.length>1 ? [...selectedNodes] : node ? [node] : [...selectedNodes]
+    if (event.key==='F2' && !ctrl && !event.shiftKey && !event.altKey && !event.repeat) {
+      event.preventDefault()
+      if(node && items.length===1 && items[0].id===node.id && node.id && !hasDraft(node.id,node.children!==undefined) && !renamePending) {onSelect(node.id);beginMutation(node,'rename',event.currentTarget)}
       return
     }
-    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-      event.preventDefault()
-      onSelect(node.id)
-      const anchor = event.currentTarget
-      const position = anchor.getBoundingClientRect()
-      setMenu({ node, anchor, x: position.left + 12, y: position.bottom })
-      return
+    if(event.key==='Delete' && !ctrl && !event.shiftKey && !event.altKey && !event.repeat){event.preventDefault();beginDelete(items);return}
+    if(event.key==='Enter' && !ctrl && !event.shiftKey && !event.altKey && items.length>1){
+      event.preventDefault();const files=items.filter(entry=>entry.id&&entry.children===undefined&&!entry.id.startsWith(':'))
+      if(files.length>maxBatch){setErrorTitle('Too many files');setError(`Open up to ${maxBatch} selected files at a time.`);return}
+      for(const file of files)onOpen(file.id);return
     }
-    if (event.key === 'F2' || event.key === 'Delete') {
-      if (event.defaultPrevented || event.target !== event.currentTarget || event.repeat ||
-          event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
-          !bridge || !projectId || !node.id || (event.key === 'Delete' && node.children !== undefined) ||
-          hasDraft(node.id, node.children !== undefined) || busy.current || renamePending || menu || mutation || pending || creation || error) return
-      event.preventDefault()
-      onSelect(node.id)
-      beginMutation(node, event.key === 'F2' ? 'rename' : 'delete', event.currentTarget)
-      return
-    }
-    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
-    const key = event.key.toLowerCase()
-    if ((key === 'c' && node.children === undefined) || (key === 'x' && node.id)) {
-      event.preventDefault()
-      if (key === 'x' && hasDraft(node.id, node.children !== undefined)) { setError('Save the pending edits before moving this item.'); return }
-      remember(node, key === 'x')
-    } else if (key === 'v' && clipboard) {
-      event.preventDefault()
-      paste(targetFor(node))
-    }
+    if (!ctrl || event.shiftKey || event.altKey) return
+    const key=event.key.toLowerCase()
+    if(key==='c'||key==='x'){event.preventDefault();remember(items,key==='x')}
+    else if(key==='v'&&clipboard){event.preventDefault();paste(node?targetFor(node):{relative:'',label:projectName||'project root'})}
   }
 
   function dropDestination(event: DragEvent<HTMLDivElement>) {
@@ -493,8 +566,7 @@ export function ExplorerFileActions({
     const folder = node.children !== undefined
     const landing = dropTarget !== undefined &&
       (!dropTarget || node.id === dropTarget || node.id.startsWith(dropTarget + '/'))
-    const cut = clipboard?.move && (node.id === clipboard.relative ||
-      (clipboard.folder && node.id.startsWith(clipboard.relative + '/')))
+    const cut = clipboard?.move && clipboard.entries.some(entry=>node.id===entry.id || (entry.children!==undefined&&node.id.startsWith(entry.id+'/')))
     const renaming = mutation?.kind === 'rename' && mutation.node.id === node.id
     return {
       'data-explorer-entry': node.id,
@@ -503,11 +575,11 @@ export function ExplorerFileActions({
       className: [getRowClass(node.id, landing || renaming), landing ? styles.dropTarget : '',
         cut ? styles.cutRow : '', renaming ? styles.renameRow : '',
         focusAfterRename === node.id ? renameFocusClass : ''].filter(Boolean).join(' '),
-      draggable: !folder && !renaming && Boolean(bridge && projectId && !hasDraft(node.id)),
+      draggable: !folder && !renaming && !(selectedNodes.length>1&&selectedNodes.some(entry=>entry.id===node.id)) && Boolean(bridge && projectId && !hasDraft(node.id)),
       onContextMenu: event => {
         event.preventDefault()
         event.stopPropagation()
-        onSelect(node.id)
+        if(!selectedNodes.some(entry=>entry.id===node.id)) onSelect(node.id)
         setMenu({ node, anchor: event.currentTarget, x: event.clientX, y: event.clientY })
       },
       onKeyDown: event => {
@@ -531,6 +603,15 @@ export function ExplorerFileActions({
     function item(id: string, label: string, run: () => void, disabled?: boolean, restoreFocus = true): MenuItem {
       return { id, label, disabled, onSelect: () => { closeMenu(restoreFocus); run() } }
     }
+    const items=selectionFor(node).filter(entry=>entry.id)
+    const selected=normalizeSelection(items)
+    if(node && items.length>1) return [
+      item('open','Open',()=>{for(const entry of items.filter(entry=>entry.children===undefined).slice(0,maxBatch))onOpen(entry.id)},!items.some(entry=>entry.children===undefined)||items.length>maxBatch),
+      item('cut','Cut',()=>remember(items,true),selected.some(entry=>hasDraft(entry.id,entry.children!==undefined))),
+      item('copy','Copy',()=>remember(items,false),selected.some(entry=>hasDraft(entry.id,entry.children!==undefined))),
+      item('paste','Paste',()=>paste(targetFor(node)),!clipboard),
+      {...item('delete','Delete',()=>beginDelete(items),selected.some(entry=>hasDraft(entry.id,entry.children!==undefined))||renamePending,false),danger:true,separatorBefore:true},
+    ]
     const paths = node ? [
       { ...item('copy-path', 'Copy Path', () => { void copyPath(node, false) }), separatorBefore: true },
       item('copy-relative-path', 'Copy Relative Path', () => { void copyPath(node, true) }),
@@ -543,7 +624,9 @@ export function ExplorerFileActions({
         { ...item('paste', 'Paste', () => paste(target), !clipboard), separatorBefore: true },
         ...(node?.id ? [
           item('rename', 'Rename', () => beginMutation(node, 'rename', menu.anchor), hasDraft(node.id, true) || renamePending, false),
-          item('cut', 'Cut', () => remember(node, true), hasDraft(node.id, true)),
+          item('cut', 'Cut', () => remember([node], true), hasDraft(node.id, true)),
+          item('copy', 'Copy', () => remember([node], false), hasDraft(node.id, true)),
+          {...item('delete','Delete',()=>beginDelete([node]),hasDraft(node.id,true)||renamePending,false),danger:true},
         ] : []),
         ...paths,
       ]
@@ -552,8 +635,8 @@ export function ExplorerFileActions({
       item('open', 'Open', () => onOpen(node.id)),
       { ...item('delete', 'Delete', () => beginMutation(node, 'delete'), hasDraft(node.id) || renamePending, false), danger: true, separatorBefore: true },
       item('rename', 'Rename', () => beginMutation(node, 'rename', menu.anchor), hasDraft(node.id) || renamePending, false),
-      item('cut', 'Cut', () => remember(node, true), hasDraft(node.id)),
-      item('copy', 'Copy', () => remember(node, false)),
+      item('cut', 'Cut', () => remember([node], true), hasDraft(node.id)),
+      item('copy', 'Copy', () => remember([node], false)),
       ...paths,
     ]
   }
@@ -565,7 +648,7 @@ export function ExplorerFileActions({
           style={{ '--rename-inset': creationIndent + 18 + 'px', '--creation-indent': creationIndent + 'px' } as CSSProperties}
           onSubmit={event => { event.preventDefault(); void submitCreation() }}>
           <span aria-hidden="true" className={styles.creationIcon}>
-            {folder ? <Folder size={14} /> : <WorkspaceFileIcon filename={name} />}
+            {folder ? <ChevronDown size={14} strokeWidth={1.333333} className={styles.creationChevron} /> : <WorkspaceFileIcon filename={name} />}
           </span>
           <Input ref={creationInput} autoFocus size="sm" aria-label={folder ? 'Folder name' : 'File name'}
             className={styles.renameInput} readOnly={creating} spellCheck={false} autoComplete="off"
@@ -590,6 +673,7 @@ export function ExplorerFileActions({
 
   const inlineCreation = creation && {
     parent: creation.parent,
+    pendingRelative: creating ? creation.pendingRelative : undefined,
     row: { id: ':inline-create:', label: '', renderInline: (depth: number) => renderCreation(depth, creation.folder) },
   }
 
@@ -597,10 +681,24 @@ export function ExplorerFileActions({
     <div ref={explorer} className={styles.explorer} aria-label="Explorer background" role="region" tabIndex={projectId ? 0 : undefined}
       data-root-drop-target={dropTarget === '' || undefined}
       data-explorer-menu-open={Boolean(menu?.node)}
-      onClick={event => {
-        if (!projectId || !(event.target instanceof Element) || event.target.closest('button, [data-inline-create], [data-inline-rename]')) return
-        // Focus the background without opening, toggling or losing the selected row.
+      onMouseDown={event => {
+        if (!projectId || event.button !== 0 || !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+            event.target.closest('button, input, textarea, [contenteditable], [data-inline-create], [data-inline-rename], [role="scrollbar"], [data-ss-scrollbar-layer]')) return
+        // The empty scroll surface is part of Explorer, not page text.
+        event.preventDefault()
+        const pageSelection = window.getSelection()
+        if (pageSelection && !pageSelection.isCollapsed) pageSelection.removeAllRanges()
         event.currentTarget.focus({ preventScroll: true })
+        if (!event.ctrlKey && !event.metaKey && !event.shiftKey) onClearSelection()
+      }}
+      onKeyDownCapture={event => {
+        if (!projectId || event.defaultPrevented || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return
+        if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+            event.target.closest('input, textarea, [contenteditable], [data-inline-create], [data-inline-rename]')) return
+        const pageSelection = window.getSelection()
+        if (pageSelection && !pageSelection.isCollapsed) pageSelection.removeAllRanges()
+        const row = event.target.closest<HTMLElement>('[data-explorer-entry]')
+        onTreeKeyDown(event, row?.dataset.explorerEntry)
       }}
       onContextMenu={event => {
         if (!projectId || (event.target instanceof Element && event.target.closest('button'))) return
@@ -608,7 +706,8 @@ export function ExplorerFileActions({
         setMenu({ anchor: event.currentTarget, x: event.clientX, y: event.clientY })
       }} onKeyDown={event => {
         if (!projectId || event.target !== event.currentTarget) return
-        if (undoDelete(event)) return
+        keyboard(event)
+        if (event.defaultPrevented) return
         if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
           event.preventDefault()
           const area = event.currentTarget.getBoundingClientRect()
@@ -669,11 +768,14 @@ export function ExplorerFileActions({
         {mutationError && <p id={renameErrorId} role="alert" className={styles.renameError}>{mutationError}</p>}
       </form>, mutation.parent,
     )}
-    {pending && <Dialog open title={pending.source.folder ? 'Move folder?' : 'Move file?'} role="alertdialog" size="sm" hideClose
-      description={`Move ${pending.source.label} to ${pending.target.label}? Existing files will not be replaced.`}
+    {pending && <Dialog open title={pending.source.entries.length===1 ? (pending.source.entries[0].children!==undefined ? 'Move folder?' : 'Move file?') : 'Move selected items?'} role="alertdialog" size="sm" hideClose
+      description={`Move ${batchLabel(pending.source.entries)} to ${pending.target.label}? Existing files will not be replaced.`}
       onOpenChange={open => { if (!open) setPending(undefined) }}
       actions={<><Button autoFocus onClick={() => setPending(undefined)}>Cancel</Button>
-        <Button variant="primary" onClick={() => { setPending(undefined); void transfer(pending.source, pending.target) }}>Move</Button></>} />}
+        <Button variant="primary" onClick={() => { setPending(undefined); void transferBatch(pending.source, pending.target) }}>Move</Button></>} />}
+    {pendingDelete && <Dialog open title={pendingDelete.entries.length===1?'Delete folder?':'Delete selected items?'} role="alertdialog" size="sm" hideClose
+      description={`Move ${batchLabel(pendingDelete.entries)} to the Windows Recycle Bin? Selected folders include their contents. Recent small files can be undone in TideCode; use the Recycle Bin for folders and larger selections.`}
+      onOpenChange={open=>{if(!open)setPendingDelete(undefined)}} actions={<><Button autoFocus onClick={()=>setPendingDelete(undefined)}>Cancel</Button><Button variant="destructive" onClick={()=>{setPendingDelete(undefined);void deleteBatch(pendingDelete)}}>Delete</Button></>} />}
     {error && <Dialog open title={errorTitle} role="alertdialog" size="sm" hideClose description={error}
       onOpenChange={open => { if (!open) setError(undefined) }}
       actions={<Button autoFocus onClick={() => setError(undefined)}>OK</Button>} />}

@@ -49,7 +49,8 @@
 .row:hover {
   background: var(--ss-hover);
 }
-.row[aria-current="true"] {
+.row[aria-current="true"],
+.row[aria-pressed="true"] {
   background: color-mix(in srgb, var(--ss-accent) 12%, transparent);
   color: var(--ss-text);
 }

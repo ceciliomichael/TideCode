@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import path from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import type { ProjectDocumentFailure, ProjectSelection, WorkspaceResult } from '../../src/shared/projectWorkspace'
+import type { ProjectBatchEntry, ProjectBatchOutcome, ProjectDocumentFailure, ProjectSelection, WorkspaceResult } from '../../src/shared/projectWorkspace'
 import { canonicalProjectRoot, inspectProjectTarget, parseProjectReference, readProjectDirectory, readProjectText,
   WorkspaceAccessError, workspaceErrorMessage } from './projectFilesystem'
 import { createProjectStore, publicProject } from './projectStore'
 import { createWorkspaceStateStore } from './workspaceStateStore'
 import { createProjectWatch, watchReferences } from './projectWatch'
-import { captureProjectFile, captureProjectFolder, createRecycleUndoStore, folderRenameDestination, importDroppedEntries, renameProjectFile, renameProjectFolder, transferProjectFile } from './projectTransfer'
+import { captureProjectFile, captureProjectFolder, createRecycleUndoStore, folderRenameDestination, importDroppedEntries, inspectCapturedEntry, recycleProjectEntry, renameProjectFile, renameProjectFolder, transferProjectFile } from './projectTransfer'
 import { createProjectEntry, ProjectDocumentConflict, readProjectDocument, saveProjectDocument } from './projectDocuments'
 import { readProjectImage } from './projectImage'
 import { markdownWebUrl } from '../../src/shared/markdownLinks'
@@ -30,6 +32,7 @@ interface SourceSlot {
 }
 
 type CaptureSlot = 'clipboard' | 'drag' | 'mutation'
+type BatchSlot = { token: string; projectId: string; files?: NonNullable<SourceSlot['file']>[] }
 
 export function registerProjectIpc(rendererUrl: string) {
   const appUrl = new URL(rendererUrl).href
@@ -45,6 +48,7 @@ export function registerProjectIpc(rendererUrl: string) {
   const searchSnapshots = new WeakMap<WebContents, { id: unknown; request: string; snapshot: ProjectSearchSnapshot }>()
   const replacing = new WeakSet<WebContents>()
   const sources = new WeakMap<WebContents, Map<CaptureSlot, SourceSlot>>()
+  const batches = new WeakMap<WebContents, Map<'clipboard' | 'mutation', BatchSlot>>()
   const observed = new WeakSet<WebContents>()
   const mentions = new WeakMap<WebContents, { request: string; controller: AbortController }>()
   const findMentionFiles = createMentionFileFinder()
@@ -84,6 +88,7 @@ export function registerProjectIpc(rendererUrl: string) {
       choices.delete(owner)
       searchSnapshots.delete(owner)
       sources.delete(owner)
+      batches.delete(owner)
     }
     owner.once('destroyed', reset)
     owner.on('did-start-navigation', details => {
@@ -339,6 +344,157 @@ export function registerProjectIpc(rendererUrl: string) {
     if (watches.get(event.sender)?.subscription === subscription) stopWatching(event.sender)
   })
 
+  // A distinct selection snapshot is owned by the renderer, not arbitrary paths
+  // supplied at execution time. Parent selections subsume their descendants.
+  handle('capture-entries', 'Could not select these items.', async (event, id, input, slot) => {
+    if (typeof id !== 'string' || !Array.isArray(input) || !input.length || input.length > 128 ||
+        (slot !== 'clipboard' && slot !== 'mutation')) throw new WorkspaceAccessError('Select up to 128 project items.')
+    const canonical = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
+    const entries = new Map<string, ProjectBatchEntry>()
+    for (const item of input) {
+      if (!item || typeof item.path !== 'string' || typeof item.folder !== 'boolean') throw new WorkspaceAccessError('Invalid item selection.')
+      const parts = parseProjectReference(item.path)
+      if (!parts.length || parts.some(part => ['.git','.hg','.svn'].includes(part.toLowerCase()))) throw new WorkspaceAccessError('Project roots and repository metadata cannot be batch-selected.')
+      const relative = parts.join('/')
+      entries.set(canonical(relative), { path: relative, folder: item.folder })
+    }
+    const selected = [...entries.values()].filter(item => ![...entries.values()].some(parent => parent.folder && canonical(item.path).startsWith(canonical(parent.path) + '/')))
+    const owner = event.sender
+    const slots = batches.get(owner) ?? new Map<'clipboard' | 'mutation', BatchSlot>()
+    batches.set(owner, slots)
+    const pending: BatchSlot = { token: randomUUID(), projectId: id }
+    slots.set(slot, pending)
+    // Invalidate the corresponding single-item ticket as well.
+    sources.get(owner)?.delete(slot)
+    const root = await store.rootFor(id)
+    const files: NonNullable<SourceSlot['file']>[] = []
+    for (const entry of selected) {
+      files.push(await (entry.folder ? captureProjectFolder(root, entry.path) : captureProjectFile(root, entry.path)))
+      if (slots.get(slot) !== pending || batches.get(owner) !== slots) throw new WorkspaceAccessError('The selection changed. Select it again.')
+    }
+    trustedWindow(event)
+    pending.files = files
+    return { token: pending.token }
+  })
+
+  function selectedBatch(event: IpcMainInvokeEvent, id: unknown, token: unknown, slot: 'clipboard' | 'mutation') {
+    const selected = batches.get(event.sender)?.get(slot)
+    if (!selected?.files || selected.projectId !== id || selected.token !== token) throw new WorkspaceAccessError('Select the items again.')
+    return { selected, files: selected.files }
+  }
+  async function withBatchLock<T>(event: IpcMainInvokeEvent, id: string, paths: string[], action: (root: string) => Promise<T>) {
+    const owner = event.sender
+    const branches = [...new Set(paths.map(relative => documentKey(id, relative)))]
+    if (transferring.has(owner) || gitMutations.has(id) || branches.some(branch =>
+      [...documentSaves.keys(), ...fileMutations, ...folderMutations].some(key => within(key, branch) || within(branch, key)))) {
+      throw new WorkspaceAccessError('Wait for the other file operation to finish.')
+    }
+    branches.forEach(branch => folderMutations.add(branch))
+    transferring.add(owner)
+    try { const root = await store.rootFor(id); trustedWindow(event); return await action(root) }
+    finally { branches.forEach(branch => folderMutations.delete(branch)); transferring.delete(owner) }
+  }
+
+  handle('transfer-entries', 'The items could not be transferred.', async (event, id, token, directory, move) => {
+    if (typeof id !== 'string' || typeof move !== 'boolean') throw new WorkspaceAccessError('Invalid file transfer.')
+    const { selected, files } = selectedBatch(event,id,token,'clipboard')
+    const parts = parseProjectReference(directory)
+    const destinations = files.map(file => [...parts,file.parts.at(-1)!].join('/'))
+    const sources = files.map(file => file.parts.join('/'))
+    const canonical = (value:string) => process.platform === 'win32' ? value.toLowerCase() : value
+    if (files.some((file,index) => file.info.isDirectory() && within(canonical(destinations[index]),canonical(sources[index])) && destinations[index] !== sources[index])) throw new WorkspaceAccessError('A folder cannot be transferred inside itself.')
+    if (new Set(destinations.map(canonical)).size !== destinations.length || (move && destinations.some((target,index) => canonical(target)===canonical(sources[index])))) throw new WorkspaceAccessError('Some selected items have the same destination or are already there.')
+    return withBatchLock(event,id,[...sources,...destinations],async root => {
+      const target=await inspectProjectTarget(root,parts)
+      if (!target.info.isDirectory()) throw new WorkspaceAccessError('Choose a destination folder.')
+      for (const file of files) await inspectCapturedEntry(root,file)
+      for (const [index,destination] of destinations.entries()) {
+        if (!move && canonical(destination)===canonical(sources[index])) continue // intentional same-folder duplicate
+        const name=destination.split('/').at(-1)!
+        try { await lstat(path.join(target.target,name)); throw new WorkspaceAccessError('An item with this name already exists. Nothing was overwritten.') }
+        catch(error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+      }
+      const outcome:ProjectBatchOutcome={completed:[]}
+      for (let index=0;index<files.length;index++) {
+        const file=files[index], relative=sources[index], folder=file.info.isDirectory()
+        let resume: (()=>void)|undefined
+        try {
+          trustedWindow(event)
+          if (batches.get(event.sender)?.get('clipboard') !== selected) throw new WorkspaceAccessError('The clipboard changed.')
+          const current=await inspectCapturedEntry(root,file)
+          if (move) {
+            const watcher=watches.get(event.sender)
+            if (folder && watcher?.projectId===id) resume=watcher.watcher?.suspendBranch(relative)
+            const destination=folder ? await renameProjectFolder(root,file,destinations[index]) : await transferProjectFile(root,file,parts.join('/'),true)
+            outcome.completed.push({path:relative,folder,destination})
+          } else {
+            // Existing staged import publishes an exclusive copy, giving same-folder copies a unique name.
+            if (!folder && canonical(destinations[index])!==canonical(relative)) await transferProjectFile(root,file,parts.join('/'),false)
+            else await importDroppedEntries(root,parts.join('/'),[current.target],file)
+            outcome.completed.push({path:relative,folder})
+          }
+        } catch(error) { outcome.error=workspaceErrorMessage(error,'Could not transfer the selected item.'); break }
+        finally { resume?.() }
+      }
+      if (move && outcome.completed.length) {
+        const completed=new Set(outcome.completed.map(item=>item.path))
+        selected.files=files.filter(file=>!completed.has(file.parts.join('/')))
+        if (!selected.files.length) batches.get(event.sender)?.delete('clipboard')
+      }
+      return outcome
+    })
+  })
+
+  handle('recycle-entries', 'Could not move these items to the Recycle Bin.', async (event,id,token) => {
+    if (typeof id !== 'string' || recycling.has(id)) throw new WorkspaceAccessError('Wait for the other deletion or restore.')
+    const { selected, files }=selectedBatch(event,id,token,'mutation')
+    const paths=files.map(file=>file.parts.join('/'))
+    recycling.add(id)
+    try { return await withBatchLock(event,id,paths,async root=>{
+      for (const file of files) await inspectCapturedEntry(root,file)
+      const outcome:ProjectBatchOutcome={completed:[]}
+      const stage=files.length<=8 && files.every(file=>file.info.isFile()) && files.reduce((sum,file)=>sum+file.info.size,0)<=32*1024*1024
+      for (const file of files) {
+        const relative=file.parts.join('/'),folder=file.info.isDirectory()
+        let resume:(()=>void)|undefined
+        try {
+          trustedWindow(event)
+          if (batches.get(event.sender)?.get('mutation')!==selected) throw new WorkspaceAccessError('The selection changed.')
+          const watcher=watches.get(event.sender)
+          if (folder && watcher?.projectId===id) resume=watcher.watcher?.suspendBranch(relative)
+          const recycle=(filename:string)=>{trustedWindow(event);return shell.trashItem(filename)}
+          if (stage) await recycleUndo.recycle(id,root,file,recycle,outcome.completed.length>0)
+          else { await recycleProjectEntry(root,file,recycle); if (!outcome.completed.length) recycleUndo.forget(id) }
+          outcome.completed.push({path:relative,folder})
+        } catch(error) { outcome.error=workspaceErrorMessage(error,'Could not recycle the selected item.'); break }
+        finally { resume?.() }
+      }
+      batches.get(event.sender)?.delete('mutation')
+      return outcome
+    }) } finally { recycling.delete(id) }
+  })
+
+  handle('list-undo-entries','Could not inspect the recent deletion.',async(event,id)=>{
+    if(typeof id!=='string')throw new WorkspaceAccessError('Choose a saved project.')
+    await store.rootFor(id);trustedWindow(event)
+    return recycleUndo.lastBatch(id).map(entry=>entry.parts.join('/'))
+  })
+  handle('undo-recycle-entries','Could not restore the deleted items.',async(event,id,expected)=>{
+    if(typeof id!=='string'||recycling.has(id)) throw new WorkspaceAccessError('Wait for the other deletion or restore.')
+    const entries=recycleUndo.lastBatch(id)
+    if (!entries.length) throw new WorkspaceAccessError('No recent deletion to undo. Use the Windows Recycle Bin for other items.')
+    if (!Array.isArray(expected) || expected.length!==entries.length || entries.some((entry,index)=>entry.parts.join('/')!==expected[index])) throw new WorkspaceAccessError('The recent deletion changed. Try Undo again.')
+    recycling.add(id)
+    try { return await withBatchLock(event,id,entries.map(entry=>entry.parts.join('/')),async root=>{
+      const outcome:ProjectBatchOutcome={completed:[]}
+      for (const entry of entries) {
+        try { const relative=await recycleUndo.undo(id,root,entry,()=>{trustedWindow(event)}); outcome.completed.push({path:relative,folder:false}) }
+        catch(error){ outcome.error=workspaceErrorMessage(error,'Could not restore this item.'); break }
+      }
+      return outcome
+    }) } finally { recycling.delete(id) }
+  })
+
   handle('capture', 'Could not select this file for transfer.', async (event, id, relative, slot, folder) => {
     if (typeof id !== 'string' || (slot !== 'clipboard' && slot !== 'drag' && slot !== 'mutation') || (folder !== undefined && (folder !== true || slot === 'drag'))) {
       throw new WorkspaceAccessError('Invalid file transfer.')
@@ -351,6 +507,7 @@ export function registerProjectIpc(rendererUrl: string) {
     }
     const pending: SourceSlot = { token: randomUUID(), projectId: id }
     current.set(slot, pending)
+    if (slot !== 'drag') batches.get(owner)?.delete(slot)
     const root = await store.rootFor(id)
     pending.file = await (folder ? captureProjectFolder(root, relative) : captureProjectFile(root, relative))
     trustedWindow(event)

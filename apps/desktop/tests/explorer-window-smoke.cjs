@@ -81,6 +81,15 @@ async function run() {
   await until("document.activeElement?.dataset.explorerEntry === ''", 'Home focuses root')
   await key('End')
   await until("document.activeElement?.dataset.explorerEntry === 'never-expanded'", 'End focuses last root sibling')
+  // Select every loaded visible row, then jump through the virtual viewport.
+  await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true}))`)
+  await js(`${list}.scrollTop=0`)
+  await until(`!!document.querySelector('[data-explorer-entry="files/item-0000.txt"][aria-pressed=true]')`,'Offscreen first row retains selection')
+  assert.ok(await btns()<80,'Select All does not mount all selected rows')
+  assert.equal(await js(`document.querySelector('[data-explorer-entry=""]').getAttribute('aria-pressed')`),'false')
+  await js(`${list}.scrollTop=${list}.scrollHeight`)
+  await until(`!!document.querySelector('[data-explorer-entry="files/item-2099.txt"][aria-pressed=true]')`,'Offscreen final row retains selection')
+  assert.ok(await btns()<80,'Virtualization remains bounded after Ctrl+A')
   assert.ok(!requests.some(r => r.folder === 'never-expanded'))
   console.log('PASS: 2,100 rows reached in-window via lazy pages; peak mounted row sample ' + peak + '; late file open, collapsed-folder breadcrumb reveal and Home/End focus; unopened folder remained unread.')
 }

@@ -139,7 +139,6 @@ export async function saveProjectDocument(root: string, reference: unknown, expe
   const parentParts = parts.slice(0, -1)
   await verifyNoRecovery(root, parentParts, filename)
   const { stored, format } = await readExpected(root, relative, expected)
-  const parent = await inspectProjectTarget(root, parentParts)
   const newline = format.crlf ? '\r\n' : '\n'
   const normalized = normalizeProjectLineEndings(draft)
   // A no-op must never rewrite mixed endings or alter file identity.
@@ -149,6 +148,27 @@ export async function saveProjectDocument(root: string, reference: unknown, expe
     throw new WorkspaceAccessError('This edit exceeds the 2 MiB limit.')
   }
   const bytes = Buffer.from((format.hasBom ? '\uFEFF' : '') + body, 'utf8')
+  return publishProjectDocument(root, relative, expected, stored, bytes)
+}
+
+/** Byte-exact Code Mode publication reuses the same guarded replacement as the editor. */
+export async function saveProjectDocumentBytes(root: string, relative: string, expected: string, bytes: Buffer, signal: AbortSignal) {
+  const parts = parseProjectReference(relative)
+  const filename = parts.at(-1)
+  if (!filename || bytes.length > maxPreviewBytes || !/^[0-9a-f]{64}$/.test(expected)) throw new WorkspaceAccessError('Invalid file replacement.')
+  decodeProjectText(bytes)
+  await verifyNoRecovery(root, parts.slice(0,-1), filename)
+  const { stored, format } = await readExpected(root, relative, expected)
+  signal.throwIfAborted()
+  if (stored.bytes.equals(bytes)) return format.document
+  return publishProjectDocument(root, relative, expected, stored, bytes, signal)
+}
+
+async function publishProjectDocument(root: string, relative: string, expected: string, stored: SavedBytes, bytes: Buffer, signal?: AbortSignal) {
+  const parts = parseProjectReference(relative)
+  const filename = parts.at(-1)!
+  const parentParts = parts.slice(0,-1)
+  const parent = await inspectProjectTarget(root, parentParts)
   const stageParts = [...parentParts, recoveryName(filename)]
   const stagePath = path.join(parent.target, stageParts.at(-1)!)
   const targetPath = path.join(parent.target, filename)
@@ -187,6 +207,7 @@ export async function saveProjectDocument(root: string, reference: unknown, expe
     const currentStage = await inspectProjectTarget(root, stageParts)
     if (!sameEntry(parent.info, currentParent.info) || !sameEntry(stageIdentity, currentStage.info) ||
         !sameContents(stored, original.stored)) throw staleDocument()
+    signal?.throwIfAborted()
     await rename(targetPath, originalPath)
     movedOriginal = true
     const backedUp = await readProjectBytes(root, [...stageParts, 'original.txt'].join('/'))
@@ -231,6 +252,50 @@ export async function saveProjectDocument(root: string, reference: unknown, expe
     throw error
   } finally {
     if (stageIdentity && !keepRecovery) await guardedCleanup(root, stageParts, stageIdentity, owned)
+    reveal()
+  }
+}
+
+
+export async function createProjectDocumentBytes(root: string, relative: string, bytes: Buffer, signal: AbortSignal, expectedParent?: Stats) {
+  const parts = parseProjectReference(relative)
+  const filename = parts.at(-1)
+  if (!filename || bytes.length > maxPreviewBytes) throw new WorkspaceAccessError('Invalid new file.')
+  decodeProjectText(bytes)
+  const parentParts = parts.slice(0,-1)
+  await verifyNoRecovery(root,parentParts,filename)
+  const parent = await inspectProjectTarget(root,parentParts)
+  if (!parent.info.isDirectory() || expectedParent && !sameEntry(expectedParent,parent.info)) throw staleDocument()
+  const stageParts = [...parentParts,recoveryName(filename)]
+  const stagePath=path.join(parent.target,stageParts.at(-1)!)
+  const editedPath=path.join(stagePath,'edited.txt')
+  const targetPath=path.join(parent.target,filename)
+  const reveal=hideActiveSaveStage(stagePath)
+  const owned=new Map<string,Stats>()
+  let identity: Stats|undefined
+  try {
+    await mkdir(stagePath,{mode:0o700})
+    identity=(await inspectProjectTarget(root,stageParts)).info
+    const output=await open(editedPath,'wx',0o666)
+    try { owned.set('edited.txt',await output.stat());await output.writeFile(bytes);await output.sync() }
+    finally { await output.close() }
+    const latestParent=await inspectProjectTarget(root,parentParts)
+    const latestStage=await inspectProjectTarget(root,stageParts)
+    if (!sameEntry(parent.info,latestParent.info)||!sameEntry(identity,latestStage.info)) throw staleDocument()
+    signal.throwIfAborted()
+    // Link cannot overwrite a racing file or directory; publish only complete bytes.
+    await link(editedPath,targetPath)
+    const published=await readProjectBytes(root,relative)
+    if (!published.bytes.equals(bytes)||!sameEntry(published.info,owned.get('edited.txt')!)) throw staleDocument()
+    const staged=await inspectProjectTarget(root,[...stageParts,'edited.txt'])
+    if (!sameEntry(staged.info,published.info)) throw staleDocument()
+    await unlink(staged.target);owned.delete('edited.txt')
+    return describeDocument(await readProjectBytes(root,relative)).document
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code==='EEXIST') throw new ProjectDocumentConflict('The destination already exists or an interrupted save needs attention.')
+    throw error
+  } finally {
+    if(identity)await guardedCleanup(root,stageParts,identity,owned)
     reveal()
   }
 }

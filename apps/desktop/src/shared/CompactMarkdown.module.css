@@ -56,8 +56,8 @@
 
 /* Chat block boundaries use the painted content edge. Trim only the first
    text line, not subsequent Markdown paragraphs, and give text and framed
-   blocks the same optical inset from the preceding activity row. */
-.chatBoundary.chatBoundary { padding-block-start: var(--chat-markdown-boundary-inset, 7px); }
+   blocks the same optical inset from the preceding activity row (matching the text inset in a 20px activity header). */
+.chatBoundary.chatBoundary { padding-block-start: var(--chat-markdown-boundary-inset, 5px); }
 .chatBoundary > p:first-child,
 .chatBoundary > :is(h1, h2, h3, h4, h5, h6):first-child > span:first-child,
 .chatBoundary > :is(ul, ol):first-child > li:first-child:not(:has(> p:first-child)),

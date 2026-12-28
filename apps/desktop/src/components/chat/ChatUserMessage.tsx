@@ -1,7 +1,5 @@
 import { Fragment, memo } from 'react'
-import { Undo2 } from 'lucide-react'
 import type { ComposerDraft } from '../../shared/composerMentions'
-import { IconButton } from '../ui/components/button/Button'
 import styles from './ChatMessages.module.css'
 import highlight from './MentionHighlights.module.css'
 
@@ -34,15 +32,9 @@ const MentionText = memo(function MentionText({ draft }: { draft: ComposerDraft 
 })
 
 export function ChatUserMessage({ text, draft, onEdit }: Props) {
-  return <div className={styles.userSurface}>
+  return <div className={styles.userSurface} data-user-surface onClick={onEdit ? event => {
+    if (!event.defaultPrevented && event.button === 0 && !window.getSelection()?.toString()) onEdit()
+  } : undefined}>
     {draft?.mentions.length ? <MentionText draft={draft} /> : <p data-message-body>{draft?.text ?? text}</p>}
-    {onEdit && <div className={styles.revertFade}>
-      <div className={styles.revertButtonSurface}>
-        <IconButton variant="ghost" size="sm" label="Revert and edit this message" title="Revert and edit this message"
-          className={styles.revertButton} onClick={event => { event.stopPropagation(); onEdit() }}>
-          <Undo2 size={13} aria-hidden="true" />
-        </IconButton>
-      </div>
-    </div>}
   </div>
 }

@@ -96,8 +96,10 @@ function NextFolderPage({ folder, load }: { folder: string; load: (id: string) =
   }, [load, folder])
   return <span ref={marker} />
 }
+interface RecentExplorerEntry { projectId: string; parent: string; relative: string; folder: boolean }
+
 function folderNode(id: string, label: string, directories: Record<string, WorkspaceResult<DirectoryListing>>, loadMore: (id: string) => void,
-  leadingFiles: ReadonlyMap<string, string>, revealPath?: string,
+  recentByParent: ReadonlyMap<string, readonly RecentExplorerEntry[]>, revealPath?: string,
 ): FileExplorerNode {
   const listing = Object.hasOwn(directories, id) ? directories[id] : undefined
   const children: FileExplorerNode[] = []
@@ -105,35 +107,46 @@ function folderNode(id: string, label: string, directories: Record<string, Works
     for (const entry of listing.value.entries) {
       const childId = id ? `${id}/${entry.name}` : entry.name
       children.push(entry.kind === 'directory'
-        ? folderNode(childId, entry.name, directories, loadMore, leadingFiles, revealPath)
+        ? folderNode(childId, entry.name, directories, loadMore, recentByParent, revealPath)
         : { id: childId, label: entry.name, get icon() { return <WorkspaceFileIcon filename={entry.name} /> } })
     }
-    const leading = leadingFiles.get(id)
-    if (leading) {
-      const index = children.findIndex(child => child.id === leading)
-      const firstFile = children.findIndex(child => child.children === undefined)
-      if (firstFile >= 0 && index > firstFile) children.splice(firstFile, 0, children.splice(index, 1)[0])
-      else if (index < 0 && listing.value.limited && leading === revealPath) {
-        // Show this confirmed file while its sorted page is fetched, without
-        // changing the cursor or duplicating it when that page arrives.
-        const label = leading.split('/').at(-1)!
-        children.splice(firstFile < 0 ? children.length : firstFile, 0,
-          { id: leading, label, get icon() { return <WorkspaceFileIcon filename={label} /> } })
+    const recent = recentByParent.get(id)
+    if (recent?.length) {
+      // The inline creation slot is between folders and files. Keep confirmed
+      // entries in that slot after replacing the draft, including during relists.
+      // Existing recent files retain their order when another file is created.
+      const pinned = new Map(recent.map(entry => [entry.relative, entry]))
+      const existing = new Map(children.filter(child => pinned.has(child.id)).map(child => [child.id, child]))
+      if (listing.value.limited && revealPath && pinned.has(revealPath) && !existing.has(revealPath)) {
+        const entry = pinned.get(revealPath)!
+        const name = revealPath.split('/').at(-1)!
+        existing.set(revealPath, entry.folder
+          ? folderNode(revealPath, name, directories, loadMore, recentByParent, revealPath)
+          : { id: revealPath, label: name, get icon() { return <WorkspaceFileIcon filename={name} /> } })
       }
+      const unpinned = children.filter(child => !existing.has(child.id))
+      const firstFile = unpinned.findIndex(child => child.children === undefined)
+      const boundary = firstFile < 0 ? unpinned.length : firstFile
+      const recentFolders = recent.filter(entry => entry.folder).reverse().flatMap(entry => existing.get(entry.relative) ?? [])
+      const recentFiles = recent.filter(entry => !entry.folder).flatMap(entry => existing.get(entry.relative) ?? [])
+      children.splice(0, children.length, ...unpinned.slice(0, boundary), ...recentFolders, ...recentFiles, ...unpinned.slice(boundary))
     }
     if (listing.value.limited) children.push({ id: morePrefix + id, label: 'Load more files', icon: <NextFolderPage key={listing.value.entries.length} folder={id} load={loadMore} /> })
   }
   return { id, label, children }
 }
 
-function insertCreationRow(nodes: FileExplorerNode[], draft?: { parent: string; row: FileExplorerNode }): FileExplorerNode[] {
+function insertCreationRow(nodes: FileExplorerNode[], draft?: { parent: string; row: FileExplorerNode; pendingRelative?: string }): FileExplorerNode[] {
   if (!draft) return nodes
   return nodes.map(node => {
     if (!node.children) return node
     if (node.id === draft.parent) {
-      const firstFile = node.children.findIndex(child => child.children === undefined)
-      const at = firstFile < 0 ? node.children.length : firstFile
-      return { ...node, children: [...node.children.slice(0, at), draft.row, ...node.children.slice(at)] }
+      // A filesystem watcher can discover the just-published item before its
+      // create IPC reply. Keep only the naming row until that reply commits.
+      const children = draft.pendingRelative ? node.children.filter(child => child.id !== draft.pendingRelative) : node.children
+      const firstFile = children.findIndex(child => child.children === undefined)
+      const at = firstFile < 0 ? children.length : firstFile
+      return { ...node, children: [...children.slice(0, at), draft.row, ...children.slice(at)] }
     }
     return !node.id || draft.parent.startsWith(node.id + '/')
       ? { ...node, children: insertCreationRow(node.children, draft) } : node
@@ -345,9 +358,10 @@ export function EditorWorkspace({
     return () => { active = false }
   }, [gitReader, acceptBranch])
 
-  function lockRename(source: string, destination: string, descendants = false) {
+  function lockRename(source: string, destination: string, descendants = false) { return lockPaths([source,destination],descendants) }
+  function lockPaths(paths: string[], descendants = false) {
     if (!openProjectId || renameLockRef.current) return undefined
-    const next = { projectId: openProjectId, paths: new Set([source, destination]), descendants }
+    const next = { projectId: openProjectId, paths: new Set(paths), descendants }
     renameLockRef.current = next
     setRenameLock(next)
     return () => {
@@ -384,7 +398,7 @@ export function EditorWorkspace({
   }
   const foldDiffContext = activeDiffTab?.hideUnchanged ?? true
   const { directories, expanded, loadMore, tabs, active, content, image, openFile, closeFile, toggleFolder, expandFolder, expandToEntry, root, treeReady, revealPath, retry, fileMoved,
-    entryCreated, fileRecycled, fileRestored, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories } = useEditorProjectFiles(
+    entryCreated, fileRecycled, fileRestored, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories, invalidateEntryPaths, beginExplorerBatch, finishExplorerBatch } = useEditorProjectFiles(
     openProjectId, section === 'explorer', projectTabs, onChangeProjectTabs, refreshExplorerGit, !activeDiagram && !activeDiffTab && !maximized,
   )
   useExplorerGrammarWarmup(directories)
@@ -441,11 +455,19 @@ export function EditorWorkspace({
   const revealEntry = (id: string, focus?: boolean) => explorerNavigation.current?.reveal(id, focus)
   const [tabHighlight, setTabHighlight] = useState<{ projectId: string; path: string }>()
   const pendingTabReveal = useRef<typeof tabHighlight>(undefined)
-  const [recentFiles, setRecentFiles] = useState<{ projectId: string; parent: string; relative: string }[]>([])
-  const leadingFiles = useMemo(() => new Map(recentFiles.filter(file => file.projectId === openProjectId)
-    .map(file => [file.parent, file.relative])), [recentFiles, openProjectId])
-  const tree = useMemo(() => treeReady && project && root?.ok ? [folderNode('', project.name, directories, loadMore, leadingFiles, revealPath)] : [],
-    [treeReady, project, root, directories, loadMore, leadingFiles, revealPath])
+  const [recentEntries, setRecentEntries] = useState<RecentExplorerEntry[]>([])
+  const recentByParent = useMemo(() => {
+    const byParent = new Map<string, RecentExplorerEntry[]>()
+    for (const entry of recentEntries) {
+      if (entry.projectId !== openProjectId) continue
+      const siblings = byParent.get(entry.parent)
+      if (siblings) siblings.push(entry)
+      else byParent.set(entry.parent, [entry])
+    }
+    return byParent
+  }, [recentEntries, openProjectId])
+  const tree = useMemo(() => treeReady && project && root?.ok ? [folderNode('', project.name, directories, loadMore, recentByParent, revealPath)] : [],
+    [treeReady, project, root, directories, loadMore, recentByParent, revealPath])
   const explorerStarting = Boolean(project && (!root || (root.ok && (!treeReady || !gitPaintReady))))
   const selection = useExplorerSelection({ projectId: openProjectId, tree, expanded, active, toggleFolder, revealEntry })
   useEffect(() => {
@@ -529,10 +551,44 @@ export function EditorWorkspace({
       previews.close(id); setRasterPage(id, id); selection.replace(id); closeFile(id)
       selectNextAfterClose(preview ? [id, filePreviewTabId(preview)] : [id])
     }, onOpen: selectFile, onReload: reloadDocument })
+  const aiMutationLock=useRef<{id:string;lock:NonNullable<typeof renameLock>}|undefined>(undefined)
+  const aiDraftGuard=useRef(file.hasProjectDraft)
+  const explorerBatch=useRef({beginExplorerBatch,finishExplorerBatch})
+  const refreshWorkspaceChanges = useCallback((id: string, paths?: string[]) => {
+    invalidateDocuments(id, paths ?? tabs)
+    invalidateEntryPaths(id, paths)
+    if (openProjectId === id) refreshExplorerGit(true)
+  }, [invalidateDocuments, invalidateEntryPaths, tabs, openProjectId, refreshExplorerGit])
+  const aiChanged = useRef((id: string, paths: string[]) => refreshWorkspaceChanges(id, paths))
+  useLayoutEffect(() => {
+    aiDraftGuard.current = file.hasProjectDraft
+    explorerBatch.current = {beginExplorerBatch,finishExplorerBatch}
+    aiChanged.current = refreshWorkspaceChanges
+  }, [file.hasProjectDraft, refreshWorkspaceChanges, beginExplorerBatch, finishExplorerBatch])
+  useEffect(()=>{
+    const bridge=window.tidecodeAi
+    if(!bridge?.onMutationGuard)return
+    const unlock=(id:string)=>{
+      explorerBatch.current.finishExplorerBatch(id)
+      if(aiMutationLock.current?.id!==id)return
+      const lock=aiMutationLock.current.lock
+      aiMutationLock.current=undefined
+      if(renameLockRef.current===lock){renameLockRef.current=undefined;setRenameLock(undefined)}
+    }
+    const guard=bridge.onMutationGuard(request=>{
+      if(renameLockRef.current||aiDraftGuard.current(request.projectId,request.paths,request.folder))return false
+      const lock={projectId:request.projectId,paths:new Set(request.paths),descendants:request.folder}
+      aiMutationLock.current={id:request.id,lock};renameLockRef.current=lock;setRenameLock(lock)
+      if(request.batch)explorerBatch.current.beginExplorerBatch(request.id,request.projectId,request.paths)
+      return true
+    })
+    const release=bridge.onMutationGuardRelease(unlock)
+    const changed=bridge.onWorkspaceChanged((id,paths)=>aiChanged.current(id,paths))
+    return ()=>{guard();release();changed();if(aiMutationLock.current)unlock(aiMutationLock.current.id)}
+  },[])
   const hasGitDraft = (paths?: readonly string[]) => !!project && file.hasProjectDraft(project.id, paths)
   function refreshAfterGit(paths?: string[]) {
-    if (openProjectId) invalidateDocuments(openProjectId, paths ?? tabs)
-    retry()
+    if (openProjectId) refreshWorkspaceChanges(openProjectId, paths)
   }
   async function applyProjectReplace(request: ProjectReplaceRequest, paths: string[]) {
     const projectId = openProjectId
@@ -557,8 +613,9 @@ export function EditorWorkspace({
   }
 
   function fileLocked(relative: string, lock = renameLock) {
+    const canonical=(value:string)=>navigator.userAgent.includes('Windows')?value.toLowerCase():value
     return lock?.projectId === openProjectId && lock &&
-      [...lock.paths].some(path => relative === path || (lock.descendants && relative.startsWith(path + '/')))
+      [...lock.paths].some(path => canonical(relative) === canonical(path) || (lock.descendants && canonical(relative).startsWith(canonical(path) + '/')))
   }
   const [searchJump, setSearchJump] = useState<{ projectId: string; match: ProjectSearchMatch }>()
   const [searchEditor, setSearchEditor] = useState<{ projectId: string | null; path: string; editor: Monaco.IStandaloneCodeEditor }>()
@@ -765,34 +822,42 @@ export function EditorWorkspace({
           <SidebarTab active={section === 'explorer'}>
             <ExplorerFileActions key={project?.id} projectId={root?.ok ? project?.id : undefined} projectName={project?.name}
               gitStatus={gitLabels}
-              expandFolder={expandFolder} onOpen={selectFile} onSelect={selection.select}
+              expandFolder={expandFolder} onOpen={selectFile} onSelect={selection.select} onClearSelection={selection.clear} selectedNodes={selection.selectedNodes} selectionCleared={selection.selectionCleared}
               onTreeKeyDown={selection.onKeyDown}
-              getRowClass={(id, isDropTarget) => id === selection.selected && !isDropTarget
+              getRowClass={(id, isDropTarget) => selection.selectedIds.has(id) && !isDropTarget
                 ? [styles.explorerRow, styles.explorerSelected,
                   tabHighlight?.projectId === openProjectId && tabHighlight?.path === id ? styles.explorerTabHighlight : ''].join(' ')
                 : styles.explorerRow}
-              onMoved={(source, destination, folder) => { previews.close(source, folder); selection.replace(source, destination, folder); fileMoved(source, destination, folder) }}
+              onMoved={(source, destination, folder) => {
+                setRecentEntries(previous => previous.filter(entry => entry.projectId !== openProjectId ||
+                  (entry.relative !== source && !(folder && entry.relative.startsWith(source + '/')))))
+                previews.close(source, folder); selection.replace(source, destination, folder); fileMoved(source, destination, folder)
+              }}
+              entryLoaded={(parent, name) => {
+                const listing = directories[parent]
+                return !!listing?.ok && listing.value.entries.some(entry => entry.name === name)
+              }}
               onCreated={(id, folder) => {
                 selection.select(id)
                 if (!folder && openProjectId && !rasterMediaType(id)) setEditorFocusRequest({ projectId: openProjectId, path: id })
                 entryCreated(id, folder)
-                if (!folder && openProjectId) {
+                if (openProjectId) {
                   const parent = id.slice(0, Math.max(0, id.lastIndexOf('/')))
-                  setRecentFiles(previous => [{ projectId: openProjectId, parent, relative: id },
-                    ...previous.filter(file => file.projectId !== openProjectId || file.parent !== parent)].slice(0, 32))
+                  setRecentEntries(previous => [{ projectId: openProjectId, parent, relative: id, folder },
+                    ...previous.filter(entry => entry.projectId !== openProjectId || entry.relative !== id)].slice(0, 32))
                   refreshExplorerGit(true)
                 }
               }}
               onImported={invalidateDirectories}
-              onRemoved={id => {
-                setRecentFiles(previous => previous.filter(file => file.projectId !== openProjectId || file.relative !== id))
-                previews.close(id); selection.replace(id); fileRecycled(id)
+              onRemoved={(id,folder) => {
+                setRecentEntries(previous => previous.filter(entry => entry.projectId !== openProjectId || (entry.relative !== id && !(folder && entry.relative.startsWith(id+'/')))))
+                previews.close(id,folder); selection.replace(id,undefined,folder); fileRecycled(id,folder)
               }} hasDraft={file.isDirty}
               onRestored={id => { fileRestored(id); refreshExplorerGit(true) }}
-              lockRename={lockRename} renamePending={Boolean(renameLock)}>
-            {(getRowProps, draft) => <FileExplorer className={styles.explorerTree} data-workspace-fade-tree data-empty-project={!!root?.ok && root.value.entries.length === 0 && !root.value.limited && !draft || undefined} navigationRef={explorerNavigation} virtualRowHeight={32} aria-label="Project files" aria-busy={explorerStarting || undefined} heading={null} nodes={explorerStarting ? [] : insertCreationRow(tree, draft)} expanded={expanded} selected={selection.selected}
+              lockRename={lockRename} lockPaths={lockPaths} renamePending={Boolean(renameLock)}>
+            {(getRowProps, draft) => <FileExplorer className={styles.explorerTree} data-workspace-fade-tree data-empty-project={!!root?.ok && root.value.entries.length === 0 && !root.value.limited && !draft || undefined} navigationRef={explorerNavigation} virtualRowHeight={32} aria-label="Project files" aria-busy={explorerStarting || undefined} heading={null} nodes={explorerStarting ? [] : insertCreationRow(tree, draft)} expanded={expanded} selected={selection.selected} selectedIds={selection.selectedIds}
               onToggleFolder={selectFolder} onSelectFile={id => id.startsWith(morePrefix) ? loadMore(id.slice(morePrefix.length)) : selectFile(id)}
-              getRowProps={node => node.id.startsWith(morePrefix) ? { className: styles.explorerRow, onKeyDown: event => selection.onKeyDown(event, node.id) } : getRowProps(node)}
+              getRowProps={node => node.id.startsWith(morePrefix) ? { className: styles.explorerRow, onKeyDown: event => selection.onKeyDown(event, node.id) } : { ...getRowProps(node), onClick: event => selection.onModifierClick(event,node.id) }}
               empty={explorerStarting ? (
                 <div className={styles.explorerSkeleton} data-explorer-skeleton aria-hidden="true">
                   <ChevronRight size={14} data-open={expanded.includes('')} />

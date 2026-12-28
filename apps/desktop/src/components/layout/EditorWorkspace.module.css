@@ -133,6 +133,8 @@
   background: var(--explorer-selection);
   color: var(--ss-text);
 }
+/* Select-all also paints when the Explorer whitespace owns focus, rather than a row. */
+[data-explorer-menu-open]:focus .explorerTree .explorerRow.explorerSelected,
 .explorerTree:has(.explorerRow:focus, [data-inline-rename]:focus-within) .explorerRow.explorerSelected,
 [data-explorer-menu-open="true"] .explorerTree .explorerRow.explorerSelected {
   background: var(--ss-selected);

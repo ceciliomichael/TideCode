@@ -21,13 +21,39 @@ export const aiModelKey = (model: Pick<AiModel,'id'|'profileId'|'providerKind'>)
 export interface AiProfile { id: string; label: string; email?: string; connected: boolean; planEnabled: boolean }
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
-export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; messages: AiTextMessage[]; system?: string; task?: true }
-export type AiRunEvent = { id: string; type: 'text' | 'reasoning'; delta: string }
+export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; messages: AiTextMessage[]; system?: string; task?: true; codeModeHistory?: import('ai').ModelMessage[] }
+export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number }
+export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
+export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
+export interface MutationPreview {
+  id: string; kind: 'edit' | 'create' | 'delete' | 'inspect'; path: string; folder?: boolean; summary: string
+  files: MutationFile[]; diffs: WorkspaceDiff[]
+}
+export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; folder: boolean; batch?: boolean }
+export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolean } & (
+  { kind: 'discovery'; entries: { name: string; description: string }[] } |
+  { kind: 'read'; path: string; startLine: number; endLine: number; text: string } |
+  { kind: 'list'; path: string; entries: string[] } |
+  { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] } |
+  { kind: 'error'; message: string } |
+  { kind: 'mutation'; action: 'edit' | 'create' | 'delete'; path: string; folder?: boolean; files: MutationFile[]; addedLines: number; removedLines: number } |
+  { kind: 'denied'; message: string }
+)
+export type AiRunEvent = ({ id: string; type: 'text' | 'reasoning'; delta: string }
+  | { id: string; type: 'working' }
+  | { id: string; type: 'context'; estimate: AiContextEstimate }
+  | { id: string; type: 'tool'; receipts: WorkspaceToolReceipt[] }
+  | { id: string; type: 'approval'; proposal: MutationPreview }
+  | { id: string; type: 'approval-cleared'; proposalId: string }
   | { id: string; type: 'completed'; usage?: { inputTokens: number; outputTokens: number } }
   | { id: string; type: 'cancelled' }
   | { id: string; type: 'withdrawn'; threadId: string; threadRemoved: boolean }
-  | { id: string; type: 'error'; message: string }
+  | { id: string; type: 'error'; message: string }) & { at?: number }
 export type AiResult<T> = { ok: true; value: T } | { ok: false; message: string }
+export interface RevertPreview {
+  id: string; threadId: string; turnId: string; tailId: string; projectId: string
+  paths: string[]; state: 'undoing' | 'preview' | 'redoing' | 'blocked'
+}
 export interface AiBridge {
   state(): Promise<AiResult<AiProviderState>>
   signIn(profileId?: string): Promise<AiResult<AiProviderState>>
@@ -45,5 +71,13 @@ export interface AiBridge {
   cancelGitMessage(id: string): Promise<AiResult<void>>
   start(request: import('./chatHistory').ChatStartRequest): Promise<AiResult<{ text: string }>>
   cancel(id: string, withdrawEmpty?: boolean): Promise<AiResult<void>>
+  previewRevert(threadId:string,turnId:string,tailId:string):Promise<AiResult<RevertPreview>>
+  redoRevert(id:string):Promise<AiResult<void>>
+  pendingReverts():Promise<AiResult<RevertPreview[]>>
+  decideApproval(runId: string, proposalId: string, decision: 'approved' | 'denied'): Promise<AiResult<void>>
+  onMutationGuardRelease(receive:(id:string)=>void):()=>void
+  onMutationGuard(receive: (request: MutationGuardRequest) => boolean): () => void
+  onWorkspaceChanged(receive: (projectId: string, paths: string[]) => void): () => void
+  readToolDiff(runId: string, receiptId: string, path: string): Promise<AiResult<WorkspaceDiff>>
   onRunEvent(receive: (event: AiRunEvent) => void): () => void
 }

@@ -51,7 +51,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const { workspace, setView, updateLayout, updateProjectTabs } = useWorkspaceState(startup.state, appSettings.workspaceView)
   const settings = { ...appSettings, workspaceView: workspace.view }
   const editorView = settings.workspaceView === 'editor'
-  const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }))
+  const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }), settings.chatApprovalMode)
   const activeChatTab = editorView && workspace.layout.editorChatOpen ? chat.editorTabs.activeId : undefined
   // Weight rich output conservatively by source size; never evict the active surface.
   const chatBytes = useMemo(() => 64 * 1024 + JSON.stringify(chat.active?.messages ?? []).length * 12, [chat.active?.messages])
@@ -88,8 +88,12 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   }
   const switchFromProfileId = boundProfile && selectedModel && boundProfile !== selectedModel.profileId ? boundProfile : undefined
   const [providerTransfer, setProviderTransfer] = useState<{ threadId: string; previous: string; model: string; profileId: string; effort: string; text: string; draft: ComposerDraft } | null>(null)
-  const contextUsage = useContextEstimate(chat.active?.id, modelSelection.model, chat.active?.messages, selectedModel?.id)
-  const running = chat.active?.messages.some(message => message.live?.status === 'running') ?? false
+  const liveRun = chat.active?.messages.find(message => message.live?.status === 'running')?.live
+  const running = !!liveRun
+  // Composer selections apply to the next message; show the active run's
+  // measured input and actual budget while the provider is still working.
+  const runningModel = liveRun && modelOptions.find(model => model.id === liveRun.model && model.profileId === boundProfile)
+  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, chat.active?.messages, runningModel?.id ?? selectedModel?.id)
   const pickingProject = useRef(false)
   const [pendingSwitch, setPendingSwitch] = useState<ContextSwitch | null>(null)
   const [deletingThread, setDeletingThread] = useState<string | null>(null)
@@ -267,7 +271,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   })
 
   const composerProps = {
-    models: modelOptions, modelsLoading, historyLoading: chat.historyLoading, contextUsage, sendOnEnter: settings.sendMessageOnEnter,
+    models: modelOptions, modelsLoading, historyLoading: chat.historyLoading, contextUsage, runningContextLimit: liveRun?.contextEstimate?.contextWindowTokens ?? runningModel?.contextWindowTokens, sendOnEnter: settings.sendMessageOnEnter,
     projectId: chat.projects.find(project => project.id === chat.currentProjectId)?.id,
     approvalMode: settings.chatApprovalMode, onApprovalMode: (mode: AppSettings['chatApprovalMode']) => updateAppSettings({ chatApprovalMode: mode }), modelSelection, onModelSelection: setModelSelection,
     onStop: () => { activeMessages.current?.pauseFollow(); chat.cancelActive() },
@@ -276,8 +280,10 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     onBranchMessage: chat.active && typeof window.tidecodeChatHistory?.branch === 'function' && !editing.edit?.busy
       ? (turnId: string) => chat.branchChat(chat.active!.id,turnId) : undefined,
     onEditMessage: chat.active && !chat.active.archived && !editing.edit?.busy ? editing.begin : undefined,
+    onRevertMessage: chat.active && !chat.active.archived && !editing.edit?.busy ? editing.beginRevert : undefined,
     editingTurnId: editing.edit?.turnId,
-    editComposer: editing.edit ? <ChatComposer key={editing.edit.turnId} {...composerProps} running={false}
+    revertPreview: !!editing.edit?.preview,
+    editComposer: editing.edit && !editing.edit.preparing ? <ChatComposer key={editing.edit.turnId} {...composerProps} running={false}
       draft={{ ...editing.edit.draft, onChange: editing.change }} onSend={editing.request} onCancelEdit={editing.dismiss}
       editingDialogOpen={editing.edit.confirming} historyLoading={chat.historyLoading || editing.edit.busy} /> : undefined,
   }
@@ -342,17 +348,18 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             return <Activity key={id} mode={selected ? 'visible' : 'hidden'}>
               <ChatMessages ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id}
                 {...(selected ? editProps : {})}
-                onDecision={chat.decideMockAction}
+                onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
                 composerMenuOpen={selected && composerMenuOpen} scrollState={chat.editorTabs.scrollFor(id)} approvalState={chat.editorTabs.approvalFor(id)}
                 emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name ?? 'Chats'} />
             </Activity>
           })}
           {!editorView && <ChatMessages ref={activeMessages} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
             {...editProps}
-            onDecision={chat.decideMockAction}
+            onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
             composerMenuOpen={composerMenuOpen} approvalState={chat.active ? chat.editorTabs.approvalFor(chat.active.id) : undefined} />}
           <footer className={styles.footer}>
-            {chat.historyError && <div role="alert" className={styles.archived}><span>{chat.historyError}</span><Button variant="ghost" onClick={chat.retryHistory}>Dismiss / retry</Button></div>}
+
+            {chat.historyError && !editing.edit?.preview && <div role="alert" className={styles.archived}><span>{chat.historyError}</span><Button variant="ghost" onClick={chat.retryHistory}>Dismiss / retry</Button></div>}
             {chat.active?.archived ? (
               <Card variant="outline" className={styles.archivedThread} data-archived-thread>
                 <div className={identity.identity} role="status">
@@ -427,8 +434,13 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             }
           }}>Switch and send</Button>
         </>} />}
+      {(editing.error || (editing.edit?.preview && chat.historyError)) && !editing.edit?.confirming && <Dialog open role="alertdialog" title="Workspace revert" description={editing.error ?? chat.historyError} size="sm" hideClose
+        onOpenChange={open=>{if(!open&&!editing.recovering){editing.clearError();if(chat.historyError)chat.retryHistory()}}} actions={<>
+          <Button variant="ghost" disabled={editing.recovering} onClick={()=>{editing.clearError();if(chat.historyError)chat.retryHistory()}}>Close</Button>
+          {(editing.edit?.preview || editing.recovery[0]) && <Button variant="primary" disabled={editing.recovering} onClick={()=>void editing.retryRecovery((editing.edit?.preview ?? editing.recovery[0]).id)}>Restore workspace</Button>}
+        </>} />}
       {editing.edit?.confirming && <Dialog open role="alertdialog" title="Replace this message?"
-        description={"TideCode will replace this message and remove its reply and any later messages from this chat. Your project files won't change." + (switchFromProfileId ? ' The remaining conversation history, including mentioned paths, will be sent to ' + selectedModel?.providerLabel + '.' : '')} size="sm" hideClose
+        description={"TideCode will undo tool changes from this message onward, then replace it and remove its later replies. Conflicting file changes will block the resend." + (switchFromProfileId ? ' The remaining conversation history, including mentioned paths, will be sent to ' + selectedModel?.providerLabel + '.' : '')} size="sm" hideClose
         onOpenChange={open => { if (!open) editing.cancelConfirmation() }} actions={<>
           <Button autoFocus variant="ghost" disabled={editing.edit.busy} onClick={editing.cancelConfirmation}>Cancel</Button>
           <Button variant="destructive" disabled={editing.edit.busy} onClick={() => { void editing.confirm(async (text,draft,guard) => {

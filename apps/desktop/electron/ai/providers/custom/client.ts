@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { smoothStream, streamText } from 'ai'
+import { codeModeTools, ContextLimitError, type CodeModeStep } from '../../codeMode/loop.ts'
 import type { AiRunEvent, AiRunRequest } from '../../../../src/shared/ai'
 import type { CustomModel } from '../../../../src/shared/customProviders'
 import { modelId, reasoningBody, validateBaseURL, type CustomProfile } from './configuration.ts'
@@ -43,7 +44,8 @@ export async function discoverCustomModels(baseURL: string, apiKey: string, tran
   }
 }
 
-export async function streamCustomChat(profile: CustomProfile, model: CustomModel, request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, transport = fetch) {
+export async function streamCustomChat(profile: CustomProfile, model: CustomModel, request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, transport = fetch, step?: CodeModeStep) {
+  let budgetError: ContextLimitError | undefined
   const baseURL = validateBaseURL(profile.baseURL)
   const mapping = reasoningBody(model.reasoning, request.effort)
   const provider = createOpenAICompatible({
@@ -65,23 +67,28 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
       parent[leaf] = mapping.value
       return result
     },
-    fetch: (input, init) => {
+    fetch: async (input, init) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
       if (url.href !== baseURL + '/chat/completions' || init?.method !== 'POST') throw new Error('Unsupported custom provider request.')
       const headers = new Headers(init.headers)
       // Never forward any ChatGPT credential or ambient API key.
       if (profile.apiKey) headers.set('Authorization', 'Bearer ' + profile.apiKey)
       else headers.delete('Authorization')
+      if (step) {
+        if (typeof init.body !== 'string') throw new Error('Invalid provider request.')
+        try { await step.admit(init.body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
+      }
       return transport(url, { ...init, headers, redirect: 'error' })
     },
   })
   try {
     const response = streamText({
-      model: provider.chatModel(request.model), messages: request.messages, maxRetries: 0,
+      model: provider.chatModel(request.model), messages: step?.messages ?? request.messages, maxRetries: 0,
+      ...(step ? { tools: codeModeTools, maxOutputTokens: step.maxOutputTokens } : {}),
       ...(request.system ? { system: request.system } : {}),
       ...(request.task ? { maxOutputTokens: 1024 } : {}),
       abortSignal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
-      ...(request.task ? { onError: () => undefined } : { experimental_transform: smoothStream({ delayInMs: 16, chunking: 'word' }) }),
+      ...(request.task || step ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: 'word' }) } : {}),
     })
     let finished = false
     for await (const part of response.fullStream) {
@@ -97,10 +104,12 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
     }
     signal.throwIfAborted()
     if (!finished) throw new Error('Custom provider stream ended before completion.')
+    if (step) step.complete({ messages: await response.responseMessages, calls: await response.toolCalls, finishReason: await response.finishReason })
     const usage = await response.totalUsage
     if (usage.inputTokens !== undefined && usage.outputTokens !== undefined) return { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
-  } catch (error) {
+  } catch {
     if (signal.aborted) throw signal.reason
+    if (budgetError) throw budgetError
     // Provider errors may contain full request bodies, URLs and secrets.
     throw new Error('Custom provider request failed. Check the model, connection and reasoning settings.')
   }

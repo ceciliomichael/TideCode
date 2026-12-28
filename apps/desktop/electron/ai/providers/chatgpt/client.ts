@@ -1,10 +1,11 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { smoothStream, streamText } from 'ai'
+import { codeModeTools, ContextLimitError, type CodeModeStep } from '../../codeMode/loop.ts'
 import type { AiRunRequest, AiRunEvent } from '../../../../src/shared/ai'
 
 // ChatGPT plan usage accepts a narrower subset of Responses than the Platform API.
 // Enforce the documented route and request shape after SDK serialization.
-export function normalizeRequest(body: string, task = false) {
+export function normalizeRequest(body: string, task = false, codeMode = false) {
   const parsed = JSON.parse(body) as Record<string, unknown>
   if (typeof parsed.model !== 'string' || !Array.isArray(parsed.input)) throw new Error('Invalid Responses request.')
   if (task) {
@@ -17,7 +18,7 @@ export function normalizeRequest(body: string, task = false) {
     }
     delete parsed.include
   }
-  const allowed = ['model', 'input', 'instructions', 'reasoning', 'include']
+  const allowed = ['model', 'input', 'instructions', 'reasoning', 'include', ...(codeMode ? ['tools', 'tool_choice'] : [])]
   return JSON.stringify({ ...Object.fromEntries(Object.entries(parsed).filter(([key]) => allowed.includes(key))), store: false, stream: true })
 }
 // Smooth provider bursts without imposing a fixed character-by-character speed.
@@ -29,19 +30,22 @@ function presentationChunk(buffer: string): string | null {
   return buffer.slice(0, end)
 }
 
-export async function streamChat(token: string, request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, transport = fetch) {
+export async function streamChat(token: string, request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, transport = fetch, step?: CodeModeStep) {
+  let budgetError: ContextLimitError | undefined
   const provider = createOpenAI({ apiKey: token, baseURL: 'https://api.openai.com/v1', fetch: async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
     if (url.href !== 'https://api.openai.com/v1/responses' || init?.method !== 'POST' || typeof init.body !== 'string') throw new Error('Unsupported ChatGPT plan request.')
     const headers = new Headers(init.headers)
     headers.set('Authorization', `Bearer ${token}`)
     headers.delete('openai-organization'); headers.delete('openai-project')
-    return transport(url, { ...init, body: normalizeRequest(init.body, request.task), headers, redirect: 'error' })
+    const body = normalizeRequest(init.body, request.task, !!step)
+    try { await step?.admit(body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
+    return transport(url, { ...init, body, headers, redirect: 'error' })
   } })
-  const result = streamText({ model: provider.responses(request.model), messages: request.messages, ...(request.system ? { system: request.system } : {}),
+  const result = streamText({ model: provider.responses(request.model), messages: step?.messages ?? request.messages, ...(step ? { tools: codeModeTools } : {}), ...(request.system ? { system: request.system } : {}),
     providerOptions: { openai: { store: false, ...(request.effort ? { reasoningEffort: request.effort, ...(request.effort !== 'none' && !request.task ? { reasoningSummary: 'auto' as const } : {}) } : {}) } },
     abortSignal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]), maxRetries: 0, includeRawChunks: true,
-    ...(request.task ? { onError: () => undefined } : { experimental_transform: smoothStream({ delayInMs: 16, chunking: presentationChunk }) }) })
+    ...(request.task || step ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: presentationChunk }) } : {}) })
   let completed = false
   const reasoningParts = new Set<string>()
   let reasoningTail = ''
@@ -65,10 +69,11 @@ export async function streamChat(token: string, request: AiRunRequest, signal: A
       const raw = part.rawValue as { type?: string } | null
       if (raw?.type === 'response.completed') completed = true
       if (raw?.type === 'response.failed' || raw?.type === 'response.incomplete') throw new Error('ChatGPT response did not complete.')
-    } else if (part.type === 'error') throw new Error('ChatGPT request failed. Check your connection and plan usage.')
+    } else if (part.type === 'error') throw budgetError ?? new Error('ChatGPT request failed. Check your connection and plan usage.')
   }
   signal.throwIfAborted()
   if (!completed) throw new Error('ChatGPT stream ended before completion.')
+  if (step) step.complete({ messages: await result.responseMessages, calls: await result.toolCalls, finishReason: await result.finishReason })
   const usage = await result.totalUsage
   if (usage.inputTokens !== undefined && usage.outputTokens !== undefined) return { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
 }

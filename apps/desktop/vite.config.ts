@@ -12,8 +12,13 @@ export default defineConfig({
         vite: {
           build: {
             emptyOutDir: false,
-            lib: { entry: 'electron/main.ts', formats: ['cjs'], fileName: () => 'main.cjs' },
-            rollupOptions: { external: ['node-pty', '@vscode/ripgrep'] },
+            // The plugin merges library format arrays with its ESM default.
+            // Use one explicit CommonJS output for both watch and production.
+            lib: { entry: 'electron/main.ts' },
+            rolldownOptions: {
+              external: ['node-pty', '@vscode/ripgrep', 'quickjs-emscripten'],
+              output: [{ format: 'cjs', entryFileNames: 'main.cjs', chunkFileNames: '[name]-[hash].cjs' }],
+            },
           },
         },
       },
@@ -23,7 +28,10 @@ export default defineConfig({
         vite: {
           build: {
             emptyOutDir: false,
-            lib: { entry: 'electron/preload.ts', formats: ['cjs'], fileName: () => 'preload.cjs' },
+            lib: { entry: 'electron/preload.ts' },
+            rolldownOptions: {
+              output: [{ format: 'cjs', entryFileNames: 'preload.cjs', codeSplitting: false }],
+            },
           },
         },
       },

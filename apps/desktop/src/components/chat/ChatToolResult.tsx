@@ -11,6 +11,7 @@ export function deletedFileDiff(file: Extract<DeletedFile, { kind: 'text' }>): P
 }
 
 export type ToolResult =
+  | { kind: 'discovery'; entries: {name:string;description:string}[] }
   | { kind: 'list'; path: string; entries: string[] }
   | { kind: 'read'; path: string; startLine: number; endLine: number; text: string }
   | { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] }
@@ -33,6 +34,10 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
       <p>Not run.</p>
     </div>
   }
+  if (result.kind === 'discovery') return <div className={styles.result}>
+    {result.entries.length ? <ul aria-label="Tool discovery results">{result.entries.map(entry=><li key={entry.name}><code>{entry.name}</code><span>{entry.description}</span></li>)}</ul> : <p>No matching tools</p>}
+  </div>
+
   if (result.kind === 'list') return <ul className={styles.directoryListing} role="list" aria-label="Directory contents">
     {result.entries.map(entry => <li key={entry}>{entry}</li>)}
   </ul>

@@ -30,6 +30,7 @@ interface ChatComposerProps {
   running: boolean
   historyLoading?: boolean
   contextUsage: ContextEstimate
+  runningContextLimit?: number
   onStop: () => void
   sendOnEnter: boolean
   approvalMode: ApprovalMode
@@ -66,7 +67,7 @@ function ComposerSelect({ options, ...props }: SelectProps) {
   )
 }
 
-export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprovalMode, modelSelection, onModelSelection, onMenuOpenChange, draft, projectId, models, modelsLoading = false, running, historyLoading, onStop, contextUsage, onCancelEdit, editingDialogOpen }: ChatComposerProps) {
+export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprovalMode, modelSelection, onModelSelection, onMenuOpenChange, draft, projectId, models, modelsLoading = false, running, historyLoading, onStop, contextUsage, runningContextLimit, onCancelEdit, editingDialogOpen }: ChatComposerProps) {
   const { text } = draft
   const [openMenu, setOpenMenu] = useState<ComposerMenu | null>(null)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
@@ -130,6 +131,8 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
     function leave(event: PointerEvent) {
       const node = event.target
       if (!(node instanceof Element) || node.closest('dialog[open]') || insidePress.current === event || form.current?.contains(node)) return
+      const chatPanel = form.current?.closest('[aria-label="AI conversation"]')
+      if (chatPanel && !chatPanel.contains(node)) return
       // React capture also follows portals belonging to this composer, so
       // choosing a file or a model in a popup is an inside press.
       onCancelEdit?.()
@@ -227,7 +230,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
           <div ref={labelSizer} className={styles.toolbarSizer} aria-hidden="true">{labels.map((label, index) => <span key={index}>{label}</span>)}</div>
         </div>
         <div ref={rightControls} className={styles.rightControls}>
-          <ContextIndicator side={editing ? 'bottom' : 'top'} usage={contextUsage} maxTokens={model.contextWindowTokens ?? getTideCodeContextWindow(model.value)} />
+          <ContextIndicator side={editing ? 'bottom' : 'top'} usage={contextUsage} maxTokens={(running ? runningContextLimit : undefined) ?? model.contextWindowTokens ?? getTideCodeContextWindow(model.value)} />
 
           <Tooltip content={running ? 'Stop response' : editing ? 'Send edited message' : 'Send message'}>
             <IconButton

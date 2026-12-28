@@ -114,6 +114,9 @@ export interface ProjectReplaceOutcome {
   skipped: { path: string; reason: string }[]
 }
 
+export interface ProjectBatchEntry { path: string; folder: boolean }
+export interface ProjectBatchOutcome { completed: (ProjectBatchEntry & { destination?: string })[]; error?: string }
+
 export interface ProjectWorkspaceBridge {
   gitSnapshot: (projectId: string, knownHistory?: string) => Promise<WorkspaceResult<GitSnapshot<GitCommit[] | null>>>
   gitBranch: (projectId: string) => Promise<WorkspaceResult<string | null>>
@@ -137,6 +140,11 @@ export interface ProjectWorkspaceBridge {
   watchDirectories: (projectId: string, subscription: string, directories: string[]) => Promise<WorkspaceResult<void>>
   stopWatching: (subscription: string) => Promise<void>
   onProjectChange: (receive: (update: ProjectWatchUpdate) => void) => () => void
+  captureEntries: (projectId: string, entries: ProjectBatchEntry[], slot: 'clipboard' | 'mutation') => Promise<WorkspaceResult<ProjectTransferSource>>
+  transferEntries: (projectId: string, token: string, directory: string, move: boolean) => Promise<WorkspaceResult<ProjectBatchOutcome>>
+  recycleEntries: (projectId: string, token: string) => Promise<WorkspaceResult<ProjectBatchOutcome>>
+  listUndoEntries: (projectId: string) => Promise<WorkspaceResult<string[]>>
+  undoRecycleEntries: (projectId: string, expected: string[]) => Promise<WorkspaceResult<ProjectBatchOutcome>>
   captureFile: (projectId: string, relativePath: string, slot: 'clipboard' | 'drag' | 'mutation') => Promise<WorkspaceResult<ProjectTransferSource>>
   transferFile: (projectId: string, token: string, directory: string, move: boolean) => Promise<WorkspaceResult<string>>
   importDroppedEntries: (projectId: string, directory: string, files: File[]) => Promise<WorkspaceResult<number>>

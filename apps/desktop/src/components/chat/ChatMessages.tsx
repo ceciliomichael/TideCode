@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref, type MouseEvent, type ReactNode } from 'react'
-import { ArrowDown, Check, Copy, GitBranch } from 'lucide-react'
+import { ArrowDown, Check, Copy, GitBranch, Undo2 } from 'lucide-react'
 import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
@@ -20,7 +20,7 @@ export interface ChatMessage {
   text: string
   turnId?: string
   draft?: ComposerDraft
-  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; reasoning: string; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; usage?: { inputTokens: number; outputTokens: number }; model?: string }
+  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
   fileDiffs?: PreviewFileDiff[]
   activity?: MockActivity
   demo?: { id: string; startedAt: number; mode: ApprovalMode; decision?: ApprovalDecision; decidedAt?: number }
@@ -41,13 +41,16 @@ interface ChatMessagesProps {
   loading?: boolean
   emptyStateFolderName?: string
   onDecision: (id: string, decision: ApprovalDecision) => void
+  onRealDecision?: (id:string,proposalId:string,decision:ApprovalDecision)=>void
   composerMenuOpen?: boolean
   scrollState?: ChatScrollState
   approvalState?: ChatApprovalState
   visible?: boolean
   tabId?: string
   onEditMessage?: (message: ChatMessage) => void
+  onRevertMessage?: (message: ChatMessage) => void
   editingTurnId?: string
+  revertPreview?: boolean
   editComposer?: ReactNode
   onBranchMessage?: (turnId: string) => Promise<void>
 }
@@ -59,7 +62,7 @@ const streamedIntro = [
 ].join('\n\n')
 
 const responseTimeFormat = new Intl.DateTimeFormat(undefined, {hour:'numeric', minute:'2-digit'})
-function ResponseCopy({ text, onBranch, finishedAt }: { text: string; onBranch?: () => Promise<void>; finishedAt?: number }) {
+function ResponseActions({ text, onBranch, finishedAt, revert }: { text?: string; onBranch?: () => Promise<void>; finishedAt?: number; revert?: { turnId: string; invoke: () => void } }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle')
   const [branching, setBranching] = useState(false)
   useEffect(() => {
@@ -70,19 +73,25 @@ function ResponseCopy({ text, onBranch, finishedAt }: { text: string; onBranch?:
   const label = status === 'copied' ? 'Copied' : status === 'error' ? 'Copy unavailable' : 'Copy response'
   return <div className={styles.responseActions}>
     {finishedAt !== undefined && Number.isFinite(finishedAt) && <time className={styles.responseTime} dateTime={new Date(finishedAt).toISOString()}>{responseTimeFormat.format(finishedAt)}</time>}
-    <Tooltip content={status === 'idle' ? 'Copy' : label} feedback={status !== 'idle'} onDismiss={() => setStatus('idle')}>
-      <IconButton className={styles.responseCopy} size="sm" variant="ghost" label={label} type="button"
+    {text && <Tooltip content={status === 'idle' ? 'Copy' : label} feedback={status !== 'idle'} onDismiss={() => setStatus('idle')}>
+      <IconButton className={styles.messageAction} size="sm" variant="ghost" label={label} type="button"
         onClick={async () => {
           try { await navigator.clipboard.writeText(text); setStatus('copied') }
           catch { setStatus('error') }
         }}>
         {status === 'copied' ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
       </IconButton>
-    </Tooltip>
+    </Tooltip>}
     {onBranch && <Tooltip content="Branch">
-      <IconButton className={styles.responseCopy} size="sm" variant="ghost" label="Branch in new chat" type="button" disabled={branching}
+      <IconButton className={styles.messageAction} size="sm" variant="ghost" label="Branch in new chat" type="button" disabled={branching}
         onClick={async () => { setBranching(true); try { await onBranch() } finally { setBranching(false) } }}>
         <GitBranch size={16} aria-hidden="true" />
+      </IconButton>
+    </Tooltip>}
+    {revert && <Tooltip content="Revert">
+      <IconButton className={styles.messageAction} size="sm" variant="ghost" label="Revert and edit this message" type="button"
+        data-revert-turn={revert.turnId} onClick={revert.invoke}>
+        <Undo2 size={16} aria-hidden="true" />
       </IconButton>
     </Tooltip>}
   </div>
@@ -116,19 +125,20 @@ function MockAssistant({ message, demo, compact, lastInTurn }: {
     {message.activity && <ChatActivity activity={message.activity} activityId={demo.id} elapsed={elapsed} mode={demo.mode} decision={demo.decision} workDuration={workDuration} />}
     {text && <p className={styles.streamed} data-streaming={!settled} aria-live={settled ? undefined : 'off'}>{text}</p>}
     {settled && <AssistantBody message={demo.mode === 'Manual' && demo.decision === 'denied' ? { ...message, fileDiffs: undefined } : message} compact={compact} />}
-    {settled && lastInTurn && message.text.trim() && <ResponseCopy text={message.text} finishedAt={endAt} />}
+    {settled && lastInTurn && message.text.trim() && <ResponseActions text={message.text} finishedAt={endAt} />}
   </>
 }
 
-export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onDecision, composerMenuOpen = false, scrollState, approvalState,
-  visible = true, tabId, onEditMessage, editingTurnId, editComposer, onBranchMessage }: ChatMessagesProps) {
+export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
+  visible = true, tabId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
   const approvalDock = useRef<ChatApprovalHandle>(null)
   const collapseOnScroll = useCallback(() => approvalDock.current?.collapse(), [])
   const streaming = messages.some(message => message.live?.status === 'running' || (message.demo && mockRunEndAt(message.demo) > Date.now()))
   const { scrollArea, content, following, atLatest, jumpToLatest, pauseFollow } = useChatFollowScroll(messages.length > 0, scrollState, collapseOnScroll, visible, streaming, messages, !!editComposer)
   useImperativeHandle(ref, () => ({ pauseFollow }))
+  const hasEditComposer = Boolean(editComposer)
   useLayoutEffect(() => {
-    if (!visible || !editingTurnId) return
+    if (!visible || !editingTurnId || !hasEditComposer) return
     const area = scrollArea.current
     const form = area?.querySelector('textarea[aria-label="Edit message"]')?.closest('form')
     if (!area || !form) return
@@ -136,7 +146,7 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
     // Keep the editor accessible when replacing a small bubble with a taller form.
     if (field.top < bounds.top + 8) area.scrollTop += field.top - bounds.top - 8
     else if (field.bottom > bounds.bottom - 8 && field.height < bounds.height - 16) area.scrollTop += field.bottom - bounds.bottom + 8
-  }, [editingTurnId, visible, scrollArea])
+  }, [editingTurnId, hasEditComposer, visible, scrollArea])
 
   const compact = emptyStateFolderName !== undefined
   const openDiff = useContext(ChatDiffTabHost)
@@ -154,7 +164,9 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
   const restoringReview = reviewAt !== null && (reviewAt <= mountedAt.current || !wasVisible.current)
   useLayoutEffect(() => { wasVisible.current = visible; return () => { wasVisible.current = false } }, [visible])
   const activeReview = visible && reviewAt !== null && Math.max(clock, Date.now()) >= reviewAt ? pending : undefined
-  const reviewId = activeReview?.demo?.id
+  const realReview=visible?messages.find(message=>message.live?.status==='running'&&message.live.pendingApproval):undefined
+  const proposal=realReview?.live?.pendingApproval
+  const reviewId = proposal?.id??activeReview?.demo?.id
   if (approvalState && reviewId && approvalState.requestId !== reviewId) {
     approvalState.requestId = reviewId
     approvalState.presentation = { seen: false, open: false }
@@ -164,6 +176,17 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
     if (result.kind === 'delete') return [{ kind: 'delete', path: result.path, folder: result.folder, onInspect: result.folder && revealFolder ? () => revealFolder(result.path) : undefined }]
     return [{ kind: result.file.status === 'added' ? 'create' : 'edit', path: result.file.filename, onInspect: openDiff ? () => openDiff('proposal:' + activeReview.demo!.id + ':' + label, result.file, true) : undefined }]
   }) ?? []
+
+  const realReviewFiles:ApprovalChange[]=proposal?[
+    {kind:proposal.kind,path:proposal.path,folder:proposal.folder,
+      summary:proposal.kind==='inspect'?proposal.summary:undefined,
+      onInspect:proposal.folder&&revealFolder?()=>revealFolder(proposal.path):!proposal.folder&&proposal.diffs.length===1&&openDiff?()=>openDiff('proposal:'+proposal.id,proposal.diffs[0],true):undefined},
+    ...(proposal.folder?proposal.files.map<ApprovalChange>(file=>{
+      const diff=proposal.diffs.find(item=>item.filename===file.path)
+      return {kind:'delete',path:file.path,onInspect:diff&&openDiff?()=>openDiff('proposal:'+proposal.id+':'+file.path,diff,true):undefined}
+    }):[])
+  ]:[]
+
 
   function navigateFragment(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
@@ -186,15 +209,15 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
     area.scrollTop += offset - 16
   }
 
-  function positionRevertOverlay(article: HTMLElement) {
-    const paragraph = article.querySelector('p')
-    if (!paragraph) return
-    const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight)
-    article.dataset.multiline = String(paragraph.getBoundingClientRect().height > lineHeight * 1.5)
+  const userTurns = new Map(messages.flatMap(message => message.role === 'user' && message.turnId ? [[message.turnId, message] as const] : []))
+  const replyTurns = new Set(messages.flatMap(message => message.role === 'assistant' && message.live ? [message.live.id] : []))
+  function revertFor(message: ChatMessage | undefined) {
+    if (!message?.turnId || !visible || !onRevertMessage) return undefined
+    return { turnId: message.turnId, invoke: () => onRevertMessage(message) }
   }
 
   return (
-    <div className={styles.viewport} data-chat-tab-content={tabId}>
+    <div className={styles.viewport} data-chat-tab-content={tabId} data-revert-preview={revertPreview || undefined}>
     <section ref={scrollArea} className={styles.scrollArea} data-workspace-edge-fade data-chat-following={following} aria-label={visible ? "Conversation" : undefined} onClick={navigateFragment}>
       {loading ? <div aria-busy="true" /> : messages.length === 0 ? (
         emptyStateFolderName !== undefined ? (
@@ -218,18 +241,14 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
           {messages.map((message, index) => {
             const lastInTurn = message.role === 'assistant' && messages[index + 1]?.role !== 'assistant'
             const editing = visible && !!editComposer && message.role === 'user' && !!message.turnId && message.turnId === editingTurnId
-            const edit = message.role === 'user' && !editing && visible && message.turnId && onEditMessage
-              ? () => onEditMessage(message) : undefined
+            const revert = message.role === 'user' ? revertFor(message) : revertFor(message.live ? userTurns.get(message.live.id) : undefined)
+            const edit = message.role === 'user' && message.turnId && visible && onEditMessage ? () => onEditMessage(message) : undefined
+            const copyText = message.live?.status !== 'running' && message.text.trim() ? message.text : undefined
             return (
             <article
               className={message.role === 'user' ? (editing ? styles.inlineEditor : styles.userMessage) : styles.assistantMessage + ' ' + compactMarkdown.container}
               data-turn-id={message.turnId}
               data-editable={edit ? 'true' : undefined}
-              onPointerEnter={edit ? event => positionRevertOverlay(event.currentTarget) : undefined}
-              onFocusCapture={edit ? event => positionRevertOverlay(event.currentTarget) : undefined}
-              onClick={edit ? event => {
-                if (!event.defaultPrevented && event.button === 0 && !window.getSelection()?.toString()) edit()
-              } : undefined}
               aria-label={message.role === 'user' ? 'You' : 'Assistant'}
               key={message.demo?.id ?? (message.turnId ? message.role + ':' + message.turnId : index)}
             >
@@ -240,20 +259,25 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
                     {message.text && <AssistantBody message={message} compact={compact} />}
                     {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
                     {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
-                    {lastInTurn && message.live?.status !== 'running' && message.text.trim() && <ResponseCopy text={message.text} finishedAt={message.live?.finishedAt}
-                      onBranch={onBranchMessage && message.live?.status === 'completed' ? () => onBranchMessage(message.live!.id) : undefined} />}
+                    {lastInTurn && (copyText || revert) && <ResponseActions text={copyText} finishedAt={copyText ? message.live?.finishedAt : undefined} revert={revert}
+                      onBranch={copyText && onBranchMessage && message.live?.status === 'completed' ? () => onBranchMessage(message.live!.id) : undefined} />}
                   </>
               ) : (
                 editing ? editComposer :
-                  <ChatUserMessage text={message.text} draft={message.draft}
-                    onEdit={edit} />
+                  <>
+                    <ChatUserMessage text={message.text} draft={message.draft} onEdit={edit} />
+                    {revert && !replyTurns.has(revert.turnId) && <ResponseActions revert={revert} />}
+                  </>
               )}
             </article>
           )})}
         </div>
       )}
     </section>
-    {activeReview?.demo ? <ChatApprovalDock ref={approvalDock} key={activeReview.demo.id} changes={reviewFiles} composerMenuOpen={composerMenuOpen} presentation={approvalState?.presentation} initialOpen={restoringReview}
+    {proposal&&realReview?.live ? <ChatApprovalDock ref={approvalDock} key={proposal.id} changes={realReviewFiles}
+      real composerMenuOpen={composerMenuOpen} presentation={approvalState?.presentation} initialOpen={!wasVisible.current}
+      onDecision={decision=>onRealDecision?.(realReview.live!.id,proposal.id,decision)} /> :
+    activeReview?.demo ? <ChatApprovalDock ref={approvalDock} key={activeReview.demo.id} changes={reviewFiles} composerMenuOpen={composerMenuOpen} presentation={approvalState?.presentation} initialOpen={restoringReview}
       onDecision={decision => onDecision(activeReview.demo!.id, decision)} /> :
     visible && !following && !atLatest && messages.length > 0 && <Button size="sm" variant="secondary" className={styles.jump} onClick={jumpToLatest}>
       <ArrowDown size={14} aria-hidden="true" /> Jump to latest

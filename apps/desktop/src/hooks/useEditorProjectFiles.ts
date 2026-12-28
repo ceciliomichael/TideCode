@@ -20,6 +20,8 @@ interface ExplorerSnapshot {
   treeReady: boolean
 }
 
+interface ExplorerBatch { id: string; paths: string[]; finished: boolean }
+
 interface Preview {
   key: string | undefined
   result?: WorkspaceResult<ProjectDocument>
@@ -121,6 +123,24 @@ export function useEditorProjectFiles(
   const tabs = current?.tabs ?? emptyTabs
   const active = current?.active ?? undefined
   const [snapshot, setSnapshot] = useState<ExplorerSnapshot>(() => emptySnapshot(projectId, 0, current?.expanded))
+  // A rollback is a journaled multi-path operation. Keep the old tree mounted
+  // until the host releases its guard, then publish the refreshed listings together.
+  const batches = useRef(new Map<string, ExplorerBatch>())
+  const [visibleBatches, setVisibleBatches] = useState(new Map<string, ExplorerBatch>())
+  const batch = projectId ? visibleBatches.get(projectId) : undefined
+  function beginExplorerBatch(id: string, project: string, paths: string[]) {
+    batches.current.set(project, { id, paths, finished: false })
+    setVisibleBatches(new Map(batches.current))
+  }
+  function finishExplorerBatch(id: string) {
+    for (const [project, current] of batches.current) {
+      if (current.id !== id) continue
+      if (project === projectId) batches.current.set(project, { ...current, finished: true })
+      else batches.current.delete(project)
+      setVisibleBatches(new Map(batches.current))
+      break
+    }
+  }
   const watchId = useId()
   const revision = snapshot.revision
   const currentSnapshot = snapshot.projectId === projectId ? snapshot : emptySnapshot(projectId, revision + 1, current?.expanded)
@@ -139,7 +159,7 @@ export function useEditorProjectFiles(
   const watched = [...new Set(['', ...(explorerVisible ? expanded.filter(id => directories[id]?.ok) : []),
     ...(activeParent === undefined ? [] : [activeParent])])]
   const watchedPaths = JSON.stringify(watched)
-  const requestedDirectory = nextDirectory(directories, dirty, explorerVisible ? expanded : [], currentSnapshot.pendingRestore, currentSnapshot.pageLimits, currentSnapshot.revealPath)
+  const requestedDirectory = batch ? undefined : nextDirectory(directories, dirty, explorerVisible ? expanded : [], currentSnapshot.pendingRestore, currentSnapshot.pageLimits, currentSnapshot.revealPath)
   const requestVersion = requestedDirectory === undefined || !Object.hasOwn(dirty, requestedDirectory) ? 0 : dirty[requestedDirectory]
 
   const currentDirectory = requestedDirectory === undefined ? undefined : directories[requestedDirectory]
@@ -152,7 +172,7 @@ export function useEditorProjectFiles(
   const { restorePlan } = currentSnapshot
   const acceptRestored = useEffectEvent((plan: string[], results: Map<string, WorkspaceResult<DirectoryListing>>, finished: boolean) => {
     setSnapshot(previous => {
-      if (previous.projectId !== projectId || previous.restorePlan !== plan) return previous
+      if (previous.projectId !== projectId || previous.restorePlan !== plan || (projectId && batches.current.has(projectId))) return previous
       const nextDirectories: ExplorerSnapshot['directories'] = Object.assign(Object.create(null), previous.directories)
       for (const [path, listing] of results) {
         if (expanded.includes(path)) nextDirectories[path] = listing
@@ -165,7 +185,7 @@ export function useEditorProjectFiles(
     })
   })
   useEffect(() => {
-    if (!bridge || !projectId || !explorerVisible || !restorePlan.length) return
+    if (!bridge || !projectId || batch || !explorerVisible || !restorePlan.length) return
     const list = (path: string) => bridge.listDirectory(projectId, path)
     let live = true
     let released = false
@@ -192,7 +212,7 @@ export function useEditorProjectFiles(
     }
     for (let i = 0; i < Math.min(4, restorePlan.length); i++) void readNext()
     return () => { live = false; window.clearTimeout(timeout) }
-  }, [bridge, projectId, explorerVisible, restorePlan])
+  }, [bridge, projectId, explorerVisible, restorePlan, batch])
 
   // Keep the same file painted during a live reload, but never carry a preview into another file or project.
   const previewIdentity = readActive && projectId && active && root?.ok ? documentKey(projectId, active) : undefined
@@ -222,7 +242,7 @@ export function useEditorProjectFiles(
 
   const receiveChange = useEffectEvent((update: ProjectWatchUpdate) => {
     if (update.projectId !== projectId || update.subscription !== subscription) return
-    if (explorerVisible && update.changes.some(change => change.names?.some(name => !name.startsWith('.tidecode-')))) {
+    if (explorerVisible && !batch && update.changes.some(change => change.names?.some(name => !name.startsWith('.tidecode-')))) {
       onWorkspaceChange?.()
     }
     const activeName = active?.split('/').at(-1)
@@ -282,7 +302,7 @@ export function useEditorProjectFiles(
       if (!live) return
       setSnapshot(previous => {
         const pending = Object.hasOwn(previous.dirty, relative) ? previous.dirty[relative] : 0
-        if (previous.projectId !== projectId || previous.revision !== revision || pending !== requestVersion) return previous
+        if (previous.projectId !== projectId || previous.revision !== revision || pending !== requestVersion || batches.current.has(projectId)) return previous
         const nextDirty = { ...previous.dirty }
         delete nextDirty[relative]
         const nextDirectories = { ...previous.directories, [relative]: result }
@@ -320,6 +340,76 @@ export function useEditorProjectFiles(
     void readPages().then(remember, () => remember({ ok: false, message: 'The folder could not be loaded.' }))
     return () => { live = false }
   }, [bridge, projectId, revision, requestedDirectory, requestVersion, appendPage, refreshCount])
+
+  const batchSnapshot = useEffectEvent(() => currentSnapshot)
+  const batchExpanded = useEffectEvent(() => expanded)
+  useEffect(() => {
+    if (!bridge || !projectId || !batch?.finished) return
+    const before = batchSnapshot()
+    const loaded = Object.keys(before.directories)
+    const targets = new Set<string>([...Object.keys(before.dirty), ...before.pendingRestore])
+    for (const changed of batch.paths) {
+      let parent = parentFolder(changed)
+      while (parent && !Object.hasOwn(before.directories, parent)) parent = parentFolder(parent)
+      targets.add(parent)
+      for (const directory of [...loaded, ...batchExpanded()]) {
+        if (withinBranch(directory.toLowerCase(), changed.toLowerCase())) targets.add(directory)
+      }
+    }
+    if (!before.directories['']) targets.add('')
+    // Do not load a previously unseen subtree simply because it changed.
+    const paths = [...targets].filter(path => !path || Object.hasOwn(before.directories, path) || batchExpanded().includes(path))
+    const results = new Map<string, WorkspaceResult<DirectoryListing>>()
+    let live = true, cursor = 0
+    async function readNext() {
+      while (live && cursor < paths.length) {
+        const relative = paths[cursor++]
+        const previous = before.directories[relative]
+        const count = previous?.ok ? previous.value.entries.length : 0
+        try {
+          const first = await bridge!.listDirectory(projectId!, relative)
+          if (!first.ok) { results.set(relative, first); continue }
+          const entries = [...first.value.entries]
+          let limited = first.value.limited
+          while (live && limited && entries.length < count) {
+            const more = await bridge!.listDirectory(projectId!, relative, entries.at(-1))
+            if (!more.ok) { results.set(relative, more); break }
+            entries.push(...more.value.entries); limited = more.value.limited
+          }
+          if (!results.has(relative)) results.set(relative, { ok: true, value: { entries, limited } })
+        } catch { results.set(relative, { ok: false, message: 'The folder could not be loaded.' }) }
+      }
+    }
+    void Promise.all(Array.from({ length: Math.min(4, paths.length) }, readNext)).then(() => {
+      if (!live || batches.current.get(projectId) !== batch) return
+      setSnapshot(previous => {
+        if (previous.projectId !== projectId || previous.revision !== before.revision) return previous
+        const nextDirectories = { ...previous.directories }
+        const nextDirty = { ...previous.dirty }
+        // Parent listings prune missing branches after their children have been reconciled.
+        for (const [relative, result] of [...results].sort(([a], [b]) => b.length - a.length)) {
+          nextDirectories[relative] = result
+          if (nextDirty[relative] === before.dirty[relative]) delete nextDirty[relative]
+          const prefix = relative ? relative + '/' : ''
+          const complete = !result.ok || !result.value.limited || result.value.entries.at(-1)?.kind === 'file'
+          if (!complete) continue
+          const children = new Set(result.ok ? result.value.entries.filter(entry => entry.kind === 'directory').map(entry => entry.name) : [])
+          for (const path of new Set([...Object.keys(nextDirectories), ...Object.keys(nextDirty)])) {
+            if (path !== relative && path.startsWith(prefix) && !children.has(path.slice(prefix.length).split('/')[0])) {
+              delete nextDirectories[path]; delete nextDirty[path]
+            }
+          }
+        }
+        return { ...previous, directories: nextDirectories, dirty: nextDirty,
+          pendingRestore: previous.pendingRestore.filter(path => !results.has(path)),
+          restorePlan: previous.restorePlan.filter(path => !results.has(path)),
+          treeReady: true }
+      })
+      batches.current.delete(projectId)
+      setVisibleBatches(new Map(batches.current))
+    })
+    return () => { live = false }
+  }, [bridge, projectId, batch])
 
   useEffect(() => {
     if (!bridge || !projectId || !active || !previewKey) return
@@ -483,8 +573,43 @@ export function useEditorProjectFiles(
     })
   }
 
-  function fileRecycled(relative: string) {
-    closeFile(relative)
+  /** Reconcile confirmed external changes (AI/Git) without discarding the
+   * hydrated tree, its pages, or the open editor. Missing branches are picked up
+   * by their closest loaded ancestor; expanded descendants are checked too. */
+  function invalidateEntryPaths(id: string, paths?: readonly string[]) {
+    setSnapshot(previous => {
+      if (previous.projectId !== id) return previous
+      const loaded = Object.keys(previous.directories)
+      const affected = new Set<string>()
+      if (paths === undefined) {
+        for (const directory of loaded) affected.add(directory)
+        affected.add('')
+      } else {
+        for (const changed of paths) {
+          let parent = parentFolder(changed)
+          while (parent && !Object.hasOwn(previous.directories, parent)) parent = parentFolder(parent)
+          affected.add(parent)
+          // Directory deletion/recreation can affect cached descendant listings.
+          for (const directory of loaded) if (withinBranch(directory, changed)) affected.add(directory)
+        }
+      }
+      if (!affected.size) return previous
+      const dirty: ExplorerSnapshot['dirty'] = Object.assign(Object.create(null), previous.dirty)
+      for (const directory of affected) dirty[directory] = (dirty[directory] ?? 0) + 1
+      return { ...previous, dirty }
+    })
+  }
+
+  function fileRecycled(relative: string, folder = false) {
+    if (folder) {
+      for (const tab of tabs) if (withinBranch(tab,relative)) closeFile(tab)
+      setDocuments(previous=>previous.filter(entry=>!projectId||!entry.key.startsWith(projectId+':')||!withinBranch(entry.key.slice(projectId.length+1),relative)))
+      updateExpansion(previous=>previous.filter(id=>!withinBranch(id,relative)))
+      setSnapshot(previous=>previous.projectId!==projectId?previous:{...previous,
+        directories:Object.fromEntries(Object.entries(previous.directories).filter(([id])=>!withinBranch(id,relative))),
+        pageLimits:Object.fromEntries(Object.entries(previous.pageLimits).filter(([id])=>!withinBranch(id,relative))),
+      })
+    } else closeFile(relative)
     setSnapshot(previous => previous.projectId === projectId ? confirmedEntry(previous, relative) : previous)
   }
 
@@ -527,7 +652,7 @@ export function useEditorProjectFiles(
   }
 
   return {
-    active, directories, expanded, loadMore, tabs, openFile, closeFile, toggleFolder, expandFolder, expandToEntry, retry, fileMoved, fileRecycled, fileRestored, entryCreated, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories,
+    active, directories, expanded, loadMore, tabs, openFile, closeFile, toggleFolder, expandFolder, expandToEntry, retry, fileMoved, fileRecycled, fileRestored, entryCreated, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories, invalidateEntryPaths, beginExplorerBatch, finishExplorerBatch,
     root, treeReady: currentSnapshot.treeReady, revealPath: currentSnapshot.revealPath,
     content: previewIdentity === lastIdentity ? preview.result : undefined,
     image: previewIdentity === lastIdentity ? preview.image : undefined,
