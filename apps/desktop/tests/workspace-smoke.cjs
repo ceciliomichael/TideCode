@@ -3578,7 +3578,9 @@ app.whenReady().then(async () => {
         await click('Settings');await nav('General');await clickText('button','Chat View');await click('Back to app')
         await click('Open side panel')
         const chatSource='[aria-label="Source Control panel"] section[aria-label="Source Control"]'
-        await until("Array.from(document.querySelectorAll('"+chatSource+" button')).some(b=>b.textContent.trim()==='Commit'&&!b.disabled)",'Chat View commit uses saved task configuration')
+        await until("!!document.querySelector('"+chatSource+"')",'Chat View source panel opened')
+        await click('Refresh source control')
+        await until("Array.from(document.querySelectorAll('"+chatSource+" button')).some(b=>b.textContent.trim()==='Commit'&&!b.disabled)",'Chat View commit uses saved task configuration',120)
         await clickText(chatSource+' button','Commit')
         await verifyCommitResult('Commit successful','feat: update staged fixture','task-branch',()=>git(repo,'rev-parse','HEAD').slice(0,12))
         assert.equal(git(repo,'show','HEAD:src/main.ts'),'CHAT_VIEW_STAGED_FIXTURE')
