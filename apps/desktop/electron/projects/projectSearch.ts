@@ -101,11 +101,18 @@ export async function searchProject(root: string, query: unknown, raw: unknown, 
         const beforeStart = Math.max(start, offset - 60)
         const matchedEnd = Math.min(offset + 256, offset + length)
         const afterEnd = Math.min(end, offset + length + 100)
+        // Retained preview strings must not keep a multi-megabyte decoded
+        // source alive through V8's sliced-string representation. Copy only
+        // the requested code units (UTF-16 also preserves split surrogates).
+        const snippet = (from: number, to: number) => {
+          const value = text.slice(from, to)
+          return text.length > 4096 ? Buffer.from(value, 'utf16le').toString('utf16le') : value
+        }
         const item = {
           path, line, column: offset - start + 1, length,
-          before: (beforeStart > start ? '.' : '') + text.slice(beforeStart, offset),
-          match: text.slice(offset, matchedEnd),
-          after: (matchedEnd < offset + length ? '.' : '') + text.slice(offset + length, afterEnd) + (afterEnd < end ? '.' : ''),
+          before: (beforeStart > start ? '.' : '') + snippet(beforeStart, offset),
+          match: snippet(offset, matchedEnd),
+          after: (matchedEnd < offset + length ? '.' : '') + snippet(offset + length, afterEnd) + (afterEnd < end ? '.' : ''),
         }
         matches.push(item)
         if (detail) regexDetails?.set(item, detail)

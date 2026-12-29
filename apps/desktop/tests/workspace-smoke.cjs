@@ -2672,6 +2672,23 @@ app.whenReady().then(async () => {
         assert.ok(await js(`(() => { const row=document.querySelector(${JSON.stringify(selector)}); const css=getComputedStyle(row); return css.paddingInlineStart==='14px' && css.paddingInlineEnd==='14px' })()`), 'Entire clickable row has equal larger inner padding')
       }
       await click('Filter threads')
+      for (const zoom of [1, 1.25, 1.5]) {
+        win.webContents.setZoomFactor(zoom)
+        await wait(150)
+        const geometry = await js(`(() => {
+          const menu = document.querySelector('[role="menu"][aria-label="Filter threads"]')
+          const scroll = menu.firstElementChild
+          return { width: menu.getBoundingClientRect().width, height: menu.getBoundingClientRect().height,
+            scrollHeight: scroll.scrollHeight, clientHeight: scroll.clientHeight, scrollTop: scroll.scrollTop,
+            rows: [...menu.querySelectorAll('[role="menuitem"]')].map(row => ({ height: row.getBoundingClientRect().height, font: getComputedStyle(row).fontSize })) }
+        })()`)
+        assert.ok(geometry.width <= 195 && geometry.height <= 195 && geometry.rows.length === 4 &&
+          geometry.rows.every(row => row.height >= 28 && row.height <= 30 && row.font === '13px') &&
+          geometry.scrollHeight <= geometry.clientHeight + 1 && geometry.scrollTop === 0,
+          'Compact filter shows all options without clipping at zoom ' + zoom + ': ' + JSON.stringify(geometry))
+      }
+      win.webContents.setZoomFactor(1)
+      await wait(150)
       await checkTransientHover('[role=menu][aria-label="Filter threads"] [role=menuitem]','Thread filter menu')
       await js(`document.querySelector('[role=menu][aria-label="Filter threads"]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`)
       await until(`document.querySelector('[role=menu][aria-label="Filter threads"]').dataset.navigation==='keyboard'`,'Action menu retains keyboard focus navigation')

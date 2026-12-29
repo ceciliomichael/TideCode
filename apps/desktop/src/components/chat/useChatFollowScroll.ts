@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-export interface ChatScrollState { top: number; following: boolean }
+interface ChatScrollAnchor { turnId: string; label: string; offset: number }
+export interface ChatScrollState { top: number; following: boolean; anchor?: ChatScrollAnchor }
 
 /** Bottom-anchor each live layout before paint; manual jumps remain separate. */
 export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollState, onUserScroll?: () => void, visible = true, streaming = false, revision?: unknown, editing = false) {
@@ -26,6 +27,8 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
     const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
     let follow = saved?.following ?? true
     let restoreTop = saved && !follow ? saved.top : undefined
+    let restoreAnchor = saved && !follow && area.dataset.longHistory ? saved.anchor : undefined
+    let restoreFrame = 0
     let running = streamingRef.current
     let paused = false
     let manual = false
@@ -49,10 +52,42 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
     }
 
     function remember() {
-      if (saved) {
-        saved.following = follow
-        if (restoreTop === undefined) saved.top = area!.scrollTop
+      if (!saved) return
+      saved.following = follow
+      if (restoreTop !== undefined || restoreAnchor) return
+      saved.top = area!.scrollTop
+      // Long transcript intrinsic heights can be estimated again after a
+      // cached tab is evicted. Preserve the visible turn, not just a pixel.
+      if (follow || !area!.dataset.longHistory) { saved.anchor = undefined; return }
+      const top = area!.getBoundingClientRect().top
+      const rows = messages!.children
+      let lo = 0, hi = rows.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1
+        else hi = mid
       }
+      const row = rows[lo] as HTMLElement | undefined
+      const turnId = row?.dataset.turnId, label = row?.getAttribute('aria-label')
+      saved.anchor = turnId && label ? { turnId, label, offset: row.getBoundingClientRect().top - top } : undefined
+    }
+    function cancelAnchorRestore() {
+      restoreAnchor = undefined
+      cancelAnimationFrame(restoreFrame)
+      restoreFrame = 0
+    }
+    function restoreVisibleTurn(attempt = 0) {
+      if (!restoreAnchor) return
+      const target = messages!.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(restoreAnchor.turnId)}"][aria-label="${CSS.escape(restoreAnchor.label)}"]`)
+      if (!target) { cancelAnchorRestore(); schedule(); return }
+      restoreTop = undefined
+      const rect = target.getBoundingClientRect()
+      // Bring the row into the viewport first if its remembered offset is
+      // deeper than the temporary content-visibility placeholder.
+      const offset = Math.max(restoreAnchor.offset, 1 - rect.height)
+      writeTop(area!.scrollTop + rect.top - area!.getBoundingClientRect().top - offset)
+      if (attempt < 2) restoreFrame = requestAnimationFrame(() => restoreVisibleTurn(attempt + 1))
+      else { cancelAnchorRestore(); remember(); schedule() }
     }
     function stopFrame() {
       cancelAnimationFrame(frame)
@@ -88,7 +123,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       const shrank = edge < lastBottom - .5
       lastBottom = edge
       const restoredAtEdge = restoreTop !== undefined && restoreTop >= edge - 1
-      if (restoreTop !== undefined) {
+      if (restoreTop !== undefined && !restoreAnchor) {
         if (restoredAtEdge) writeBottom()
         else writeTop(restoreTop)
         if (edge >= restoreTop) restoreTop = undefined
@@ -118,6 +153,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       }
     }
     function setFollow(next: boolean) {
+      cancelAnchorRestore()
       follow = next
       clampedToLatest = false
       restoreTop = undefined
@@ -132,7 +168,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       const own = Math.abs(area.scrollTop - ownScrollTop) < 1 && Math.abs(area.scrollTop - lastObservedTop) < 1
       // A later user scroll back to the same coordinate is not our old write.
       ownScrollTop = -1
-      if (own) return
+      if (own || restoreAnchor) return
       const edge = bottom()
       const resized = Math.abs(edge - lastBottom) >= 1
       // Browsers clamp scrollTop when expanded content collapses. That
@@ -150,6 +186,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       else remember()
     }
     function onWheel(event: WheelEvent) {
+      cancelAnchorRestore()
       if (event.deltaY !== 0 || event.deltaX !== 0) onUserScroll?.()
       if (event.deltaY < 0 && bottom() > 0) setFollow(false)
       else if (event.deltaY > 0 && area && bottom() - area.scrollTop <= 24 && (!follow || paused)) { paused = false; setFollow(true) }
@@ -161,6 +198,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       const ownThumb = !!thumb && event.clientX >= bounds.right - 12 && event.clientX <= bounds.right + 2 && event.clientY >= bounds.top && event.clientY <= bounds.bottom
       if (area.contains(event.target) || ownThumb) {
         if (!running && follow && !ownThumb && bottom() - area.scrollTop <= 1 && event.target.closest('button[aria-expanded]')) paused = false
+        cancelAnchorRestore()
         gestureActive = true; manual = false; stopFrame(); if (ownThumb) setFollow(false)
       }
     }
@@ -171,6 +209,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       schedule()
     }
     function onKey(event: KeyboardEvent) {
+      cancelAnchorRestore()
       if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) setFollow(false)
       else if (event.key === 'End') engine.current?.jump()
       else if (!running && follow && area && bottom() - area.scrollTop <= 1 &&
@@ -216,7 +255,8 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
         }
       },
     }
-    schedule()
+    if (restoreAnchor) restoreVisibleTurn()
+    else schedule()
     return () => {
       document.removeEventListener('pointerdown', startInteraction, true)
       window.removeEventListener('pointerup', endInteraction, true)
@@ -228,6 +268,7 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       area.removeEventListener('scroll', onScroll)
       area.removeEventListener('wheel', onWheel)
       stopFrame()
+      cancelAnchorRestore()
       engine.current = null
     }
   }, [hasMessages, saved, onUserScroll, visible])

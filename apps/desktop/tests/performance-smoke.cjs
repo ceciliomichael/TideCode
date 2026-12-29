@@ -7,12 +7,25 @@ const { pathToFileURL } = require('node:url')
 
 delete process.env.VITE_DEV_SERVER_URL
 const verify = process.argv.includes('--verify-warmup')
+const plainEngine = process.argv.includes('--plain-engine')
+const typingBenchmark = process.argv.includes('--typing-benchmark')
+const idleProbe = process.argv.includes('--idle-probe')
+const hiddenWorkers = process.argv.includes('--hidden-workers')
 const stress = process.argv.includes('--stress')
 const searchBenchmark = process.argv.includes('--search-benchmark')
 const resizeBenchmark = process.argv.includes('--resize-benchmark')
 const retention = process.argv.includes('--retention')
 const memoryExtended = process.argv.includes('--memory-extended')
-const memoryConnected = process.argv.includes('--memory-connected')
+const streamBenchmark = process.argv.includes('--stream-benchmark')
+const longEditor = process.argv.includes('--long-editor-anchor')
+const longHistory = process.argv.includes('--long-history') || longEditor
+const imageHoverMemory = process.argv.includes('--image-hover-memory')
+const lazyActivityUi = process.argv.includes('--lazy-activity-ui')
+const diffSnapshotUi = process.argv.includes('--diff-snapshot-ui')
+let diffSnapshotReads = 0
+let lazyActivityReads = 0
+const historyCount = longHistory ? 500 : streamBenchmark ? 100 : 20
+const memoryConnected = process.argv.includes('--memory-connected') || streamBenchmark || idleProbe
 const chatMemory = process.argv.includes('--chat-memory')
 const readonlyMemory = process.argv.includes('--readonly-memory')
 const assertMemory = process.argv.includes('--assert-memory-improved')
@@ -32,6 +45,10 @@ function typescript(prefix) {
 }
 fs.writeFileSync(path.join(folder, 'alpha.ts'), typescript('alphaProbe'))
 fs.writeFileSync(path.join(folder, 'beta.ts'), typescript('betaProbe'))
+if(hiddenWorkers){fs.writeFileSync(path.join(folder,'diagnostics.ts'),'const diagnosticProbe: number = \"not a number\";\n');fs.writeFileSync(path.join(folder,'plain.txt'),'Plain idle fixture')}
+if (plainEngine) fs.writeFileSync(path.join(folder,'large.txt'),'PlainProbe first line\n'+'plain fixture line\n'.repeat(120000))
+const typingSource = typingBenchmark ? 'TypingProbe first line\n' + 'a typical editable source line with some text\n'.repeat(32000) : ''
+if (typingBenchmark) fs.writeFileSync(path.join(folder,'typing.txt'),typingSource)
 if(languageMemory){
   fs.writeFileSync(path.join(folder,'style.css'),'body { color: #000; }')
   fs.writeFileSync(path.join(folder,'data.json'),'{"memory": true}')
@@ -73,7 +90,7 @@ const reads = { documents: [], directories: [] }
 const resizeProjectId='9d11d291-e620-4c43-a712-5d31da7246a0'
 const emptyProjectId='9d11d291-e620-4c43-a712-5d31da7246a1'
 const resizeChat=resizeBenchmark ? {id:'perf-chat-thread',title:'Resize benchmark chat',projectId:resizeProjectId,providerProfileId:'fixture-provider',updatedAt:Date.now(),pinned:false,archived:false} : undefined
-if(resizeBenchmark) {
+if(resizeBenchmark||longEditor) {
   const profileDir=path.join(home,'.tidecode','v2')
   fs.mkdirSync(profileDir,{recursive:true})
   const emptyFolder=path.join(scratch,'Empty fixture')
@@ -86,23 +103,48 @@ const resizeMessages = resizeBenchmark ? Array.from({length:22},(_,i)=>{
   return [{role:'user',text:'Explain implementation '+i,turnId:id},{role:'assistant',text,turnId:id,live:{id,status:'completed',reasoning:'Fixture summary',model:'fixture',startedAt:1700000000000,finishedAt:1700000001000}}]
 }).flat() : []
 
-const memoryThreads=(chatMemory||readonlyMemory)?Array.from({length:5},(_,i)=>({id:'memory-chat-'+i,title:'Memory chat '+i,projectId:'chats',providerProfileId:'fixture-provider',updatedAt:Date.now()-i,pinned:false,archived:false})):[]
+const memoryThreads=(chatMemory||readonlyMemory||streamBenchmark||longHistory||imageHoverMemory||diffSnapshotUi)?Array.from({length:longEditor?2:streamBenchmark||longHistory||imageHoverMemory||diffSnapshotUi?1:5},(_,i)=>({id:'memory-chat-'+i,title:'Memory chat '+i,projectId:longEditor?resizeProjectId:'chats',providerProfileId:streamBenchmark?'memory-profile':'fixture-provider',updatedAt:Date.now()-i,pinned:false,archived:false})):[]
 const historyReads=new Map()
 function memoryMessages(thread){
-  return Array.from({length:20},(_,i)=>{
+  if(diffSnapshotUi){const receipts=['first','second'].map(name=>({id:name,kind:'mutation',action:'edit',label:'Edited '+name+'.txt',path:name+'.txt',files:[{path:name+'.txt',addedLines:1,removedLines:1}],addedLines:1,removedLines:1}));return [{role:'user',turnId:'diff-fixture',text:'Edit two files'},{role:'assistant',text:'Updated both files',turnId:'diff-fixture',live:{id:'diff-fixture',model:'fixture',status:'completed',reasoning:'',startedAt:1,finishedAt:2,toolReceipts:receipts}}]}
+  if(imageHoverMemory) return [{role:'user',turnId:'image-fixture',text:'@large.png',draft:{text:'@large.png',mentions:[{start:0,end:10,label:'@large.png',path:'@attachments/large.png',kind:'file'}]}}]
+  return Array.from({length:longEditor&&thread.id.endsWith('-1')?5:historyCount},(_,i)=>{
     const id=thread.id+'-'+i
     const code=readonlyMemory?typescript('readonlyFixture'):'const '+id.replaceAll('-','_')+' = "'+('quite long example '.repeat(8))+'";'
-    const text='Example '+id+'\n\n~~~ts\n'+code+'\n~~~'
-    return [{role:'user',text:'Show example '+id,turnId:id},{role:'assistant',text,turnId:id,live:{id,status:'completed',reasoning:('Reasoning '+id+' ').repeat(3000),model:'fixture',startedAt:1700000000000,reasoningStartedAt:1700000000100,finishedAt:1700000001000}}]
+    const text='Example '+id+'\n\n'+(longHistory?('This is a long transcript fixture with an ordinary paragraph and **important text**. It retains all content, links, and selections.\n\n').repeat(3):'')+'~~~ts\n'+code+'\n~~~'
+    return [{role:'user',text:'Show example '+id,turnId:id},{role:'assistant',text,turnId:id,live:{id,status:'completed',reasoning:('Reasoning '+id+' ').repeat(streamBenchmark||longHistory?10:3000),model:'fixture',startedAt:1700000000000,reasoningStartedAt:1700000000100,finishedAt:1700000001000}}]
   }).flat()
 }
+const streamReasoning=Array.from({length:100},(_,i)=>' thought '+i)
+const streamText=Array.from({length:500},(_,i)=>' token '+i)
+const streamExpected=streamText.join('')
+const streamPayload=[...streamReasoning.map(delta=>({type:'reasoning',delta})),{type:'working'},...streamText.map(delta=>({type:'text',delta})),{type:'completed',usage:{inputTokens:128,outputTokens:600}}]
 const register = ipcMain.handle.bind(ipcMain)
 ipcMain.handle = (channel, callback) => register(channel, (event, ...args) => {
+  if(streamBenchmark&&channel==='tidecode:ai:start'){
+    const request=args[0]
+    let index=0
+    const send=()=>{
+      if(event.sender.isDestroyed())return
+      const part=streamPayload[index++]
+      event.sender.send('tidecode:ai:run-event',{...part,id:request.id,at:Date.now()})
+      if(index<streamPayload.length)setTimeout(send,2)
+    }
+    setTimeout(send,25)
+    return {ok:true,value:{text:request.text}}
+  }
   if (memoryConnected && channel === 'tidecode:ai:state') return {ok:true,value:{activeId:'memory-profile',profiles:[{id:'memory-profile',label:'Fixture',connected:true,planEnabled:false}],models:[{id:'gpt-6.1-sol',name:'GPT-6.1 Sol',profileId:'memory-profile',enabled:true,efforts:['medium'],contextWindowTokens:272000}]}}
-  if ((chatMemory||readonlyMemory) && channel === 'tidecode:chat:list') return {ok:true,value:memoryThreads}
-  if ((chatMemory||readonlyMemory) && channel === 'tidecode:chat:read') {const thread=memoryThreads.find(item=>item.id===args[0]);if(thread){historyReads.set(thread.id,(historyReads.get(thread.id)||0)+1);return {ok:true,value:memoryMessages(thread)}}}
+  if (imageHoverMemory && channel==='tidecode:chat:attachment-preview') {const bytes=fs.readFileSync(process.env.TIDECODE_TEST_LARGE_PNG);return {ok:true,value:process.argv.includes('--binary-attachment-preview')?{mime:'image/png',bytes:Uint8Array.from(bytes).buffer}:'data:image/png;base64,'+bytes.toString('base64')}}
+  if ((chatMemory||readonlyMemory||streamBenchmark||longHistory||imageHoverMemory||diffSnapshotUi) && channel === 'tidecode:chat:list') return {ok:true,value:memoryThreads}
+  if ((chatMemory||readonlyMemory||streamBenchmark||longHistory||imageHoverMemory||diffSnapshotUi) && channel === 'tidecode:chat:read') {const thread=memoryThreads.find(item=>item.id===args[0]);if(thread){historyReads.set(thread.id,(historyReads.get(thread.id)||0)+1);return {ok:true,value:memoryMessages(thread)}}}
   if (resizeChat && channel === 'tidecode:chat:list') return {ok:true,value:[resizeChat]}
   if (resizeChat && channel === 'tidecode:chat:read' && args[0]===resizeChat.id) return {ok:true,value:resizeMessages}
+  if(diffSnapshotUi&&channel==='tidecode:ai:read-tool-diff'){
+    diffSnapshotReads++
+    const name=args[1], common='unchanged content to preserve on reopen\n'.repeat(32000)
+    return {ok:true,value:{filename:name+'.txt',oldContent:'Old_'+name+'\n'+common,newContent:'New_'+name+'\n'+common,status:'modified'}}
+  }
+  if (channel === 'tidecode:chat:read-activity') lazyActivityReads++
   if (channel === 'tidecode:projects:directory') reads.directories.push(args[1] ?? '')
   if (channel === 'tidecode:projects:document') reads.documents.push(args[1])
   return callback(event, ...args)
@@ -127,6 +169,19 @@ app.on('quit', cleanup)
 
 async function run() {
   await app.whenReady()
+  if(lazyActivityUi){
+    const {registerHooks}=require('node:module')
+    registerHooks({resolve(specifier,context,next){try{return next(specifier,context)}catch(error){if(error.code==='ERR_MODULE_NOT_FOUND'&&specifier.startsWith('.')&&!path.extname(specifier))return next(specifier+'.ts',context);throw error}}})
+    const {ChatStore}=await import(pathToFileURL(path.join(__dirname,'../electron/chat/chatStore.ts')).href)
+    const store=new ChatStore(home)
+    try {
+      await store.begin({id:'activity-fixture-run',threadId:'activity-fixture-chat',projectId:'chats',title:'Lazy activity fixture',profileId:'fixture',model:'fixture',text:'Inspect file'})
+      const reasoning='Exact hidden reasoning fixture.\n\n'.repeat(200)
+      const receipt={id:'activity-fixture-receipt',kind:'read',label:'Read fixture.ts',path:'fixture.ts',text:'Exact read payload.\n'.repeat(300),startLine:1,endLine:300}
+      await store.appendToolReceipt('activity-fixture-run',receipt)
+      await store.checkpoint('activity-fixture-run','Visible final answer',reasoning,10,1,{id:'activity-fixture-run',type:'completed'})
+    }finally{await store.close()}
+  }
   const opened = new Promise(resolve => app.once('browser-window-created', (_, win) => {
     win.hide()
     win.setSize(1280, 800)
@@ -162,7 +217,7 @@ async function run() {
   const entry = name => until((selector, title) => [...document.querySelectorAll(selector)]
     .some(el => el.getClientRects().length && el.textContent.trim() === title), explored, name)
   const chunks = new Map()
-  if (verify) {
+  if (verify || plainEngine) {
     win.webContents.debugger.attach('1.3')
     win.webContents.debugger.on('message', (_, method, args) => {
       if (method !== 'Network.requestWillBeSent' || !args.request.url.startsWith('file:')) return
@@ -224,6 +279,159 @@ async function run() {
       assert.equal(await js(()=>window.contextWorkerStarts),0,'Cached exact system estimate avoids allocating a worker on blank restart')
       console.log(JSON.stringify({cachedBlankRestart:memory(),contextWorkers:0}));return
     }
+  }
+  if(diffSnapshotUi){
+    await click('[aria-label="Conversation history"] button','Memory chat 0')
+    await until(()=>!!document.querySelector('[data-activity-kind="work"] > button'))
+    await click('[data-activity-kind="work"] > button')
+    const open=async name=>{await js(name=>[...document.querySelectorAll('[data-chat-diff-action]')].find(button=>button.textContent.includes('Edited '+name+'.txt')).click(),name);await until(marker=>[...document.querySelectorAll('[data-editor-chat-diff] .modified .view-line')].some(line=>line.textContent.includes(marker)),'New_'+name)}
+    await open('first')
+    await open('second')
+    await until(()=>![...document.querySelectorAll('[data-warm-diff]')].some(el=>el.dataset.warmDiff.includes('first.txt')))
+    await wait(800)
+    assert.equal(diffSnapshotReads,2)
+    const target=await js(()=>[...document.querySelectorAll('[data-tab-id]')].find(el=>el.dataset.tabId.includes('first.txt'))?.dataset.tabId)
+    assert.ok(target,'Cold first diff still has a tab')
+    await click('[data-tab-id='+JSON.stringify(target)+']')
+    await until(()=>[...document.querySelectorAll('[data-editor-chat-diff] .modified .view-line')].some(line=>line.textContent.includes('New_first')))
+    assert.equal(diffSnapshotReads,2,'Cold diff rehydrates its own snapshot rather than rereading current disk or history')
+    console.log(JSON.stringify({diffSnapshotUi:{reads:diffSnapshotReads,memory:memory()}}))
+    return
+  }
+  if(lazyActivityUi){
+    await click('[aria-label="Conversation history"] button','Lazy activity fixture')
+    await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Visible final answer'))
+    const summary=await js(()=>window.tidecodeChatHistory.read('activity-fixture-chat',true))
+    assert.equal(summary.value[1].live.activityDeferred,true)
+    assert.equal(summary.value[1].live.reasoning,'')
+    assert.equal(lazyActivityReads,0)
+    const work='[data-activity-kind="work"] > button'
+    await click(work)
+    await until(()=>document.querySelector('[data-worked-steps]')?.textContent.includes('Read fixture.ts'))
+    assert.equal(lazyActivityReads,1)
+    await click('[data-activity-kind="reasoning"] > button')
+    await until(()=>document.querySelector('[data-worked-steps]')?.textContent.includes('Exact hidden reasoning fixture'))
+    await click(work)
+    await until(()=>!document.querySelector('[data-worked-steps]'))
+    await click(work)
+    await until(()=>document.querySelector('[data-worked-steps]')?.textContent.includes('Read fixture.ts'))
+    assert.equal(lazyActivityReads,2,'Closed details released; reopening loads original again')
+    const detail=await js(()=>window.tidecodeChatHistory.readActivity('activity-fixture-chat','activity-fixture-run'))
+    assert.equal(detail.value.reasoning,'Exact hidden reasoning fixture.\n\n'.repeat(200))
+    assert.equal(detail.value.toolReceipts[0].text,'Exact read payload.\n'.repeat(300))
+    console.log('PASS: native collapsed history omits heavy activity, opens exact reasoning and receipt, and releases details on collapse')
+    return
+  }
+  if(imageHoverMemory){
+    await click('[aria-label="Conversation history"] button','Memory chat 0')
+    await until(()=>!!document.querySelector('[data-image-reference]'))
+    await wait(500)
+    const before=memory(), started=performance.now()
+    await js(()=>document.querySelector('[data-image-reference]').focus({preventScroll:true}))
+    await until(()=>[...document.querySelectorAll('img')].some(img=>img.alt==='large.png'&&img.complete&&img.naturalWidth>0))
+    await wait(400)
+    // Force real image paint in the hidden production window; simply waiting
+    // for an image load event does not guarantee a decoded bitmap was painted.
+    const box=await js(()=>{const r=[...document.querySelectorAll('img')].find(img=>img.alt==='large.png').getBoundingClientRect();return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2),width:1,height:1}})
+    if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+    const shot=await win.webContents.debugger.sendCommand('Page.captureScreenshot',{format:'png',clip:{...box,scale:1},fromSurface:true})
+    const pixel=require('electron').nativeImage.createFromBuffer(Buffer.from(shot.data,'base64')).toBitmap()
+    assert.ok(Math.abs(pixel[0]-190)<=24&&Math.abs(pixel[1]-100)<=24&&Math.abs(pixel[2]-29)<=24,'Painted tooltip shows the actual fixture color: '+pixel.subarray(0,4).toString('hex'))
+    await wait(300)
+    const size=await js(()=>{const img=[...document.querySelectorAll('img')].find(img=>img.alt==='large.png');return {naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,width:img.width,height:img.height}})
+    const hovered=memory()
+    await js(()=>document.querySelector('[data-image-reference]').blur())
+    await until(()=>![...document.querySelectorAll('img')].some(img=>img.alt==='large.png'))
+    await wait(600)
+    console.log(JSON.stringify({imageHover:{before,hovered,after:memory(),elapsedMs:ms(started),size,pixel:pixel.subarray(0,4).toString('hex')}}))
+    return
+  }
+  if(longEditor){
+    await label('New chat')
+    await click('[data-command-id="settings"]')
+    await click('button', 'Editor View')
+    await click('button', 'Back to app')
+    await until(() => !!document.querySelector('nav[aria-label="Workspace activity"]'))
+    await label('Projects')
+    await click('[data-command-id="'+resizeProjectId+'"]')
+    await entry('alpha.ts')
+    const openThread=async id=>{await label('Chat history');await until(id=>!!document.querySelector('[data-command-id="thread-'+id+'"]'),id);await click('[data-command-id="thread-'+id+'"]')}
+    await openThread('memory-chat-0')
+    await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-499'))
+    await js(()=>{const a=document.querySelector('[aria-label="Conversation"]');const target=a.querySelector('[data-turn-id="memory-chat-0-250"][aria-label="You"]');a.scrollTop+=target.getBoundingClientRect().top-a.getBoundingClientRect().top+10})
+    await wait(500)
+    const anchor=()=>js(()=>{const a=document.querySelector('[aria-label="Conversation"]');const top=a.getBoundingClientRect().top;const row=[...a.querySelectorAll(':scope > [role="log"] > article')].find(row=>row.getBoundingClientRect().bottom>top);return {turn:row?.dataset.turnId,role:row?.getAttribute('aria-label'),offset:row?.getBoundingClientRect().top-top}})
+    const before=await anchor()
+    assert.equal(before.turn,'memory-chat-0-250','Fixture starts at known detached turn')
+    await js(()=>{const now=Date.now.bind(Date),later=window.setTimeout.bind(window);let offset=0;Date.now=()=>now()+offset;window.advanceRetentionClock=()=>{offset+=300100};window.setTimeout=(callback,delay,...args)=>later(callback,delay>=290000&&delay<=300000?80:delay,...args)})
+    await openThread('memory-chat-1')
+    await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-1-4'))
+    await js(()=>{window.advanceRetentionClock();Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>"visible"});window.dispatchEvent(new Event("focus"))})
+    await wait(300)
+    await until(()=>!document.querySelector('[data-chat-tab-content="memory-chat-0"]'))
+    await click('[aria-label="Open chats"] [data-tab-id="memory-chat-0"]')
+    await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-499'))
+    await wait(700)
+    const after=await anchor()
+    assert.equal(after.turn,before.turn,'Evicted long transcript restores exact visible turn')
+    assert.equal(after.role,before.role,'Evicted long transcript restores exact message')
+    assert.ok(Math.abs(after.offset-before.offset)<3,JSON.stringify({before,after}))
+    console.log(JSON.stringify({longEditorAnchor:{before,after,historyReads:Object.fromEntries(historyReads)}}))
+    return
+  }
+  if(longHistory){
+    if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+    await win.webContents.debugger.sendCommand('Performance.enable')
+    const metrics=async()=>Object.fromEntries((await win.webContents.debugger.sendCommand('Performance.getMetrics')).metrics.map(item=>[item.name,item.value]))
+    const initial=await metrics(), started=performance.now()
+    await click('[aria-label="Conversation history"] button','Memory chat 0')
+    await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-499'))
+    await until(()=>document.querySelectorAll('[aria-label="Conversation"] article').length===1000)
+    await wait(600)
+    const opened=await metrics(), openMs=ms(started), openMemory=memory()
+    const bottom=await js(()=>{const a=document.querySelector('[aria-label="Conversation"]');return {distance:a.scrollHeight-a.clientHeight-a.scrollTop,height:a.scrollHeight}})
+    assert.ok(bottom.distance<=2,'Initial long history follows latest')
+    // Select entire log natively, preserving all text even when offscreen.
+    const selected=await js(()=>{const log=document.querySelector('[aria-label="Messages"]');const range=document.createRange();range.selectNodeContents(log);const s=getSelection();s.removeAllRanges();s.addRange(range);const text=s.toString();s.removeAllRanges();return text.includes('Example memory-chat-0-0')&&text.includes('Example memory-chat-0-499')})
+    assert.ok(selected,'Native selection sees both ends of transcript')
+    for(let step=1;step<=8;step++) {await js(step=>{const a=document.querySelector('[aria-label="Conversation"]');a.scrollTop=(a.scrollHeight-a.clientHeight)*(1-step/8)},step);await wait(100)}
+    await wait(500)
+    const top=await js(()=>{const a=document.querySelector('[aria-label="Conversation"]');return {top:a.scrollTop,content:a.querySelector('article')?.textContent}})
+    assert.ok(top.top<=2&&top.content.includes('Show example memory-chat-0-0'),'First historical turn is reachable')
+    const scrolled=await metrics(), scrolledMemory=memory()
+    await click('button','Jump to latest')
+    await until(()=>{const a=document.querySelector('[aria-label="Conversation"]');return a.scrollHeight-a.clientHeight-a.scrollTop<=2})
+    const extract=(a,b)=>Object.fromEntries(['TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleCount','LayoutCount','Nodes','JSHeapUsedSize'].map(k=>[k,Math.round((b[k]-a[k])*1000)/1000]))
+    console.log(JSON.stringify({longHistory:{openMs,openMemory,scrolledMemory,initialBottom:bottom,openMetrics:extract(initial,opened),scrollMetrics:extract(opened,scrolled)}}))
+    return
+  }
+  if(streamBenchmark){
+    await click('[aria-label="Conversation history"] button','Memory chat 0')
+    await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-99'))
+    await wait(1000)
+    await js(()=>{
+      const area=document.querySelector('[aria-label="Conversation"]')
+      window.streamPaints=0;window.streamLongTasks=0
+      window.streamMutations=new MutationObserver(records=>{if(records.some(r=>!r.target.parentElement?.closest('[data-ss-scrollbar-layer]')))window.streamPaints++})
+      window.streamMutations.observe(area,{subtree:true,childList:true,characterData:true})
+      const observer=new PerformanceObserver(list=>{window.streamLongTasks+=list.getEntries().length})
+      observer.observe({entryTypes:['longtask']});window.streamLongObserver=observer
+      const field=document.querySelector('textarea[aria-label="Message"]')
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,'Stream benchmark')
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+    })
+    if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+    await win.webContents.debugger.sendCommand('Performance.enable')
+    const metrics=async()=>Object.fromEntries((await win.webContents.debugger.sendCommand('Performance.getMetrics')).metrics.map(item=>[item.name,item.value]))
+    const before=await metrics(),started=performance.now()
+    await until(()=>!!document.querySelector('button[aria-label="Send message"]:not(:disabled)'))
+    await label('Send message')
+    await until(expected=>document.querySelector('[aria-label="Conversation"] article[aria-label="Assistant"]:last-child [data-response-body]')?.textContent.trim()===expected.trim()&&!!document.querySelector('button[aria-label="Send message"]'),streamExpected)
+    const elapsed=performance.now()-started,after=await metrics()
+    const observed=await js(()=>{window.streamMutations.disconnect();window.streamLongObserver.disconnect();return {mutationDeliveries:window.streamPaints,longTasks:window.streamLongTasks,assistantRows:document.querySelectorAll('[aria-label="Conversation"] article[aria-label="Assistant"]').length}})
+    const metricsDelta=Object.fromEntries(['TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleDuration','LayoutCount','RecalcStyleCount'].map(key=>[key,Math.round((after[key]-before[key])*1000)/1000]))
+    console.log(JSON.stringify({stream:{events:streamPayload.length,elapsedMs:Math.round(elapsed),...observed,metricsDelta,memory:memory()}}))
+    return
   }
   if(readonlyMemory){
     await js(()=>{const NativeWorker=window.Worker;window.readonlyWorkers=[];window.Worker=class extends NativeWorker{constructor(url,options){super(url,options);window.readonlyWorkers.push(String(url))}}})
@@ -289,6 +497,78 @@ async function run() {
   const projectMs = ms(beforeProject)
   await wait(1500)
   const idleProject = memory()
+  if(hiddenWorkers){
+    await js(()=>{const Native=window.Worker;window.hiddenWorkerRecords=[];window.Worker=class extends Native{constructor(url,options){super(url,options);this.record={url:String(url),terminated:false};window.hiddenWorkerRecords.push(this.record)}terminate(){this.record.terminated=true;return super.terminate()}}})
+    await entry('diagnostics.ts');await openColored('diagnostics.ts','diagnosticProbe')
+    await until(()=>!!document.querySelector('main .monaco-editor .squiggly-error'))
+    const uri=await js(()=>document.querySelector('main .monaco-editor[data-uri]')?.dataset.uri)
+    await wait(600)
+    const active=memory()
+    await entry('plain.txt');await openColored('plain.txt','Plain')
+    await wait(6500)
+    const hidden=memory(), hiddenRecords=await js(()=>window.hiddenWorkerRecords.slice())
+    assert.ok(hiddenRecords.some(item=>item.url.includes('ts.worker')),'Actual TS worker started')
+    const released=hiddenRecords.filter(item=>item.url.includes('ts.worker')).every(item=>item.terminated)
+    if(process.argv.includes('--assert-hidden-worker-release'))assert.ok(released,'Hidden retained TypeScript model frees idle worker')
+    await click('[data-tab-id="diagnostics.ts"]')
+    await until(()=>!!document.querySelector('main .monaco-editor .squiggly-error'))
+    assert.equal(await js(()=>document.querySelector('main .monaco-editor[data-uri]')?.dataset.uri),uri,'Original model survived while worker was closed')
+    const records=await js(()=>window.hiddenWorkerRecords.slice())
+    if(released)assert.ok(records.some(item=>item.url.includes('ts.worker')&&!item.terminated),'Diagnostics restart after reactivation')
+    console.log(JSON.stringify({hiddenWorkers:{active,hidden,released,records,restored:memory()}}))
+    return
+  }
+  if (idleProbe) {
+    async function sample(label) {
+      await wait(2500)
+      const before = new Map(app.getAppMetrics().map(row=>[row.pid,row.cpu.cumulativeCPUUsage??0]))
+      await wait(5000)
+      return {label,memory:memory(),cpu:app.getAppMetrics().map(row=>({type:row.type,cpuSeconds:Math.round(((row.cpu.cumulativeCPUUsage??0)-(before.get(row.pid)??0))*1000)/1000,privateMiB:Math.round((row.memory.privateBytes??row.memory.workingSetSize)/1024)}))}
+    }
+    const projectIdle=await sample('project')
+    await openColored('alpha.ts','alphaProbe0')
+    const fileIdle=await sample('file')
+    console.log(JSON.stringify({idleProbe:[projectIdle,fileIdle]}))
+    return
+  }
+  if (plainEngine) {
+    await entry('large.txt')
+    const plainMs=await openColored('large.txt','PlainProbe')
+    await wait(1200)
+    const plainResources=[...chunks.keys()],plainMemory=memory()
+    const plainColor=await js(()=>getComputedStyle(document.querySelector('main .monaco-editor .view-line span span')??document.querySelector('main .monaco-editor .view-line')).color)
+    await openColored('alpha.ts','alphaProbe0')
+    await wait(600)
+    const codeColors=await js(()=>new Set([...document.querySelectorAll('main .monaco-editor .view-line span[class]')].map(el=>getComputedStyle(el).color)).size)
+    assert.ok(codeColors>1,'Later syntax file still receives actual distinct token colors')
+    const coreBeforeCode=plainResources.some(name=>name.startsWith('core-'))
+    const coreAfterCode=[...chunks.keys()].some(name=>name.startsWith('core-'))
+    console.log(JSON.stringify({plainEngine:{plainMs,plainMemory,plainColor,coreBeforeCode,coreAfterCode,codeColors}}))
+    assert.equal(coreAfterCode,true,'Syntax view loads TextMate on demand')
+    return
+  }
+  if (typingBenchmark) {
+    await entry('typing.txt')
+    await openColored('typing.txt','TypingProbe')
+    await wait(600)
+    if(!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3')
+    await win.webContents.debugger.sendCommand('Performance.enable')
+    const metrics = async () => Object.fromEntries((await win.webContents.debugger.sendCommand('Performance.getMetrics')).metrics.map(item=>[item.name,item.value]))
+    await js(()=>document.querySelector('main .monaco-editor [role="textbox"]').focus())
+    const initial = await metrics(), initialMemory = memory(), timings=[]
+    for(let i=1;i<=20;i++) {
+      const start=performance.now()
+      await win.webContents.insertText('x')
+      await until(marker=>[...document.querySelectorAll('main .monaco-editor .view-line')].some(el=>el.getClientRects().length&&el.textContent.includes(marker)), 'x'.repeat(i)+'TypingProbe')
+      timings.push(ms(start))
+      await wait(30)
+    }
+    const after = await metrics()
+    await wait(1000)
+    assert.equal(fs.readFileSync(path.join(folder,'typing.txt'),'utf8'),'x'.repeat(20)+typingSource,'Autosave preserves all bytes after rapid edits')
+    console.log(JSON.stringify({typing:{bytes:typingSource.length,edits:20,medianMs:timings.slice().sort((a,b)=>a-b)[10],p95Ms:timings.slice().sort((a,b)=>a-b)[18],initialMemory,finalMemory:memory(),scriptSeconds:after.ScriptDuration-initial.ScriptDuration,taskSeconds:after.TaskDuration-initial.TaskDuration}}))
+    return
+  }
   if (resizeBenchmark) {
     await openColored('alpha.ts', 'alphaProbe0')
     await click(explored, 'many')

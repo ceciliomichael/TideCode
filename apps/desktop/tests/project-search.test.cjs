@@ -213,3 +213,24 @@ test('bundled native ripgrep is a conservative candidate filter and preserves gu
   assert.ok(outcome.skipped.some(item => item.path === 'ignored.txt'))
   assert.equal(await readFile(path.join(outside.root, 'outside.txt'), 'utf8'), 'needle_123')
 })
+
+test('large-file snippets retain exact UTF-16 clipping and regex replacement offsets', async t => {
+  const {write,search}=await fixture(t,'guarded')
+  // The leading 60 code units start on the low surrogate; the 100-character
+  // trailing preview ends on the high surrogate. Never silently repair them.
+  const before='x'.repeat(9000)+'😀'+'a'.repeat(59)
+  const after='b'.repeat(99)+'😀'+'z'.repeat(9000)
+  const line=before+'NEEDLE'+after
+  await write('big.txt',line)
+  const literal=await search('NEEDLE')
+  const regex=await search('(NEED)(LE)',{regex:true})
+  for(const result of [literal,regex]){
+    const [match]=result.results.matches
+    assert.equal(match.column,before.length+1)
+    assert.equal(match.length,6)
+    assert.equal(match.before,'.'+before.slice(-60))
+    assert.equal(match.match,'NEEDLE')
+    assert.equal(match.after,after.slice(0,100)+'.')
+  }
+  assert.deepEqual(regex.regexDetails.get(regex.results.matches[0]).captures,[[before.length,before.length+4],[before.length+4,before.length+6]])
+})

@@ -3,6 +3,7 @@ import type { AiRunEvent, ApprovalMode, ServiceTier } from '../shared/ai'
 import type { ChatStartRequest, ChatThreadPatch, FollowUpEntry } from '../shared/chatHistory'
 import { codeModeExample, type CodeModeExample } from '../shared/codeModePrompt'
 import { advanceReasoning, advanceAssistantText } from '../shared/reasoningTimeline'
+import { appendChatStreamDeltas, type ChatStreamDelta } from '../shared/chatStreaming'
 import { chatHistoryBytes, inactiveHistoryBudget } from '../shared/chatMemory'
 import { preloadMarkdown } from '../shared/markdownLoader'
 import { TabRetentionScope } from '../shared/tabRetention'
@@ -39,6 +40,10 @@ interface TurnInFlight {
 }
 
 const emptyChatTabs: EditorChatTabSnapshot[] = []
+const streamPaintInterval = 33
+const maxBufferedStreamDeltas = 256
+const maxBufferedStreamCharacters = 64 * 1024
+interface StreamPaintBatch { runId: string; events: ChatStreamDelta[] }
 export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void, approvalMode:ApprovalMode='Manual') {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const history = window.tidecodeChatHistory
@@ -47,6 +52,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   const [retryVersion, retryHistory] = useState(0)
   const activeRuns = useRef(new Map<string, string>())
   const turns = useRef(new Map<string, TurnInFlight>())
+  const streamPaint = useRef({ batches: new Map<string, StreamPaintBatch>(), timer: undefined as ReturnType<typeof setTimeout> | undefined, count: 0, characters: 0 })
   const [followUps,setFollowUps] = useState<FollowUpEntry[]>([])
   const followUpsRef=useRef<FollowUpEntry[]>([])
   const pausedFollowUps=useRef(new Set<string>())
@@ -137,7 +143,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   useEffect(() => {
     if (!history || !activeId || active?.loaded !== false) return
     let live = true
-    void Promise.all([history.read(activeId), preloadMarkdown()]).then(([result]) => {
+    void Promise.all([history.read(activeId, true), preloadMarkdown()]).then(([result]) => {
       if (!live) return
       if (!result.ok) { setHistoryError(result.message); return }
       setConversations(previous => previous.map(thread => thread.id === activeId && thread.loaded === false ? { ...thread, messages: result.value.map(message => message.live?.status === 'running' && !activeRuns.current.has(activeId) ? { ...message, live: { ...message.live, status: 'cancelled' as const, finishedAt: Date.now() } } : message), loaded: true } : thread))
@@ -368,10 +374,53 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     if (activeId === run.threadId && editorView === run.editor) setFocusComposer(version => version + 1)
   }
 
+  // Stream IPC and provider checkpointing stay exact. Publish bounded UI
+  // batches so a burst of tiny deltas does not remap every conversation and
+  // all of its messages for every token. Non-stream barriers flush first.
+  function flushStreamPaint() {
+    const pending = streamPaint.current
+    if (!pending.count) return
+    clearTimeout(pending.timer)
+    const batches = pending.batches
+    streamPaint.current = { batches: new Map(), timer: undefined, count: 0, characters: 0 }
+    for (const [threadId, batch] of batches) {
+      if (activeRuns.current.get(threadId) !== batch.runId) batches.delete(threadId)
+    }
+    if (!batches.size) return
+    setConversations(previous => previous.map(conversation => {
+      const batch = batches.get(conversation.id)
+      if (!batch) return conversation
+      let index = conversation.messages.length - 1
+      while (index >= 0 && conversation.messages[index].live?.id !== batch.runId) index--
+      if (index < 0) return conversation
+      const messages = conversation.messages.slice()
+      messages[index] = appendChatStreamDeltas(messages[index], batch.events)
+      return { ...conversation, messages }
+    }))
+  }
+  function queueStreamPaint(threadId: string, event: ChatStreamDelta) {
+    const pending = streamPaint.current
+    const current = pending.batches.get(threadId)
+    if (current && current.runId !== event.id) flushStreamPaint()
+    const next = streamPaint.current
+    let batch = next.batches.get(threadId)
+    if (!batch) { batch = { runId: event.id, events: [] }; next.batches.set(threadId, batch) }
+    batch.events.push(event)
+    next.count++
+    next.characters += event.delta.length
+    if (next.count >= maxBufferedStreamDeltas || next.characters >= maxBufferedStreamCharacters) flushStreamPaint()
+    else if (next.timer === undefined) next.timer = setTimeout(flushStreamPaint, streamPaintInterval)
+  }
+
   function applyEvent(event: AiRunEvent) {
     const run = turns.current.get(event.id)
     if (!run || activeRuns.current.get(run.threadId) !== event.id) return
     if (run.buffered) { run.buffered.push(event); return }
+    if (event.type === 'text' || event.type === 'reasoning') {
+      queueStreamPaint(run.threadId, { ...event, at: event.at ?? Date.now() })
+      return
+    }
+    flushStreamPaint()
     if (event.type === 'withdrawn') {
       if (event.threadId !== run.threadId) return
       restore(run, event.id, event.threadRemoved)
@@ -383,21 +432,27 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       if (message.live?.id !== event.id) return message
       const textSegments=advanceAssistantText(message.live.textSegments??[],event,message.text.length,message.live.toolReceipts?.length??0,message.live.reasoningSegments?.length??0)
       const reasoningSegments=advanceReasoning(message.live.reasoningSegments??[],event,message.live.reasoning.length,message.live.toolReceipts?.length??0,now)
-      if (event.type === 'text') return { ...message, text: message.text + event.delta, live: { ...message.live, firstTextAt: message.live.firstTextAt ?? now, reasoningSegments, textSegments, activityPhase: event.delta.trim() ? 'text' : message.live.activityPhase } }
-      if (event.type === 'reasoning') return { ...message, live: { ...message.live, reasoning: message.live.reasoning + event.delta, reasoningStartedAt: message.live.reasoningStartedAt ?? now, reasoningSegments, textSegments, activityPhase: event.delta.trim() ? 'reasoning' : message.live.activityPhase } }
       if (event.type === 'working') return { ...message, live: { ...message.live, reasoningSegments, textSegments, activityPhase: 'waiting' } }
       if (event.type === 'context') return { ...message, live: { ...message.live, contextEstimate: event.estimate } }
       if(event.type==='approval')return {...message,live:{...message.live,pendingApproval:event.proposal,textSegments}}
       if(event.type==='approval-cleared')return {...message,live:{...message.live,pendingApproval:message.live.pendingApproval?.id===event.proposalId?undefined:message.live.pendingApproval}}
       if (event.type === 'tool') return { ...message, live: { ...message.live, reasoningSegments, textSegments, activityPhase: 'waiting', toolReceipts: [...(message.live.toolReceipts ?? []), ...event.receipts] } }
+      if (event.type !== 'completed' && event.type !== 'cancelled' && event.type !== 'error') return message
       return { ...message, live: { ...message.live, status: event.type, reasoningSegments, textSegments, pendingApproval:undefined, finishedAt: now, error: event.type === 'error' ? event.message : undefined, usage: event.type === 'completed' ? event.usage : undefined } }
     }) })))
-    if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'working' && event.type !== 'context' && event.type !== 'tool' && event.type !== 'approval' && event.type !== 'approval-cleared') finish(event.id, run, event.type,event.type==='completed'&&event.steered===true)
+    if (event.type === 'completed' || event.type === 'cancelled' || event.type === 'error') finish(event.id, run, event.type,event.type==='completed'&&event.steered===true)
   }
   const deliver = useRef(applyEvent)
   const restoreCurrent = useRef(restore)
   useLayoutEffect(() => { deliver.current = applyEvent; restoreCurrent.current = restore })
-  useEffect(() => window.tidecodeAi?.onRunEvent(event => deliver.current(event)), [])
+  useEffect(() => {
+    const unsubscribe = window.tidecodeAi?.onRunEvent(event => deliver.current(event))
+    return () => {
+      unsubscribe?.()
+      clearTimeout(streamPaint.current.timer)
+      streamPaint.current = { batches: new Map(), timer: undefined, count: 0, characters: 0 }
+    }
+  }, [])
 
   /** Ordinary turns paint immediately; a replacement must not truncate the UI
    * until the single guarded SQLite transaction actually committed. */

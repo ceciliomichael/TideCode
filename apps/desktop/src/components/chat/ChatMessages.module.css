@@ -249,3 +249,16 @@
   color: var(--ss-muted); box-shadow: none;
 }
 .messageAction.messageAction:hover { color: var(--ss-text); }
+
+/* Native rendering virtualization keeps every historical message in the DOM
+   (including text selection, focus, search, and fragment targets) while
+   Chromium skips expensive offscreen layout and painting. Recent replies
+   remain fully laid out for the live bottom anchor. Remember real heights
+   after first display; native anchoring absorbs earlier size corrections. */
+.assistantMessage[data-defer-layout="true"] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 180px;
+}
+.scrollArea[data-long-history="true"][data-chat-following="false"] {
+  overflow-anchor: auto;
+}

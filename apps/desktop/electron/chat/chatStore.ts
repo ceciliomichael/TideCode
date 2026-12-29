@@ -12,10 +12,25 @@ import { validateChatDraft } from './chatDraft.ts'
 import { codeModeExample, createCodeModeExample, projectInstructionNames, type CodeModeExample } from '../../src/shared/codeModePrompt.ts'
 import { detectProjectExample } from './projectExample.ts'
 import { spliceDraft, type ComposerDraft } from '../../src/shared/composerMentions.ts'
-import type { Snapshot, RollbackOperation, RollbackSession } from '../ai/codeMode/rollback.ts'
+import type { Snapshot, RollbackOperation, RollbackChange, RollbackSession } from '../ai/codeMode/rollback.ts'
 
 type ThreadRow = { example_json?: string | null; id: string; title: string; project_id: string; updated_at: number; profile_id: string; pinned: number; archived: number }
-type TurnRow = { reasoning_segments_json?: string | null; text_segments_json?: string | null; run_id: string; user_text: string; assistant_text: string; reasoning: string; model: string; status: 'running' | 'completed' | 'cancelled' | 'error'; started_at: number; thinking_at: number | null; text_at: number | null; finished_at: number | null; error: string | null; input_tokens: number | null; output_tokens: number | null; owner_pid: number; draft_json: string | null; draft_relative_text: string | null; replacement: number; tool_receipts_json: string | null; context_json: string | null }
+type TurnRow = { activity_deferred?: number; reasoning_segments_json?: string | null; text_segments_json?: string | null; run_id: string; user_text: string; assistant_text: string; reasoning: string; model: string; status: 'running' | 'completed' | 'cancelled' | 'error'; started_at: number; thinking_at: number | null; text_at: number | null; finished_at: number | null; error: string | null; input_tokens: number | null; output_tokens: number | null; owner_pid: number; draft_json: string | null; draft_relative_text: string | null; tool_receipts_json: string | null; context_json: string | null }
+type RollbackSessionHeader = Omit<RollbackSession, 'changes' | 'draft'>
+export type RollbackSessionSummary = RollbackSessionHeader & { paths: Pick<RollbackChange, 'path' | 'root'>[]; draft?: ComposerDraft }
+const rollbackHeaderColumns = 'id,thread_id,project_id,target_id,tail_id,root,state,inflight,owner_pid'
+function rollbackHeader(row: Record<string, unknown>): RollbackSessionHeader {
+  return {
+    id: String(row.id), threadId: String(row.thread_id), turnId: String(row.target_id),
+    tailId: String(row.tail_id), projectId: String(row.project_id), root: row.root === null ? null : String(row.root),
+    state: row.state as RollbackSession['state'], inflight: row.inflight === null ? null : String(row.inflight),
+    ownerPid: Number(row.owner_pid),
+  }
+}
+function rollbackDraft(raw: unknown): ComposerDraft | undefined {
+  try { return raw ? validateChatDraft(JSON.parse(String(raw))) : undefined }
+  catch { return undefined /* Optional draft damage never invalidates the actual journal. */ }
+}
 function storedExample(raw: string | null | undefined): CodeModeExample {
   if (raw && raw.length <= 20_000) {
     try {
@@ -163,7 +178,7 @@ export class ChatStore {
   async attachmentPreview(threadId:string,alias:string){
     await this.validateAttachment(threadId,alias)
     const {bytes,mediaType}=await this.attachments.preview(threadId,alias)
-    return 'data:'+mediaType+';base64,'+bytes.toString('base64')
+    return { mime: mediaType, bytes: Uint8Array.from(bytes).buffer }
   }
   async saveReadImage(threadId:string,bytes:Buffer,mediaType:string,signal?:AbortSignal){return this.attachments.saveRead(threadId,bytes,mediaType,signal)}
   async readReadImage(threadId:string,id:string,signal?:AbortSignal){return this.attachments.readSaved(threadId,id,signal)}
@@ -179,16 +194,37 @@ export class ChatStore {
     if (!row) throw new Error('Thread not found.')
     return storedExample(row.example_json as string | null | undefined)
   }
-  async read(id: string): Promise<StoredChatMessage[]> {
+  async read(id: string, deferActivity = false): Promise<StoredChatMessage[]> {
     const db = await this.db()
     if (!db.prepare('SELECT id FROM threads WHERE id=?').get(id)) throw new Error('Thread not found.')
-    const rows = db.prepare('SELECT * FROM turns WHERE thread_id=? ORDER BY seq').all(id) as TurnRow[]
+    // Rich activity of settled turns is collapsed by default. Keep the
+    // original text/timeline, context and legacy steer bubbles in the initial
+    // payload; fetch only bulky, genuinely collapsed details on expansion.
+    const deferred = deferActivity ? `CASE WHEN status <> 'running' AND finished_at IS NOT NULL
+      AND length(CAST(reasoning AS BLOB)) + coalesce(length(CAST(tool_receipts_json AS BLOB)),0) > 4096
+      AND instr(coalesce(tool_receipts_json,''),'"steer"') = 0
+      AND (thinking_at IS NOT NULL OR coalesce(length(CAST(tool_receipts_json AS BLOB)),0)>2)
+      AND (trim(reasoning,char(9)||char(10)||char(13)||' ')<>'' OR coalesce(length(CAST(tool_receipts_json AS BLOB)),0)>2)
+      THEN 1 ELSE 0 END` : '0'
+    const rows = db.prepare(deferActivity ? `WITH flags AS MATERIALIZED (SELECT run_id, ${deferred} AS activity_deferred FROM turns WHERE thread_id=?)
+      SELECT turns.run_id,user_text,assistant_text,CASE WHEN activity_deferred THEN '' ELSE reasoning END AS reasoning,
+      model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,
+      CASE WHEN activity_deferred THEN NULL ELSE reasoning_segments_json END AS reasoning_segments_json,text_segments_json,
+      CASE WHEN activity_deferred THEN NULL ELSE tool_receipts_json END AS tool_receipts_json,context_json,activity_deferred
+      FROM flags JOIN turns ON turns.run_id=flags.run_id ORDER BY seq` : `SELECT run_id,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,
+      error,input_tokens,output_tokens,draft_json,draft_relative_text,reasoning_segments_json,text_segments_json,tool_receipts_json,context_json FROM turns WHERE thread_id=? ORDER BY seq`).all(id) as TurnRow[]
     return rows.flatMap(row => {
       let draft: StoredChatMessage['draft']
       try { if (row.draft_json !== null) draft = validateChatDraft(JSON.parse(row.draft_json), row.draft_relative_text ?? row.user_text) }
       catch { /* A damaged optional presentation record never hides the saved canonical message. */ }
-      return [{ role: 'user', text: row.user_text, turnId: row.run_id, ...(draft ? {draft} : {}) }, { role: 'assistant', text: row.assistant_text, live: { id: row.run_id, model: row.model, status: row.status === 'running' && !alive(row.owner_pid) ? 'cancelled' : row.status, startedAt: row.started_at, reasoning: row.reasoning, ...(row.reasoning_segments_json ? {reasoningSegments:JSON.parse(row.reasoning_segments_json)} : {}), ...(row.text_segments_json ? {textSegments:JSON.parse(row.text_segments_json)} : {}), reasoningStartedAt: row.thinking_at ?? undefined, firstTextAt: row.text_at ?? undefined, finishedAt: row.finished_at ?? undefined, error: row.error ?? undefined, ...(row.tool_receipts_json ? {toolReceipts: JSON.parse(row.tool_receipts_json) as WorkspaceToolReceipt[]} : {}), ...(row.context_json ? {contextEstimate: JSON.parse(row.context_json) as AiContextEstimate} : {}), usage: row.input_tokens !== null && row.output_tokens !== null ? { inputTokens: row.input_tokens, outputTokens: row.output_tokens } : undefined } }]
+      return [{ role: 'user', text: row.user_text, turnId: row.run_id, ...(draft ? {draft} : {}) }, { role: 'assistant', text: row.assistant_text, live: { id: row.run_id, model: row.model, status: row.status === 'running' && !alive(row.owner_pid) ? 'cancelled' : row.status, startedAt: row.started_at, ...(row.activity_deferred ? {activityDeferred:true as const} : {}), reasoning: row.reasoning, ...(row.reasoning_segments_json ? {reasoningSegments:JSON.parse(row.reasoning_segments_json)} : {}), ...(row.text_segments_json ? {textSegments:JSON.parse(row.text_segments_json)} : {}), reasoningStartedAt: row.thinking_at ?? undefined, firstTextAt: row.text_at ?? undefined, finishedAt: row.finished_at ?? undefined, error: row.error ?? undefined, ...(row.tool_receipts_json ? {toolReceipts: JSON.parse(row.tool_receipts_json) as WorkspaceToolReceipt[]} : {}), ...(row.context_json ? {contextEstimate: JSON.parse(row.context_json) as AiContextEstimate} : {}), usage: row.input_tokens !== null && row.output_tokens !== null ? { inputTokens: row.input_tokens, outputTokens: row.output_tokens } : undefined } }]
     })
+  }
+  async readActivity(threadId: string, runId: string): Promise<import('../../src/shared/chatHistory').SavedChatActivity> {
+    const row = (await this.db()).prepare('SELECT reasoning,reasoning_segments_json,tool_receipts_json FROM turns WHERE thread_id=? AND run_id=?').get(threadId,runId)
+    if (!row) throw new Error('Saved activity is unavailable.')
+    return { reasoning: String(row.reasoning), ...(row.reasoning_segments_json ? {reasoningSegments:JSON.parse(String(row.reasoning_segments_json))} : {}),
+      ...(row.tool_receipts_json ? {toolReceipts:JSON.parse(String(row.tool_receipts_json))} : {}) }
   }
   async followUps(): Promise<FollowUpEntry[]> {
     return (await this.db()).prepare('SELECT entry_json FROM chat_followups ORDER BY thread_id,position').all().map(row=>JSON.parse(String(row.entry_json)))
@@ -476,9 +512,42 @@ export class ChatStore {
       db.exec('COMMIT')
     }catch(error){db.exec('ROLLBACK');throw error}
   }
-  async projectRevertStatus(projectId:string){
-    const row=(await this.db()).prepare('SELECT id,thread_id,state,inflight,owner_pid FROM code_reverts WHERE project_id=?').get(projectId)
-    return row?{id:String(row.id),threadId:String(row.thread_id),state:String(row.state),inflight:row.inflight,ownerPid:Number(row.owner_pid)}:undefined
+  async projectRevertStatus(projectId: string) {
+    const row = (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ' FROM code_reverts WHERE project_id=?').get(projectId)
+    return row ? rollbackHeader(row) : undefined
+  }
+  async revertStatus(id: string) {
+    const row = (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ' FROM code_reverts WHERE id=?').get(id)
+    return row ? rollbackHeader(row) : undefined
+  }
+  async revertStatuses() {
+    return (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ' FROM code_reverts').all().map(rollbackHeader)
+  }
+  async revertById(id: string): Promise<RollbackSession | undefined> {
+    const row = (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ',changes_json,draft_json FROM code_reverts WHERE id=?').get(id)
+    if (!row) return undefined
+    return { ...rollbackHeader(row), changes: JSON.parse(String(row.changes_json)), draft: rollbackDraft(row.draft_json) }
+  }
+  private revertPaths(db: DatabaseSync, id: string): RollbackSessionSummary['paths'] {
+    // The SQLite JSON projection returns only the top-level change paths.
+    // Base64 before/after snapshots never enter JavaScript for display/guards.
+    return db.prepare(`SELECT json_extract(item.value,'$.path') AS path,json_extract(item.value,'$.root') AS root
+      FROM code_reverts AS r, json_each(r.changes_json) AS item WHERE r.id=? ORDER BY CAST(item.key AS INTEGER)`).all(id).map(row => {
+      if (typeof row.path !== 'string' || !row.path || (row.root !== null && typeof row.root !== 'string'))
+        throw new Error('Invalid rollback change path.')
+      return { path: row.path, ...(typeof row.root === 'string' ? { root: row.root } : {}) }
+    })
+  }
+  async revertSummary(id: string): Promise<RollbackSessionSummary | undefined> {
+    const db = await this.db()
+    const row = db.prepare('SELECT ' + rollbackHeaderColumns + ',draft_json FROM code_reverts WHERE id=?').get(id)
+    return row ? { ...rollbackHeader(row), draft: rollbackDraft(row.draft_json), paths: this.revertPaths(db, id) } : undefined
+  }
+  async revertSummaries(): Promise<RollbackSessionSummary[]> {
+    const db = await this.db()
+    return db.prepare('SELECT ' + rollbackHeaderColumns + ',draft_json FROM code_reverts').all().map(row => ({
+      ...rollbackHeader(row), draft: rollbackDraft(row.draft_json), paths: this.revertPaths(db, String(row.id))
+    }))
   }
   /** Publish the explicit redo source snapshots before the first disk effect.
    * This transaction also excludes any mutation reserved by another process. */
@@ -491,18 +560,6 @@ export class ChatStore {
         .run(JSON.stringify(changes),session.id,session.projectId,process.pid).changes)throw new Error('The revert preview changed.')
       db.exec('COMMIT')
     }catch(error){db.exec('ROLLBACK');throw error}
-  }
-  async reverts():Promise<RollbackSession[]>{
-    const db=await this.db()
-    return db.prepare('SELECT * FROM code_reverts').all().map(row=>{
-      let draft:ComposerDraft|undefined
-      try{if(row.draft_json)draft=validateChatDraft(JSON.parse(String(row.draft_json)))}catch{/* Optional draft damage does not invalidate the actual rollback journal. */}
-      return {
-        id:String(row.id),threadId:String(row.thread_id),turnId:String(row.target_id),tailId:String(row.tail_id),projectId:String(row.project_id),
-        root:row.root===null?null:String(row.root),changes:JSON.parse(String(row.changes_json)),state:row.state as RollbackSession['state'],
-        inflight:row.inflight===null?null:String(row.inflight),ownerPid:Number(row.owner_pid),draft,
-      }
-    })
   }
   /** Only the current process or a live owner's verified successor may use a
    * journal. Claim with an exact previous PID check before touching the disk. */

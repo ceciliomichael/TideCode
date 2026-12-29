@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { rasterMediaType, sourcePreviewType } from '../../shared/projectPreview'
 import { resolveMarkdownTarget } from '../../shared/markdownLinks'
 import mediaStyles from '../ui/components/markdown/media/MarkdownMedia.module.css'
@@ -9,11 +9,16 @@ import styles from './WorkspaceFilePreview.module.css'
 const imageBudgetBytes = 48 * 1024 * 1024
 export interface MarkdownImageBudget {
   reserve: (bytes: number) => (() => void) | undefined
+  subscribe: (listener: () => void) => () => void
+  canReserve: (bytes: number) => boolean
 }
 
 export function createMarkdownImageBudget(onBytes?: (bytes: number) => void): MarkdownImageBudget {
   let used = 0
+  const listeners = new Set<() => void>()
   return {
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    canReserve(bytes) { return Number.isSafeInteger(bytes) && bytes >= 0 && used + bytes <= imageBudgetBytes },
     reserve(bytes) {
       if (!Number.isSafeInteger(bytes) || bytes < 0 || used + bytes > imageBudgetBytes) return undefined
       used += bytes
@@ -24,6 +29,7 @@ export function createMarkdownImageBudget(onBytes?: (bytes: number) => void): Ma
         released = true
         used -= bytes
         onBytes?.(used)
+        for (const listener of listeners) listener()
       }
     },
   }
@@ -59,24 +65,50 @@ interface LoadedImage {
 function LocalMarkdownImage({ projectId, relative, active, budget, alt, title }: {
   projectId: string; relative: string; active: boolean; budget: MarkdownImageBudget; alt: string; title?: string
 }) {
-  const marker = useRef<HTMLSpanElement>(null)
+  const marker = useRef<HTMLSpanElement | HTMLImageElement | null>(null)
+  const observe = useCallback((element: HTMLSpanElement | HTMLImageElement | null) => { marker.current = element }, [])
   const adopted = useRef<LoadedImage | null>(null)
   const [near, setNear] = useState(false)
   const [loaded, setLoaded] = useState<LoadedImage>()
   const [failure, setFailure] = useState<string>()
+  const [intrinsic, setIntrinsic] = useState<{width:number;height:number}>()
+  const neededBytes = useRef(0)
 
   useEffect(() => {
     const element = marker.current
-    if (!element || !active || near) return
-    if (typeof IntersectionObserver === 'undefined') { setNear(true); return }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Retain the warm viewport and recent scroll neighborhood, not every
+    // large image ever visited. Reserve its exact layout while unloaded.
+    const distant = () => { timer = setTimeout(() => setNear(false), 5000) }
+    if (!active) { distant(); return () => clearTimeout(timer) }
+    if (!element || typeof IntersectionObserver === 'undefined') { setNear(true); return }
     const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return
-      setNear(true)
-      observer.disconnect()
-    }, { rootMargin: '240px' })
+      clearTimeout(timer)
+      if (entries.some(entry => entry.isIntersecting)) setNear(true)
+      else distant()
+    }, { root: element.closest('[aria-label="Markdown preview"]'), rootMargin: '600px' })
     observer.observe(element)
-    return () => observer.disconnect()
-  }, [active, near])
+    return () => { observer.disconnect(); clearTimeout(timer) }
+  }, [active, loaded])
+
+  useEffect(() => {
+    if (near) return
+    if (adopted.current) {
+      adopted.current.release()
+      adopted.current = null
+      setLoaded(undefined)
+    }
+    // A neighboring image may have released its budget; retry on return.
+    setFailure(previous => previous === 'Image memory limit reached' ? undefined : previous)
+  }, [near])
+
+  useEffect(() => {
+    if (!active || !near || failure !== 'Image memory limit reached') return
+    const retry = () => { if (budget.canReserve(neededBytes.current)) setFailure(undefined) }
+    const unsubscribe = budget.subscribe(retry)
+    retry()
+    return unsubscribe
+  }, [active, near, failure, budget])
 
   useEffect(() => {
     if (!active || !near || adopted.current || failure) return
@@ -108,7 +140,7 @@ function LocalMarkdownImage({ projectId, relative, active, budget, alt, title }:
           blob = new Blob([result.value.bytes], { type: result.value.mime })
         }
         releaseSource = budget.reserve(blob.size)
-        if (!releaseSource) { setFailure('Image memory limit reached'); return }
+        if (!releaseSource) { neededBytes.current = blob.size; setFailure('Image memory limit reached'); return }
         url = URL.createObjectURL(blob)
         const candidate = new Image()
         candidate.src = url
@@ -117,7 +149,7 @@ function LocalMarkdownImage({ projectId, relative, active, budget, alt, title }:
         const { naturalWidth: width, naturalHeight: height } = candidate
         if (!width || !height) { setFailure('Image could not be displayed'); return }
         releasePixels = budget.reserve(width * height * 4)
-        if (!releasePixels) { setFailure('Image memory limit reached'); return }
+        if (!releasePixels) { neededBytes.current = blob.size + width * height * 4; setFailure('Image memory limit reached'); return }
         const objectUrl = url
         const freeSource = releaseSource
         const freePixels = releasePixels
@@ -125,6 +157,7 @@ function LocalMarkdownImage({ projectId, relative, active, budget, alt, title }:
           URL.revokeObjectURL(objectUrl); freeSource(); freePixels()
         } }
         adopted.current = image
+        setIntrinsic({width,height})
         url = undefined; releaseSource = undefined; releasePixels = undefined
         setLoaded(image)
       } catch {
@@ -140,9 +173,11 @@ function LocalMarkdownImage({ projectId, relative, active, budget, alt, title }:
     adopted.current = null
   }, [])
 
-  if (loaded && adopted.current === loaded) return <img className={mediaStyles.image} src={loaded.url}
+  if (loaded && adopted.current === loaded) return <img ref={observe} className={mediaStyles.image} src={loaded.url}
     alt={alt} title={title} width={loaded.width} height={loaded.height} decoding="async" draggable={false} />
-  return <span ref={marker} className={styles.imageUnavailable} title={failure ?? title}>
+  if (intrinsic && !failure) return <span ref={observe} role="img" aria-label={alt || relative.split('/').at(-1)}
+    className={mediaStyles.image} style={{ width: intrinsic.width, aspectRatio: `${intrinsic.width} / ${intrinsic.height}` }} />
+  return <span ref={observe} className={styles.imageUnavailable} title={failure ?? title}>
     {alt || relative.split('/').at(-1)}{failure ? ` (${failure})` : ' (image)'}
   </span>
 }

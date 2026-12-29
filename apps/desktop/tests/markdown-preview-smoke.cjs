@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, shell } = require('electron')
 const assert = require('node:assert/strict')
-const { mkdirSync, mkdtempSync, writeFileSync, realpathSync } = require('node:fs')
+const { mkdirSync, mkdtempSync, writeFileSync, realpathSync, readFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -25,6 +25,12 @@ writeFileSync(path.join(project, 'src/entry.md'), [
 writeFileSync(path.join(project, 'index.md'), '# Timeline\n\n' + filler + '\n\n## Chapter two\n\n[Back](src/entry.md#local-section)')
 writeFileSync(path.join(project, 'src/file.ts'), 'const marker = 42;')
 writeFileSync(path.join(project, 'src/pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=', 'base64'))
+const imageRetention = process.argv.includes('--image-retention')
+if(imageRetention){
+  const bytes=readFileSync(process.env.TIDECODE_TEST_MARKDOWN_PNG)
+  for(const name of ['first.png','second.png'])writeFileSync(path.join(project,'src',name),bytes)
+  writeFileSync(path.join(project,'src/entry.md'),'# Entry\n\n![First memory image](first.png)\n\n'+filler+'\n\n![Second memory image](second.png)')
+}
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] })
 const external = []
 shell.openExternal = async url => { external.push(url) }
@@ -77,6 +83,22 @@ app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {...params, type: 'rawKeyDown'})
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {...params, type: 'keyUp'})
     await until(`(${area})?.querySelector('h1')?.textContent === 'Entry'`, 'Markdown entry preview rendered')
+    if(imageRetention){
+      const first=`(${area}).querySelector('img[alt="First memory image"]')`, second=`(${area}).querySelector('img[alt="Second memory image"]')`
+      await until(`!!(${first})&&(${first}).complete`,'First image loaded')
+      const before=await js(`(()=>{const a=${area},img=${first};return {height:img.getBoundingClientRect().height,scrollHeight:a.scrollHeight}})()`)
+      await js(`(${area}).scrollTop=(${area}).scrollHeight`)
+      await wait(5700)
+      await until(`!(${first})&&!!(${second})&&(${second}).complete`,'Distant decoded image released and budget automatically retried near image')
+      const placeholder=await js(`(${area}).querySelector('[role="img"][aria-label="First memory image"]').getBoundingClientRect().height`)
+      assert.ok(Math.abs(placeholder-before.height)<1,JSON.stringify({before,placeholder}))
+      await js(`(${area}).scrollTop=0`)
+      await wait(5700)
+      await until(`!!(${first})&&(${first}).complete&&!(${second})`,'First image rehydrates without layout loss')
+      console.log('PASS: distant Markdown image memory released, exact aspect reserved, budget reused and image rehydrated')
+      app.exit(0);return
+    }
+
     assert.deepEqual(await js(`[...(${area}).querySelectorAll('[aria-label="Document metadata"] tbody tr')].map(row => [row.querySelector('th').textContent, row.querySelector('td').textContent.trim()])`), [['name','Fixture'],['description','Metadata should not become a heading.'],['tags','- preview']])
     assert.ok(await js(`!(${area}).querySelector('h2')?.textContent.includes('description:')`), 'YAML front matter is not styled as a Markdown heading')
     assert.ok(await js(`Boolean((${area}).querySelector('[aria-label="Document properties"][data-density="compact"]'))`), 'Properties render with the actual compact SoftSurfaceUI Table')

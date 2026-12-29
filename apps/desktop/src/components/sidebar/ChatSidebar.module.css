@@ -11,6 +11,34 @@
   margin-top: 4px;
 }
 
+.filterMenu :global([role="menu"][data-ss-floating]) {
+  --ss-menu-radius: 10px;
+  --ss-menu-item-radius: 6px;
+  min-width: min(172px, var(--ss-floating-width, calc(100vw - 16px)));
+  font: var(--ss-weight-regular) 13px/18px var(--ss-font);
+}
+
+.filterMenu :global([role="menu"] > [role="presentation"]) {
+  padding: 4px;
+  gap: 2px;
+}
+
+.filterMenu :global([role="menu"] [role="group"]),
+.filterMenu :global([role="menu"] [role="group"] > [role="presentation"]) {
+  gap: 2px;
+}
+
+.filterMenu :global([role="menuitem"]) {
+  min-height: 28px;
+  padding: 5px 8px;
+}
+
+.filterMenu :global([role="group"] > [aria-hidden="true"]) {
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
 .projectSelector {
   flex: 1;
   min-width: 0;

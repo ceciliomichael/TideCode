@@ -28,7 +28,7 @@ test('attachment draft is isolated, canonicalized without project reads, branche
     assert.deepEqual(await store.listAttachments(other),[])
     await assert.rejects(access(path.join(home,'.tidecode','v2','attachments')))
     await assert.rejects(store.readAttachment(id,one.path))
-    assert.equal(await store.attachmentPreview(id,one.path),'data:image/png;base64,'+png.toString('base64'))
+    assert.deepEqual(await store.attachmentPreview(id,one.path),{mime:'image/png',bytes:Uint8Array.from(png).buffer})
     await assert.rejects(store.readAttachment(other,one.path))
     await assert.rejects(store.readAttachment(id,'@attachments/../screen.png'))
     await assert.rejects(store.attachImage(id,{name:'fake.png',bytes:Buffer.from('<svg>unsafe</svg>')}))
@@ -132,19 +132,19 @@ test('real JPEG and WebP bytes keep their original image formats',async()=>{
       const bytes=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAADAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDkqKKKk+3P/9k=','base64')
       const item=await store.attachImage(id,{name:'fixture.jpeg',bytes})
       assert.equal(item.mediaType,'image/jpeg')
-      assert.equal(await store.attachmentPreview(id,item.path),'data:'+item.mediaType+';base64,'+bytes.toString('base64'))
+      assert.deepEqual(await store.attachmentPreview(id,item.path),{mime:item.mediaType,bytes:Uint8Array.from(bytes).buffer})
     }
     {
       const bytes=Buffer.from('UklGRjQAAABXRUJQVlA4ICgAAABwAQCdASoCAAMAAUAmJaACdAFAAAD+8Pn4qf/XAf/84D//nAfw1AAA','base64')
       const item=await store.attachImage(id,{name:'fixture.webp',bytes})
       assert.equal(item.mediaType,'image/webp')
-      assert.equal(await store.attachmentPreview(id,item.path),'data:'+item.mediaType+';base64,'+bytes.toString('base64'))
+      assert.deepEqual(await store.attachmentPreview(id,item.path),{mime:item.mediaType,bytes:Uint8Array.from(bytes).buffer})
     }
     {
       const bytes=Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAYAAAAdQlKoWqv+BiOh/AAA=','base64')
       const item=await store.attachImage(id,{name:'fixture.webp',bytes})
       assert.equal(item.mediaType,'image/webp')
-      assert.equal(await store.attachmentPreview(id,item.path),'data:'+item.mediaType+';base64,'+bytes.toString('base64'))
+      assert.deepEqual(await store.attachmentPreview(id,item.path),{mime:item.mediaType,bytes:Uint8Array.from(bytes).buffer})
     }
 
   }finally{await store.close();await rm(home,{recursive:true,force:true})}
@@ -223,7 +223,7 @@ test('Revert hides suffix-only attachments, preserves shared/history images, res
     assert.deepEqual(await store.listAttachments(id),[old])
     assert.deepEqual((await store.readAttachment(id,old.path)).bytes,png)
     await assert.rejects(store.readAttachment(id,latest.path),/active conversation/)
-    assert.match(await store.attachmentPreview(id,latest.path),/^data:image\/gif;base64,/)
+    assert.equal((await store.attachmentPreview(id,latest.path)).mime,'image/gif')
     await store.validateAttachment(id,latest.path) // editable original mention remains available
     await store.close();store=new ChatStore(home)
     assert.deepEqual(await store.listAttachments(id),[old],'Preview survives app restart')

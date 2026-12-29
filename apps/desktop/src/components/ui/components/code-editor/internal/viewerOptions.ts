@@ -74,8 +74,9 @@ export function viewerHeight(contentHeight: number, maxHeight: number) {
 
 /** Update only the changed span so an appending stream does not replace the model. */
 export function updateViewerModel(model: editor.ITextModel, value: string) {
-  value = value.replace(/\r\n|\r|\n/g, model.getEOL());
   const current = model.getValue();
+  if (current === value) return;
+  value = value.replace(/\r\n|\r|\n/g, model.getEOL());
   if (current === value) return;
   let start = 0;
   while (

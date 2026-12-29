@@ -155,6 +155,19 @@ type DiffBodyProps = Required<
 > &
   Pick<DiffViewerProps, "filename" | "language" | "loadingFallback" | "viewState">;
 
+// Count logical lines without retaining an array of every line during resize.
+function countLines(text: string) {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 13) {
+      count++;
+      if (text.charCodeAt(i + 1) === 10) i++;
+    } else if (code === 10) count++;
+  }
+  return count;
+}
+
 function DiffBody({
   oldContent,
   newContent,
@@ -184,14 +197,8 @@ function DiffBody({
       : 1;
   const resolved = resolveCodeLanguage(language, filename);
   const label = filename ? "Changes to " + filename : "File changes";
-  const lineNumberDigits = String(
-    first +
-      Math.max(
-        oldContent.split(/\r\n|\r|\n/).length,
-        newContent.split(/\r\n|\r|\n/).length,
-      ) -
-      1,
-  ).length;
+  const lineCount = useMemo(() => Math.max(countLines(oldContent), countLines(newContent)), [oldContent, newContent]);
+  const lineNumberDigits = String(first + lineCount - 1).length;
   const options = useCallback(
     (element: HTMLElement) =>
       diffOptions(

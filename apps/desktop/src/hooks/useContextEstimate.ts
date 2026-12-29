@@ -28,7 +28,9 @@ export function useContextEstimate(conversationId: string | undefined, model: st
   const measured = latest?.live?.status === 'running' || latest?.live?.model === rawModel ? latest?.live?.contextEstimate : undefined
   const custom = !!rawModel && model !== rawModel
   const key = `${conversationId ?? ''}:${model}:${latest?.live?.id ?? messages.length}`
-  const context = useMemo(() => chatContextMessages(messages), [messages])
+  // A provider measurement is authoritative; avoid rebuilding and retaining
+  // the fallback history while it is available.
+  const context = useMemo(() => measured ? [] : chatContextMessages(messages), [measured, messages])
   const desired = useRef<Job | undefined>(undefined)
   const schedule = useRef<(() => void) | undefined>(undefined)
   const [estimated, setEstimated] = useState<{ key: string; used: number; system: number; source:string }>()

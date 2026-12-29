@@ -21,7 +21,7 @@ export interface ChatMessage {
   text: string
   turnId?: string
   draft?: ComposerDraft
-  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
+  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; activityDeferred?: true; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
   fileDiffs?: PreviewFileDiff[]
   activity?: MockActivity
   demo?: { id: string; startedAt: number; mode: ApprovalMode; decision?: ApprovalDecision; decidedAt?: number }
@@ -35,6 +35,52 @@ export function mockRunEndAt(demo: NonNullable<ChatMessage['demo']>) {
   return resumesAt === undefined ? Infinity : Math.max(resumesAt, reviewAt) + mockTimeline.finished - mockTimeline.streaming
 }
 
+interface ChatMessageRowProps {
+  message: ChatMessage
+  threadId?: string
+  projectId?: string
+  compact: boolean
+  lastInTurn: boolean
+  editComposer?: ReactNode
+  onEdit?: (message: ChatMessage) => void
+  revertTarget?: ChatMessage
+  onRevert?: (message: ChatMessage) => void
+  standaloneRevert: boolean
+  deferLayout?: boolean
+  onBranch?: (turnId: string) => Promise<void>
+}
+
+const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,compact,lastInTurn,editComposer,onEdit,revertTarget,onRevert,standaloneRevert,deferLayout,onBranch}:ChatMessageRowProps) {
+  const edit = onEdit ? () => onEdit(message) : undefined
+  const revert = revertTarget?.turnId && onRevert ? { turnId: revertTarget.turnId, invoke: () => onRevert(revertTarget) } : undefined
+  const finalText = finalAssistantText(message.text, message.live?.textSegments)
+  const copyText = message.live?.status !== 'running' && finalText.trim() ? finalText : undefined
+  return <article
+    className={message.role === 'user' ? (editComposer ? styles.inlineEditor : styles.userMessage) : styles.assistantMessage + ' ' + compactMarkdown.container}
+    data-turn-id={message.turnId}
+    data-defer-layout={deferLayout || undefined}
+    data-editable={edit ? 'true' : undefined}
+    aria-label={message.role === 'user' ? 'You' : 'Assistant'}
+  >
+    {message.role === 'assistant' ? (
+      message.demo ? <MockAssistant message={message} demo={message.demo} compact={compact} lastInTurn={lastInTurn} /> :
+        <>
+          {message.live && <LiveChatActivity threadId={threadId} projectId={projectId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} />}
+          {finalText && <AssistantBody message={message.text === finalText ? message : {...message,text:finalText}} compact={compact} />}
+          {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
+          {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
+          {lastInTurn && (copyText || revert) && <ResponseActions text={copyText} finishedAt={copyText ? message.live?.finishedAt : undefined} revert={revert}
+            onBranch={copyText && onBranch && message.live?.status === 'completed' ? () => onBranch(message.live!.id) : undefined} />}
+        </>
+    ) : (
+      editComposer ??
+        <>
+          <ChatUserMessage threadId={threadId} projectId={projectId} text={message.text} draft={message.draft} onEdit={edit} />
+          {revert && standaloneRevert && <ResponseActions revert={revert} />}
+        </>
+    )}
+  </article>
+})
 export interface ChatMessagesHandle { pauseFollow(): void }
 interface ChatMessagesProps {
   ref?: Ref<ChatMessagesHandle>
@@ -142,6 +188,7 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
   const { scrollArea, content, following, atLatest, jumpToLatest, pauseFollow } = useChatFollowScroll(messages.length > 0, scrollState, collapseOnScroll, visible, streaming, messages, !!editComposer)
   useImperativeHandle(ref, () => ({ pauseFollow }))
   const hasEditComposer = Boolean(editComposer)
+  const longHistory = messages.length > 200
   useLayoutEffect(() => {
     if (!visible || !editingTurnId || !hasEditComposer) return
     const area = scrollArea.current
@@ -216,14 +263,16 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
 
   const userTurns = new Map(messages.flatMap(message => message.role === 'user' && message.turnId ? [[message.turnId, message] as const] : []))
   const replyTurns = new Set(messages.flatMap(message => message.role === 'assistant' && message.live ? [message.live.id] : []))
-  function revertFor(message: ChatMessage | undefined) {
-    if (!message?.turnId || !visible || !onRevertMessage) return undefined
-    return { turnId: message.turnId, invoke: () => onRevertMessage(message) }
-  }
-
+  // Stable delegates invoke the latest permission/edit/branch handlers,
+  // without rerendering every settled row on each streamed update.
+  const rowActions = useRef({ onEditMessage, onRevertMessage, onBranchMessage })
+  useLayoutEffect(() => { rowActions.current = { onEditMessage, onRevertMessage, onBranchMessage } }, [onEditMessage, onRevertMessage, onBranchMessage])
+  const editMessage = useCallback((message: ChatMessage) => rowActions.current.onEditMessage?.(message), [])
+  const revertMessage = useCallback((message: ChatMessage) => rowActions.current.onRevertMessage?.(message), [])
+  const branchMessage = useCallback(async (turnId: string) => { await rowActions.current.onBranchMessage?.(turnId) }, [])
   return (
     <div className={styles.viewport} data-chat-tab-content={tabId} data-revert-preview={revertPreview || undefined}>
-    <section ref={scrollArea} className={styles.scrollArea} data-workspace-edge-fade data-chat-following={following} aria-label={visible ? "Conversation" : undefined} onClick={navigateFragment}>
+    <section ref={scrollArea} className={styles.scrollArea} data-workspace-edge-fade data-chat-following={following} data-long-history={longHistory || undefined} aria-label={visible ? "Conversation" : undefined} onClick={navigateFragment}>
       {loading ? <div aria-busy="true" /> : messages.length === 0 ? (
         emptyStateFolderName !== undefined ? (
           <div className={styles.editorEmpty}>
@@ -246,37 +295,18 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
           {messages.map((message, index) => {
             const lastInTurn = message.role === 'assistant' && messages[index + 1]?.role !== 'assistant'
             const editing = visible && !!editComposer && message.role === 'user' && !!message.turnId && message.turnId === editingTurnId
-            const revert = message.role === 'user' ? revertFor(message) : revertFor(message.live ? userTurns.get(message.live.id) : undefined)
-            const edit = message.role === 'user' && message.turnId && visible && onEditMessage ? () => onEditMessage(message) : undefined
-            const finalText = finalAssistantText(message.text, message.live?.textSegments)
-            const copyText = message.live?.status !== 'running' && finalText.trim() ? finalText : undefined
-            return (
-            <article
-              className={message.role === 'user' ? (editing ? styles.inlineEditor : styles.userMessage) : styles.assistantMessage + ' ' + compactMarkdown.container}
-              data-turn-id={message.turnId}
-              data-editable={edit ? 'true' : undefined}
-              aria-label={message.role === 'user' ? 'You' : 'Assistant'}
+            const revertTarget = visible && onRevertMessage ? (message.role === 'user' ? message : message.live ? userTurns.get(message.live.id) : undefined) : undefined
+            return <ChatMessageRow
               key={message.demo?.id ?? (message.turnId ? message.role + ':' + message.turnId : index)}
-            >
-              {message.role === 'assistant' ? (
-                message.demo ? <MockAssistant message={message} demo={message.demo} compact={compact} lastInTurn={lastInTurn} /> :
-                  <>
-                    {message.live && <LiveChatActivity threadId={threadId} projectId={projectId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} />}
-                    {finalText && <AssistantBody message={{...message,text:finalText}} compact={compact} />}
-                    {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
-                    {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
-                    {lastInTurn && (copyText || revert) && <ResponseActions text={copyText} finishedAt={copyText ? message.live?.finishedAt : undefined} revert={revert}
-                      onBranch={copyText && onBranchMessage && message.live?.status === 'completed' ? () => onBranchMessage(message.live!.id) : undefined} />}
-                  </>
-              ) : (
-                editing ? editComposer :
-                  <>
-                    <ChatUserMessage threadId={threadId} projectId={projectId} text={message.text} draft={message.draft} onEdit={edit} />
-                    {revert && !replyTurns.has(revert.turnId) && <ResponseActions revert={revert} />}
-                  </>
-              )}
-            </article>
-          )})}
+              message={message} threadId={threadId} projectId={projectId} compact={compact} lastInTurn={lastInTurn}
+              editComposer={editing ? editComposer : undefined}
+              onEdit={message.role === 'user' && !!message.turnId && visible && onEditMessage ? editMessage : undefined}
+              revertTarget={revertTarget} onRevert={revertTarget ? revertMessage : undefined}
+              deferLayout={longHistory && index < messages.length - 40 && message.role === 'assistant' && message.live?.status !== 'running' && !message.demo}
+              standaloneRevert={message.role === 'user' && !!revertTarget?.turnId && !replyTurns.has(revertTarget.turnId)}
+              onBranch={onBranchMessage ? branchMessage : undefined}
+            />
+          })}
         </div>
       )}
     </section>

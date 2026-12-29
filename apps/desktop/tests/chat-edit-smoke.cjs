@@ -278,7 +278,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await clickChatOutside()
   await until('!'+edit,'Discard near-bottom test edit')
   assert.deepEqual(await read(thread.id),partial,'Popup placement and dismissal do not modify retained turn')
-  assert.ok(await js("!document.querySelector('form [class*=paperclip]') && !document.querySelector('form svg.lucide-paperclip')"),'Decorative paperclip removed from composer')
+  assert.ok(await js(`(() => { const form=(${main}).closest('form'); const picker=form.querySelector('input[type="file"][accept*="image"]'); const buttons=form.querySelectorAll('button[aria-label="Attach images"]'); return picker?.multiple && buttons.length===1 && !buttons[0].disabled })()`),'Composer retains one functional image attachment action')
 
   const currentTab = () => js(`document.querySelector('[aria-label="Open chats"] [data-active=true] [data-tab-id]').dataset.tabId`)
   const selectTab = id => js(`document.querySelector('[data-tab-id=' + JSON.stringify(${JSON.stringify(id)}) + ']').click()`)

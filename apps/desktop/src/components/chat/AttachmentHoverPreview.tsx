@@ -3,6 +3,7 @@ import { Tooltip } from '../ui/components/tooltip/Tooltip'
 import styles from './ChatComposer.module.css'
 import { isAttachmentPath } from '../../shared/composerMentions'
 import { rasterMediaType } from '../../shared/projectPreview'
+import { hoverImageBlob, hoverSize, validHoverDimensions } from './hoverThumbnail'
 
 export function canPreviewMention(path: string, kind: string, threadId?: string, projectId?: string) {
   return kind === 'file' && !!rasterMediaType(path) && (isAttachmentPath(path) ? !!threadId : !!projectId)
@@ -25,18 +26,14 @@ export function AttachmentHoverPreview({ threadId, projectId, path, target }: Pr
     const release = () => { if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = undefined } }
     const unavailable = () => { release(); if (live) setPreview({ source, path, unavailable: true }) }
     void (async () => {
-      let src: string
-      if (attachment) {
-        const result = threadId && await window.tidecodeChatHistory?.attachmentPreview(threadId, path)
-        if (!live) return
-        if (!result || !result.ok || !/^data:image\/(?:png|jpeg|gif|webp);base64,/.test(result.value)) { unavailable(); return }
-        src = result.value
-      } else {
-        const result = projectId && await window.tidecodeProjects?.readImage(projectId, path)
-        if (!live) return
-        if (!result || !result.ok || result.value.mime !== rasterMediaType(path)) { unavailable(); return }
-        src = objectUrl = URL.createObjectURL(new Blob([result.value.bytes], { type: result.value.mime }))
-      }
+      const result = attachment
+        ? threadId && await window.tidecodeChatHistory?.attachmentPreview(threadId, path)
+        : projectId && await window.tidecodeProjects?.readImage(projectId, path)
+      if (!live) return
+      if (!result || !result.ok || result.value.mime !== rasterMediaType(path)) { unavailable(); return }
+      const image = await hoverImageBlob(result.value, window.devicePixelRatio || 1)
+      if (!live) return
+      const src = objectUrl = URL.createObjectURL(image.blob)
       // The load event exposes the final intrinsic dimensions without
       // waiting for a detached image's background decode to be scheduled.
       // Explicit dimensions reserve the tooltip box before its first paint.
@@ -56,10 +53,8 @@ export function AttachmentHoverPreview({ threadId, projectId, path, target }: Pr
         if(image.complete)finish(!!image.naturalWidth)
       })
       if (!live) return
-      if (!size || !size.width || !size.height || size.width > 8192 || size.height > 8192 || size.width * size.height > 24_000_000) { unavailable(); return }
-      const { width,height }=size
-      const scale = Math.min(1, 220 / width, 180 / height)
-      setPreview({ source, path, src, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) })
+      if (!size || !validHoverDimensions(size.width, size.height)) { unavailable(); return }
+      setPreview({ source, path, src, ...(image.size ?? hoverSize(size.width, size.height)) })
     })().catch(unavailable)
     return () => { live = false; cancelImage?.(); release() }
   }, [threadId, projectId, path, attachment, source])

@@ -32,5 +32,5 @@ Dates use Michael’s Philippine local time. Reconstructed milestones use Git au
 
 Create dated folders only for meaningful reusable knowledge. Index each note in its day's index and keep this master index navigational. Follow [AGENTS.md](../AGENTS.md).
 
-- [2026-12-29](2026-12-29/index.md): local Qwen Code Mode reliability and missing-return recovery. Includes [follow-up turns and project instructions](2026-12-29/follow-ups-and-project-instructions.md).
+- [2026-12-29](2026-12-29/index.md): local Qwen Code Mode reliability and missing-return recovery. Includes [follow-up turns and project instructions](2026-12-29/follow-ups-and-project-instructions.md) and [measured performance optimization](2026-12-29/performance-optimization.md).
 - [AI terminal](2026-12-29/ai-terminal.md): Windows-first command execution and process lifecycle.

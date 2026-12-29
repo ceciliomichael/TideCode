@@ -84,6 +84,7 @@ async function main(){
   const thread=(await history('list')).value[0]
   assert.equal((await history('read',thread.id)).value.length,6)
   await setMode('steer')
+  await until(()=>textSeen('Reply: Queue third'),'Original selected conversation restores before steering')
   await submit('Steer first','Send message')
   await until(()=>gates.has('Steer first'),'Steer request held')
   await submit('Steer instruction','Steer response')
@@ -98,7 +99,7 @@ async function main(){
   assert.equal(steered.length,10,'Steer creates a real independent user turn')
   assert.equal(steered[6].text,'Steer first')
   assert.equal(steered[7].live.status,'completed')
-  assert.equal(JSON.parse(continuation.messages.at(-2).content).result,1,'Completed exec result is retained before steering')
+  assert.equal(JSON.parse(continuation.messages.at(-2).content),1,'Completed exec result is retained before steering')
   assert.equal(steered[7].live.toolReceipts?.length??0,0,'Pure JS creates no fake workspace receipt')
   assert.equal(steered[8].text,'Steer instruction')
   assert.notEqual(steered[6].turnId,steered[8].turnId)

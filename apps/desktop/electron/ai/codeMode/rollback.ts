@@ -112,7 +112,7 @@ function validateTopology(relative:string, snapshot:Snapshot) {
     }
   }
 }
-export function rollbackDisplayPath(change:RollbackChange,relative=change.path) {
+export function rollbackDisplayPath(change:Pick<RollbackChange,'root'|'path'>,relative=change.path) {
   return change.root?path.join(change.root,...checked(relative)):relative
 }
 function checkedRoot(root:string|null,change:Pick<RollbackChange,'root'|'path'>) {

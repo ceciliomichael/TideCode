@@ -11,7 +11,7 @@ import path from 'node:path'
 import { readProjectBytes, WorkspaceAccessError, workspaceErrorMessage } from '../projects/projectFilesystem'
 import type { AiModel, AiProviderState, AiResult, AiContextEstimate, AiRunEvent, MutationGuardRequest, MutationPreview, WorkspaceToolReceipt, AiRunRequest, AiTextMessage, GitMessageRequest } from '../../src/shared/ai'
 import type { ChatStartRequest, FollowUpEntry } from '../../src/shared/chatHistory'
-import type { ChatStore } from '../chat/chatStore'
+import type { ChatStore, RollbackSessionSummary } from '../chat/chatStore'
 import { validateChatDraft } from '../chat/chatDraft'
 import type { ComposerDraft } from '../../src/shared/composerMentions'
 import { CredentialStore, type AccountData, type Profile } from './providers/chatgpt/credentials'
@@ -389,7 +389,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       if(!granted&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',check.id)
     }
   }
-  const otherLiveOwner=(session:RollbackSession)=>{
+  const otherLiveOwner=(session:Pick<RollbackSession,'ownerPid'>)=>{
     if(!session.ownerPid||session.ownerPid===process.pid)return false
     try{process.kill(session.ownerPid,0);return true}catch(error){return (error as NodeJS.ErrnoException).code!=='ESRCH'}
   }
@@ -410,9 +410,9 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     return draftWrites
   }
   const forgetPreview=(id:string)=>{verifiedPreviews.delete(id);pendingDrafts.delete(id)}
-  const publicRevert=(session:RollbackSession):import('../../src/shared/ai').RevertPreview=>({
+  const publicRevert=(session:RollbackSession|RollbackSessionSummary):import('../../src/shared/ai').RevertPreview=>({
     id:session.id,threadId:session.threadId,turnId:session.turnId,tailId:session.tailId,projectId:session.projectId,
-    paths:session.changes.map(change=>rollbackDisplayPath(change)),state:session.state,
+    paths:('changes' in session ? session.changes : session.paths).map(change=>rollbackDisplayPath(change)),state:session.state,
     resumable:session.state==='preview'&&verifiedPreviews.has(session.id),
     draft:verifiedPreviews.has(session.id)?session.draft:undefined
   })
@@ -448,25 +448,27 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   // modifying the workspace. Interrupted transactions still recover to the
   // original state, while a conflict remains blocked for explicit recovery.
   const recovery=(async()=>{
-    for(const session of await history.reverts()){
-      if(otherLiveOwner(session)||!await history.claimRollback(session.id))continue
-      const owned={...session,ownerPid:process.pid}
-      if(owned.state==='blocked')continue
-      try{
-        if(owned.state==='preview'&&owned.inflight===null){
-          if(owned.root&&path.relative(owned.root,await rootForProject(owned.projectId))!=='')throw new WorkspaceAccessError('The project location changed.')
+    for (const header of await history.revertStatuses()) {
+      if (otherLiveOwner(header) || !await history.claimRollback(header.id)) continue
+      try {
+        // Hydrate one journal at a time after ownership is claimed; never
+        // retain the full snapshots of other projects during startup.
+        const owned = await history.revertById(header.id)
+        if (!owned || owned.ownerPid !== process.pid || owned.state === 'blocked') continue
+        if (owned.state === 'preview' && owned.inflight === null) {
+          if (owned.root && path.relative(owned.root, await rootForProject(owned.projectId)) !== '') throw new WorkspaceAccessError('The project location changed.')
           await planRedo(owned) // Read-only validation; later workspace changes are legal.
           verifiedPreviews.add(owned.id)
-        }else await runRollback(owned,true,true)
-      }catch{
-        const current=(await history.reverts()).find(item=>item.id===owned.id)
-        if(current)await history.markRollback(current.id,'blocked',current.inflight)
+        } else await runRollback(owned, true, true)
+      } catch {
+        const current = await history.revertStatus(header.id)
+        if (current && current.ownerPid === process.pid) await history.markRollback(current.id, 'blocked', current.inflight)
       }
     }
   })().catch(()=>undefined)
   handle('pending-reverts',async()=>{
     await recovery;await flushRevertDrafts()
-    return (await history.reverts()).map(session=>publicRevert({...session,draft:pendingDrafts.get(session.id)??session.draft}))
+    return (await history.revertSummaries()).map(session=>publicRevert({...session,draft:pendingDrafts.get(session.id)??session.draft}))
   })
   handle('save-revert-draft',async(_event,id,input)=>{
     if(!validId(id)||!verifiedPreviews.has(id))throw new Error('The revert preview is no longer active.')
@@ -498,10 +500,10 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       }catch(error){
         // Undo itself failed. Redo the known states, retaining the journal if
         // recovery has an external conflict or an uncertain intermediate state.
-        const current=(await history.reverts()).find(item=>item.id===preparedSession.id)
+        const current=await history.revertById(preparedSession.id)
         if(current){
           try{await executeRollback(current,true,true,(state,inflight)=>history.markRollback(current.id,state,inflight),target=>shell.trashItem(target));await history.clearRollback(current.id)}
-          catch{const latest=(await history.reverts()).find(item=>item.id===current.id);if(latest)await history.markRollback(latest.id,'blocked',latest.inflight)}
+          catch{const latest=await history.revertStatus(current.id);if(latest)await history.markRollback(latest.id,'blocked',latest.inflight)}
         }
         throw error
       }
@@ -518,12 +520,12 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   handle('redo-revert',async(event,id)=>trackRollback(async()=>{
     if(!validId(id))throw new Error('Invalid revert session.')
     await recovery
-    const session=(await history.reverts()).find(item=>item.id===id)
+    const session=await history.revertById(id)
     if(!session)return
     if(otherLiveOwner(session)||!await history.claimRollback(id))throw new Error('This revert is active in another TideCode process.')
     try{await runRollback({...session,ownerPid:process.pid},true,session.state!=='preview',event.sender)}
     catch(error){
-      const current=(await history.reverts()).find(item=>item.id===id)
+      const current=await history.revertStatus(id)
       // A refused editor guard or preflight has not modified the workspace.
       // Preserve the stable preview so the user can resolve and retry.
       if(current&&current.state!=='preview'){
@@ -594,7 +596,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const codeModeHistory: ModelMessage[] = []
     const prepare = (async () => {
       await recovery
-      const pending=(await history.reverts()).find(item=>item.projectId===start.projectId)
+      const pending=await history.projectRevertStatus(start.projectId)
       const finalizing=!!(pending&&start.replace&&pending.id===start.replace.revertId&&pending.threadId===start.threadId&&pending.turnId===start.replace.turnId&&pending.tailId===start.replace.expectedTailId)
       if(pending){
         if(pending.state!=='preview'||pending.inflight!==null||pending.ownerPid!==process.pid||!verifiedPreviews.has(pending.id)||
@@ -614,9 +616,14 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       mutatingProjects.add(start.projectId)
       let guardId:string|undefined
       try{
-        guardId=await guardPaths(owner,start.projectId,pending.changes.map(change=>rollbackDisplayPath(change)),true,controller.signal)
-        if(pending.root){
-          if(path.relative(pending.root,await rootForProject(start.projectId))!=='')throw new Error('The project location changed.')
+        const summary = await history.revertSummary(pending.id)
+        if (!summary || summary.projectId !== start.projectId || summary.threadId !== pending.threadId ||
+            summary.turnId !== pending.turnId || summary.tailId !== pending.tailId || summary.state !== 'preview' ||
+            summary.inflight !== null || summary.ownerPid !== process.pid || !verifiedPreviews.has(pending.id))
+          throw new Error('The revert preview changed.')
+        guardId=await guardPaths(owner,start.projectId,summary.paths.map(change=>rollbackDisplayPath(change)),true,controller.signal)
+        if(summary.root){
+          if(path.relative(summary.root,await rootForProject(start.projectId))!=='')throw new Error('The project location changed.')
           // Resend finalizes the preview; newer workspace edits are preserved.
         }
         const messages=await history.begin({...start,draft:canonical.draft},controller.signal,canonicalText,codeModeHistory)

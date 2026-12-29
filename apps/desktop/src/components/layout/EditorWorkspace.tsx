@@ -38,9 +38,10 @@ import { WorkspaceSearchPanel } from './WorkspaceSearchPanel'
 import { ProjectGitReader } from '../source-control/projectGitReader'
 import { SourceControlPanel, type HistoryDiffLabel, type SourceControlViewState } from '../source-control/SourceControlPanel'
 import { GitFileDiff } from '../source-control/GitFileDiff'
-import { ChatDiffTab, ChatDiffTabHost, ChatFolderRevealHost } from '../chat/ChatDiffTab'
+import { ChatDiffTab, SnapshotChatDiffTab, ChatDiffTabHost, ChatFolderRevealHost } from '../chat/ChatDiffTab'
 import { ChatWorkspacePanel, type ChatWorkspaceTool } from './ChatWorkspacePanels'
 import type { PreviewFileDiff } from '../chat/FileDiffPreview'
+import { ChatDiffSnapshot } from '../chat/chatDiffSnapshot'
 import type { GitDiffRequest } from '../../shared/projectGit'
 import type { ProjectReplaceRequest, ProjectSearchMatch } from '../../shared/projectWorkspace'
 import type { editor as Monaco, IPosition } from 'monaco-editor'
@@ -381,17 +382,22 @@ export function EditorWorkspace({
     new Set(allDiagramTabs.map(tab => tab.id)))
   const [diffTabs, setDiffTabs] = useState<({ id: string; hideUnchanged?: boolean } & (
     { kind: 'git'; projectId: string; request: GitDiffRequest; historyLabel?: HistoryDiffLabel } |
-    { kind: 'chat'; projectId: string | null; file: PreviewFileDiff; proposed?: boolean }
+    { kind: 'chat'; projectId: string | null; file: ChatDiffSnapshot | PreviewFileDiff; proposed?: boolean }
   ))[]>([])
   const [activeDiff, setActiveDiff] = useState<string>()
   const visibleDiffTabs = diffTabs.filter(tab => tab.projectId === diffProjectId)
   const activeDiffTab = visibleDiffTabs.find(tab => tab.id === activeDiff) ?? (!enabled && chatDiffOpen ? visibleDiffTabs.at(-1) : undefined)
   const selectedDiff = (enabled && !maximized || !enabled && chatDiffOpen) ? activeDiffTab : undefined
+  useEffect(() => {
+    // Compact descriptors even when an oversized warm viewer was evicted
+    // before it could observe its inactive state.
+    for (const tab of diffTabs) if (tab.kind === 'chat' && tab.file instanceof ChatDiffSnapshot && tab.id !== selectedDiff?.id) void tab.file.compact()
+  }, [diffTabs, selectedDiff?.id])
   const diffStates = useRef(new Map<string, { current?: Monaco.IDiffEditorViewState | null }>())
   const [diffBytes, setDiffBytes] = useState<Record<string, number>>({})
   const reportDiffBytes = useCallback((id: string, bytes: number) => setDiffBytes(previous => previous[id] === bytes ? previous : { ...previous, [id]: bytes }), [])
   const retainedDiffs = useTabRetention(selectedDiff ? { key: selectedDiff.id, value: selectedDiff.id,
-    bytes: diffBytes[selectedDiff.id] ?? (selectedDiff.kind === 'chat' ? 512 * 1024 + (selectedDiff.file.oldContent.length + selectedDiff.file.newContent.length) * 16 : 512 * 1024) } : undefined,
+    bytes: diffBytes[selectedDiff.id] ?? (selectedDiff.kind === 'chat' ? (selectedDiff.file instanceof ChatDiffSnapshot ? selectedDiff.file.viewerBytes : 512 * 1024 + (selectedDiff.file.oldContent.length + selectedDiff.file.newContent.length) * 16) : 512 * 1024) } : undefined,
     new Set(diffTabs.map(tab => tab.id)), undefined, selectedDiff?.id, diffBytes)
   function diffStateFor(id: string) {
     let state = diffStates.current.get(id)
@@ -440,7 +446,7 @@ export function EditorWorkspace({
   }
   function openChatDiff(callId: string, file: PreviewFileDiff, proposed = false) {
     const id = 'chat-diff:' + JSON.stringify([diffProjectId, callId])
-    setDiffTabs(previous => previous.some(tab => tab.id === id) ? previous : [...previous, { kind: 'chat', id, projectId: diffProjectId, file, proposed }])
+    setDiffTabs(previous => previous.some(tab => tab.id === id) ? previous : [...previous, { kind: 'chat', id, projectId: diffProjectId, file: proposed ? file : new ChatDiffSnapshot(file), proposed }])
     setActiveDiagram(undefined)
     previews.deselect()
     activateDiff(id)
@@ -1114,6 +1120,7 @@ export function EditorWorkspace({
               {tab.kind === 'git'
                 ? <GitFileDiff projectId={tab.projectId} request={tab.request} inTab selected={selected}
                     hideUnchanged={tab.hideUnchanged ?? true} viewState={diffStateFor(tab.id)} onCacheBytes={bytes => reportDiffBytes(tab.id, bytes)} />
+                : tab.file instanceof ChatDiffSnapshot ? <SnapshotChatDiffTab snapshot={tab.file} selected={selected} hideUnchanged={tab.hideUnchanged ?? true} viewState={diffStateFor(tab.id)} onCacheBytes={bytes => reportDiffBytes(tab.id, bytes)} />
                 : <ChatDiffTab file={tab.file} selected={selected} hideUnchanged={tab.hideUnchanged ?? true} viewState={diffStateFor(tab.id)} onCacheBytes={bytes => reportDiffBytes(tab.id, bytes)} />}
             </div>
           })}

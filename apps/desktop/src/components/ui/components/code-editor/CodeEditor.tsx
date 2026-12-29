@@ -134,8 +134,9 @@ function applyValue(
   value: string,
 ) {
   const model = instance.getModel();
-  if (!model || model.getValue() === value) return;
+  if (!model) return;
   const current = model.getValue();
+  if (current === value) return;
   let start = 0;
   while (
     start < current.length &&
@@ -227,6 +228,9 @@ export function CodeEditor({
     null,
   );
   const syncing = useRef(false);
+  // A controlled echo of our own Monaco change already has the exact value.
+  // Check the live model version first so external edits still reconcile.
+  const emittedValue = useRef<{ model: MonacoEditor.ITextModel; version: number; value: string } | null>(null);
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState(false);
@@ -304,7 +308,7 @@ export function CodeEditor({
       const model = retained?.model ?? create();
       // A reopened model keeps its tokenization and undo history if the
       // controlled document has not changed while the editor was detached.
-      if (model.getValue() !== initial.value) model.setValue(initial.value);
+      if (retained && model.getValue() !== initial.value) model.setValue(initial.value);
       if (model.getLanguageId() !== language)
         monaco.editor.setModelLanguage(model, language);
       const scrollbarSize = parseFloat(getComputedStyle(host.current).getPropertyValue("--ss-scrollbar-size")) || 4;
@@ -352,7 +356,9 @@ export function CodeEditor({
       );
       const changes = editor.onDidChangeModelContent(() => {
         if (!syncing.current) {
-          latest.current.setValue(model.getValue());
+          const next = model.getValue();
+          emittedValue.current = { model, version: model.getVersionId(), value: next };
+          latest.current.setValue(next);
           setRevision((previous) => previous + 1);
         }
       });
@@ -369,6 +375,7 @@ export function CodeEditor({
       cleanup = () => {
         theme.disconnect();
         changes.dispose();
+        emittedValue.current = null;
         cursor.dispose();
         feedback.dispose();
         scrollbars.dispose();
@@ -459,6 +466,10 @@ export function CodeEditor({
 
   useEffect(() => {
     if (!ready || !instance.current) return;
+    const model = instance.current.getModel();
+    const emitted = emittedValue.current;
+    emittedValue.current = null;
+    if (emitted && model === emitted.model && model.getVersionId() === emitted.version && value === emitted.value) return;
     syncing.current = true;
     try {
       applyValue(instance.current, value);
@@ -501,6 +512,7 @@ export function CodeEditor({
     if (!editor || !model || !match) return;
     // FindReplace reports offsets in the current source. Update the model before
     // revealing the range, including when a replacement changed the text.
+    emittedValue.current = null;
     syncing.current = true;
     try {
       applyValue(editor, latest.current.value);

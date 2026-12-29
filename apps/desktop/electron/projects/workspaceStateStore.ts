@@ -161,7 +161,7 @@ export function createWorkspaceStateStore(home: string, knownProjects: () => Pro
   let timer: ReturnType<typeof setTimeout> | undefined
   let saving: Promise<void> | undefined
 
-  function load() {
+  function readBaseline() {
     baseline ??= readProfileFile(home, filename, maxBytes).then(async text => {
       if (text === null) return null
       const data = object(JSON.parse(text))
@@ -182,7 +182,7 @@ export function createWorkspaceStateStore(home: string, knownProjects: () => Pro
     pending = undefined
     saving = (async () => {
       // Do not overwrite an unreadable or future-version state file.
-      await load()
+      await readBaseline()
       const state = normalize(next.state, await knownProjects())
       const contents = serialize(state)
       if (contents === lastSaved) return
@@ -193,6 +193,14 @@ export function createWorkspaceStateStore(home: string, knownProjects: () => Pro
       // Profile storage may be unavailable. The running workspace is still usable.
     }).finally(() => { saving = undefined })
     return saving
+  }
+
+  async function load() {
+    await readBaseline()
+    // A renderer reload can arrive before the debounced save fires. Return
+    // the newest accepted layout instead of silently reopening an old tab.
+    await flush()
+    return committed
   }
 
   function schedule(state: unknown) {

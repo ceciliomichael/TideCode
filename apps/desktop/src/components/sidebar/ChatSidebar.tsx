@@ -100,6 +100,7 @@ export function ChatSidebar({
         />
         <div className={styles.projectRow}>
           <DropdownMenu
+            className={styles.filterMenu}
             label="Filter threads"
             iconOnly
             triggerContent={<ListFilter size={16} />}

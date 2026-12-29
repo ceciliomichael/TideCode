@@ -207,6 +207,10 @@ function releaseIdleLanguageWorkers(editor: typeof Monaco.editor, typescript: ty
   // Monaco's built-in language workers retain their heaps until a much longer
   // internal timeout (TypeScript does not honor setMaximumWorkerIdleTime).
   // The supported option-change notification resets only that language worker.
+  // TideCode has no background Problems panel: the attached source is the
+  // visible diagnostics owner. Monaco revalidates immediately on attachment.
+  for (const defaults of [typescript.typescriptDefaults, typescript.javascriptDefaults])
+    defaults.setDiagnosticsOptions({ ...defaults.getDiagnosticsOptions(), onlyVisible: true });
   const languages: [string, () => void][] = [
     ["typescript", () => typescript.typescriptDefaults.setWorkerOptions(typescript.typescriptDefaults.workerOptions)],
     ["javascript", () => typescript.javascriptDefaults.setWorkerOptions(typescript.javascriptDefaults.workerOptions)],
@@ -218,8 +222,9 @@ function releaseIdleLanguageWorkers(editor: typeof Monaco.editor, typescript: ty
   ];
   for (const [id, release] of languages) {
     let pending: ReturnType<typeof setTimeout> | undefined;
+    const visibleOnly = id === "typescript" || id === "javascript";
     const hasModels = (except?: Monaco.editor.ITextModel) =>
-      editor.getModels().some((model) => model !== except && model.getLanguageId() === id);
+      editor.getModels().some((model) => model !== except && model.getLanguageId() === id && (!visibleOnly || model.isAttachedToEditor()));
     const cancel = () => {
       clearTimeout(pending);
       pending = undefined;
@@ -231,15 +236,28 @@ function releaseIdleLanguageWorkers(editor: typeof Monaco.editor, typescript: ty
         if (!hasModels()) release();
       }, languageWorkerGraceMs);
     };
-    editor.onDidCreateModel((model) => {
-      if (model.getLanguageId() === id) cancel();
-    });
+    const attached = new Map<Monaco.editor.ITextModel, Monaco.IDisposable>();
+    const monitor = (model: Monaco.editor.ITextModel) => {
+      if (model.getLanguageId() !== id) return;
+      cancel();
+      if (visibleOnly) attached.set(model, model.onDidChangeAttached(() => {
+        if (model.isAttachedToEditor()) cancel();
+        else schedule();
+      }));
+    };
+    editor.onDidCreateModel(monitor);
     editor.onWillDisposeModel((model) => {
+      attached.get(model)?.dispose();
+      attached.delete(model);
       if (model.getLanguageId() === id) schedule(model);
     });
     editor.onDidChangeModelLanguage(({ model, oldLanguage }) => {
-      if (model.getLanguageId() === id) cancel();
-      else if (oldLanguage === id) schedule();
+      if (oldLanguage === id) {
+        attached.get(model)?.dispose();
+        attached.delete(model);
+        schedule();
+      }
+      if (model.getLanguageId() === id) monitor(model);
     });
   }
 }

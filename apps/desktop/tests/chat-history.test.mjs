@@ -413,3 +413,68 @@ test('optional confirmation guidance appears only on capability transitions, per
     assert.equal((await store.read(branch.id)).filter(message=>message.role==='user').some(message=>message.text.includes('<tool_options>')),false)
   }finally{await store.close();await rm(home,{recursive:true,force:true})}
 })
+
+test('Revert metadata and display paths never hydrate unrelated snapshot bodies', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-revert-projection-'))
+  let store=new ChatStore(home)
+  try {
+    await store.list()
+    await store.close()
+    const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const bytes=Buffer.alloc(1024*1024,19).toString('base64')
+    const change={path:'file.txt',original:[{path:'file.txt',kind:'file',bytes,mode:420,mtime:0,atime:0}],reverted:[]}
+    const external={...change,path:'other.txt',root:path.parse(home).root}
+    const add=db.prepare("INSERT INTO code_reverts(id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid) VALUES(?,?,?,?,?,NULL,?,'preview',NULL,?)")
+    add.run('revert-a','chat-a','project-a','turn-a','tail-a',JSON.stringify([change,external]),process.pid)
+    add.run('revert-b','chat-b','project-b','turn-b','tail-b',JSON.stringify([change]),process.pid)
+    db.close()
+    store=new ChatStore(home)
+    const meta=await store.projectRevertStatus('project-a')
+    assert.equal(meta.turnId,'turn-a');assert.equal(meta.tailId,'tail-a')
+    assert.ok(!('changes' in meta)&&!('draft' in meta))
+    const summary=await store.revertSummary('revert-a')
+    assert.deepEqual(summary.paths,[{path:'file.txt'},{path:'other.txt',root:external.root}])
+    assert.ok(!('changes' in summary))
+    assert.equal((await store.revertSummaries()).length,2)
+    assert.equal((await store.revertById('revert-a')).changes[0].original[0].bytes,bytes)
+    // A damaged unrelated file body cannot prevent scoped metadata or reads.
+    const damaged=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    damaged.prepare("UPDATE code_reverts SET changes_json='not valid JSON' WHERE id='revert-b'").run()
+    damaged.close()
+    assert.equal((await store.revertStatuses()).length,2)
+    assert.equal((await store.projectRevertStatus('project-a')).id,'revert-a')
+    assert.deepEqual((await store.revertSummary('revert-a')).paths,summary.paths)
+    assert.equal((await store.revertById('revert-a')).changes[0].original[0].bytes,bytes)
+    await assert.rejects(store.revertById('revert-b'))
+  } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
+})
+
+test('settled bulky collapsed activity is lazy, exact, scoped, and does not alter replay or branches', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-lazy-activity-'))
+  const store=new ChatStore(home)
+  try {
+    const reasoning='Summary of a long operation.\n'.repeat(600)
+    const receipt={id:'read-lazy',kind:'read',label:'Read file.ts',path:'file.ts',text:'source text\n'.repeat(500),startLine:1,endLine:500}
+    const reasoningSegments=[{start:0,end:reasoning.length,receiptIndex:0,startedAt:9,finishedAt:10}]
+    await store.begin(request('lazy-1'))
+    await store.appendToolReceipt('lazy-1',receipt)
+    await store.checkpoint('lazy-1','Exact answer',reasoning,10,9,{id:'lazy-1',type:'completed'},false,undefined,reasoningSegments)
+    await store.begin(request('lazy-small'))
+    await store.checkpoint('lazy-small','Short answer','Short thought',20,19,{id:'lazy-small',type:'completed'})
+    await store.begin(request('lazy-running'))
+    await store.checkpoint('lazy-running','Partial answer',reasoning,30,29)
+    const full=await store.read('thread-1')
+    const lazy=await store.read('thread-1',true)
+    assert.equal(lazy[1].live.activityDeferred,true)
+    assert.equal(lazy[1].live.reasoning,'')
+    assert.deepEqual(await store.readActivity('thread-1','lazy-1'),{reasoning,reasoningSegments,toolReceipts:[receipt]})
+    assert.deepEqual(lazy[3],full[3]);assert.deepEqual(lazy[5],full[5])
+    assert.equal(lazy[1].text,full[1].text)
+    assert.deepEqual(await store.read('thread-1'),full)
+    await assert.rejects(store.readActivity('other','lazy-1'),/unavailable/)
+    const branch=await store.branch('thread-1','lazy-1')
+    const copied=(await store.read(branch.id,true))[1]
+    assert.equal(copied.live.activityDeferred,true)
+    assert.equal((await store.readActivity(branch.id,copied.live.id)).reasoning,reasoning)
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
+})
