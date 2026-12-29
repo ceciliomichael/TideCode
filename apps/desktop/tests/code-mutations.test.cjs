@@ -350,3 +350,46 @@ test('@workspace resolves all mutations within the same project guard',async t=>
   await run('return await tools.delete({path:"@workspace/src/file.ts"})')
   assert.equal(await readFile(path.join(root,'recycled'),'utf8'),'after')
 })
+
+test('all approval modes accept explicit external paths, retain guarded edits, and report absolute targets',async t=>{
+ const {root}=await fixture(t)
+ const workspace=path.join(root,'src'),outside=path.join(root,'outside')
+ await mkdir(outside)
+ const filename=path.join(outside,'example.txt')
+ const {createWorkspaceRegistry}=await registry
+ const {DeferredOperation}=await approval
+ const {appliedReceipt}=await mutations
+ const calls=[],receipts=[]
+ let allow=false
+ const policy={mode:'Full access',recycle:target=>rename(target,path.join(outside,'recycled.txt')),ask:async preview=>{calls.push(preview);return allow},apply:async(prepared,s)=>{
+   const result=await prepared.apply(s);receipts.push(appliedReceipt(prepared.preview));return {status:'applied',path:prepared.preview.path,revision:result.revision}
+ }}
+ const dispatch=(mode,project=workspace)=>createWorkspaceRegistry(async()=>project,async value=>receipts.push(value),{...policy,mode}).dispatch
+ const full=dispatch('Full access')
+ const write=await full('write',{path:filename,content:'external text\n'},signal,{requireApproval:true})
+ assert.equal(write.status,'applied');assert.equal(write.path,filename);assert.equal(calls.length,0)
+ assert.equal((await full('dir',{path:outside},signal)).path,outside)
+ const read=await full('read',{path:filename},signal);assert.equal(read.path,filename);assert.match(read.text,/external text/)
+ const found=await full('search',{path:outside,query:'external text'},signal);assert.equal(found.matches[0].path,filename)
+ const names=await full('search',{path:outside,query:'example.txt',mode:'files'},signal);assert.equal(names.matches[0].path,filename)
+ assert.equal((await full('write',{path:filename,content:'overwrite'},signal)).status,'error')
+ const manual=dispatch('Manual'),auto=dispatch('Approve for me')
+ const denied=await manual('edit',{path:filename,edits:[{oldText:'external',newText:'manual'}]},signal)
+ assert.ok(denied instanceof DeferredOperation)
+ assert.equal((await denied.complete(signal)).result.status,'denied')
+ assert.equal(calls.at(-1).path,filename);assert.equal(await readFile(filename,'utf8'),'external text\n')
+ allow=true
+ const requested=await auto('edit',{path:filename,edits:[{oldText:'external',newText:'approved'}]},signal,{requireApproval:true})
+ assert.ok(requested instanceof DeferredOperation);assert.equal((await requested.complete(signal)).result.status,'applied')
+ const routine=await auto('edit',{path:filename,edits:[{oldText:'approved',newText:'routine'}]},signal)
+ assert.equal(routine.status,'applied');assert.equal(calls.length,2)
+ assert.equal((await full('delete',{path:filename},signal)).status,'applied')
+ assert.equal(await readFile(path.join(outside,'recycled.txt'),'utf8'),'routine text\n')
+ assert.equal((await full('read',{path:filename},signal)).code,'NOT_FOUND')
+ assert.equal((await full('delete',{path:root,recursive:true},signal)).status,'error')
+ const unbound=dispatch('Full access',null)
+ assert.equal((await unbound('read',{path:path.join(outside,'recycled.txt')},signal)).kind,'file')
+ assert.equal((await unbound('dir',{path:'.'},signal)).status,'error')
+ assert.equal((await full('read',{path:path.join(require('node:os').homedir(),'.tidecode','v2','chats.sqlite')},signal)).status,'error')
+ assert.equal((await full('dir',{path:path.join(require('node:os').homedir(),'.tidecode')},signal)).status,'error')
+})

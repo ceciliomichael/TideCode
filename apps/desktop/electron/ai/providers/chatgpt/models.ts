@@ -1,5 +1,9 @@
 import { openaiModelCapabilities } from '@ai-sdk/openai'
 import type { AiModel } from '../../../../src/shared/ai'
+export function supportsFastTier(modelId: string): boolean {
+  return openaiModelCapabilities(modelId)?.endpoints.responses?.capabilities.serviceTiers.priority === true
+}
+
 export function parseModels(input: unknown): Omit<AiModel, 'enabled'>[] {
   if (!input || typeof input !== 'object' || !Array.isArray((input as { models?: unknown }).models)) throw new Error('ChatGPT returned an unexpected model catalog.')
   const result: Omit<AiModel, 'enabled'>[] = []

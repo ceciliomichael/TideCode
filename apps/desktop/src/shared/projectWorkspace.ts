@@ -115,6 +115,7 @@ export interface ProjectReplaceOutcome {
 }
 
 export interface ProjectBatchEntry { path: string; folder: boolean }
+export type ProjectClipboardPaste = { kind: 'internal' } | { kind: 'imported'; count: number } | { kind: 'empty' }
 export interface ProjectBatchOutcome { completed: (ProjectBatchEntry & { destination?: string })[]; error?: string }
 
 export interface ProjectWorkspaceBridge {
@@ -141,7 +142,11 @@ export interface ProjectWorkspaceBridge {
   watchDirectories: (projectId: string, subscription: string, directories: string[]) => Promise<WorkspaceResult<void>>
   stopWatching: (subscription: string) => Promise<void>
   onProjectChange: (receive: (update: ProjectWatchUpdate) => void) => () => void
-  captureEntries: (projectId: string, entries: ProjectBatchEntry[], slot: 'clipboard' | 'mutation') => Promise<WorkspaceResult<ProjectTransferSource>>
+  captureEntries: (projectId: string, entries: ProjectBatchEntry[], slot: 'clipboard' | 'mutation' | 'drag') => Promise<WorkspaceResult<ProjectTransferSource>>
+  pasteClipboard: (projectId: string, directory: string, token?: string) => Promise<WorkspaceResult<ProjectClipboardPaste>>
+  nativeFileDragSupported: boolean
+  startNativeDrag: (projectId: string, token: string) => Promise<WorkspaceResult<void>>
+  getDroppedPaths: (files: File[]) => string[]
   transferEntries: (projectId: string, token: string, directory: string, move: boolean) => Promise<WorkspaceResult<ProjectBatchOutcome>>
   recycleEntries: (projectId: string, token: string) => Promise<WorkspaceResult<ProjectBatchOutcome>>
   listUndoEntries: (projectId: string) => Promise<WorkspaceResult<string[]>>

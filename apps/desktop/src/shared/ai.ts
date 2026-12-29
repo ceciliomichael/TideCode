@@ -11,9 +11,12 @@ export interface GitMessageRequest {
 }
 export const approvalModes = ['Manual', 'Approve for me', 'Full access'] as const
 export type ApprovalMode = typeof approvalModes[number]
+export const serviceTiers = ['standard', 'fast'] as const
+export type ServiceTier = typeof serviceTiers[number]
 export interface AiModel {
   id: string; name: string; efforts: string[]; enabled: boolean
   contextWindowTokens?: number
+  supportsFastTier?: boolean
   profileId?: string; providerKind?: 'custom'; providerName?: string; defaultEffort?: string; reasoningMode?: ReasoningType
 }
 export const aiModelKey = (model: Pick<AiModel,'id'|'profileId'|'providerKind'>) =>
@@ -21,17 +24,20 @@ export const aiModelKey = (model: Pick<AiModel,'id'|'profileId'|'providerKind'>)
 export interface AiProfile { id: string; label: string; email?: string; connected: boolean; planEnabled: boolean }
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
-export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; messages: AiTextMessage[]; system?: string; task?: true; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample }
+export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample }
 export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number }
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
 export interface MutationPreview {
-  id: string; kind: 'edit' | 'create' | 'delete' | 'inspect'; path: string; folder?: boolean; summary: string
+  id: string; kind: 'edit' | 'create' | 'delete' | 'inspect' | 'command'; path: string; folder?: boolean; summary: string; command?: string
   files: MutationFile[]; diffs: WorkspaceDiff[]
 }
-export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; folder: boolean; batch?: boolean }
+export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; targets?: {projectId:string;paths:string[]}[]; folder: boolean; batch?: boolean }
 export interface ReadImageMetadata { kind:'image'; path:string; mediaType:string; width:number; height:number; byteLength:number }
 export interface DiscoveryReceiptEntry { name: string; parameters?: Record<string, string | undefined>; description?: string }
+export interface TerminalToolResult { id:string; status:'starting'|'running'|'exited'|'stopped'|'failed'; exitCode:number|null; shell:string; cwd:string; output:{stream:'stdout'|'stderr';text:string}[]; nextCursor:string; hasMore:boolean; truncated:boolean }
+export interface TerminalLiveStatus { status: TerminalToolResult['status'] | 'unavailable'; exitCode: number | null }
+export interface TerminalStatusEvent extends TerminalLiveStatus { threadId: string; id: string }
 export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolean } & (
   ReadImageMetadata |
   { kind: 'steer'; text: string; draft: import('./composerMentions').ComposerDraft } |
@@ -41,6 +47,7 @@ export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolea
   { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] } |
   { kind: 'error'; message: string } |
   { kind: 'mutation'; action: 'edit' | 'create' | 'delete'; path: string; folder?: boolean; files: MutationFile[]; addedLines: number; removedLines: number } |
+  { kind:'terminal'; process:TerminalToolResult; command?:string } |
   { kind: 'denied'; message: string }
 )
 export type AiRunEvent = ({ id: string; type: 'text' | 'reasoning'; delta: string }
@@ -77,7 +84,7 @@ export interface AiBridge {
   cancelGitMessage(id: string): Promise<AiResult<void>>
   start(request: import('./chatHistory').ChatStartRequest): Promise<AiResult<{ text: string; codeModeExample?: import('./codeModePrompt').CodeModeExample }>>
   followUps(): Promise<AiResult<import('./chatHistory').FollowUpEntry[]>>
-  enqueueFollowUp(runId: string, input: {id:string;text:string;draft:import('./composerMentions').ComposerDraft;behavior:'queue'|'steer';model?:string;effort?:string;approvalMode?:ApprovalMode}): Promise<AiResult<import('./chatHistory').FollowUpEntry>>
+  enqueueFollowUp(runId: string, input: {id:string;text:string;draft:import('./composerMentions').ComposerDraft;behavior:'queue'|'steer';model?:string;effort?:string;approvalMode?:ApprovalMode;serviceTier?:ServiceTier}): Promise<AiResult<import('./chatHistory').FollowUpEntry>>
   removeFollowUp(id:string):Promise<AiResult<void>>
   moveFollowUp(id:string,beforeId:string|null):Promise<AiResult<void>>
   cancel(id: string, withdrawEmpty?: boolean): Promise<AiResult<void>>
@@ -85,6 +92,9 @@ export interface AiBridge {
   saveRevertDraft(id:string,draft:import('./composerMentions').ComposerDraft):Promise<AiResult<void>>
   redoRevert(id:string):Promise<AiResult<void>>
   pendingReverts():Promise<AiResult<RevertPreview[]>>
+  terminalStatus(threadId:string,id:string):Promise<AiResult<TerminalLiveStatus>>
+  onTerminalStatus(receive:(event:TerminalStatusEvent)=>void):()=>void
+  terminateTerminal(threadId:string,id:string):Promise<AiResult<Pick<TerminalToolResult,'status'|'exitCode'>>>
   decideApproval(runId: string, proposalId: string, decision: 'approved' | 'denied'): Promise<AiResult<void>>
   onMutationGuardRelease(receive:(id:string)=>void):()=>void
   onMutationGuard(receive: (request: MutationGuardRequest) => boolean): () => void

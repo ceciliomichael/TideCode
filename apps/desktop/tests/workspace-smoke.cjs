@@ -64,7 +64,7 @@ writeFileSync(path.join(alpha, 'src/.env'), '# fixture comment\nDOT_SAMPLE_KEY=s
 writeFileSync(path.join(alpha, 'src/.env.local'), '# Sample only\nEXAMPLE_COLOR="blue"\n')
 writeFileSync(path.join(alpha, 'src/syntax-sample.toml'), '# Sample only\n[settings]\ncolor = "blue"\n')
 const imageFixture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=', 'base64')
-writeFileSync(path.join(alpha, 'src/preview.png'), imageFixture)
+writeFileSync(path.join(alpha, 'src/preview.png'), process.argv.includes('--workspace-mentions-only') ? nativeImage.createFromBitmap(Buffer.alloc(64*64*4,255),{width:64,height:64}).toPNG() : imageFixture)
 writeFileSync(path.join(alpha, 'src/bad.png'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
 writeFileSync(path.join(alpha, 'src/preview.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="12"><rect id="fixture-svg-shape" width="16" height="12" fill="green"/></svg>')
 writeFileSync(path.join(alpha, 'src/second.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="18"/>')
@@ -105,6 +105,16 @@ const watchRequests = []
 const stoppedSubscriptions = []
 let copiedText = ''
 clipboard.writeText = value => { copiedText = value }
+// Fixture-only clipboard adapter exercises the real CF_HDROP decoder/paste
+// IPC without replacing Michael's active system clipboard.
+const nativeExplorerTransferSmoke=process.argv.includes('--native-explorer-transfer-only')
+const nativeClipboardFixture=new Map()
+const clipboardMarker='web application/x.tidecode-explorer-selection'
+if(nativeExplorerTransferSmoke){
+  clipboard.read=async()=>[{types:[...nativeClipboardFixture.keys()],getType:async type=>nativeClipboardFixture.get(type)}]
+  clipboard.write=async items=>{nativeClipboardFixture.clear();for(const item of items)for(const type of item.types)nativeClipboardFixture.set(type,await item.getType(type))}
+}
+
 const simulatedRecycles = []
 let recyclePowerShellLaunches = 0
 if (process.argv.includes('--explorer-mutation-only')) {
@@ -155,9 +165,13 @@ let directoryHold
 let creationAckHold
 let creationRelistSeen
 let historyListHold
+let attachmentHoverHold
+let attachmentHoverRequests=0
 let modelRefreshHold
+let rejectNextRedo=false
 let documentReads = 0
 let holdImage
+let workspaceImageReads=0
 let delayPreview = false
 let releasePreview
 let delaySave = false
@@ -178,6 +192,8 @@ dialog.showOpenDialog = async (owner, options) => {
 const register = ipcMain.handle.bind(ipcMain)
 ipcMain.handle = (channel, listener) => register(channel, async (event, ...args) => {
   if (channel === 'tidecode:chat:list' && historyListHold) await historyListHold
+  if(channel==='tidecode:chat:attachment-preview'){attachmentHoverRequests++;if(attachmentHoverHold)await attachmentHoverHold}
+  if(channel==='tidecode:ai:redo-revert'&&rejectNextRedo){rejectNextRedo=false;return {ok:false,message:'Synthetic redo refusal'}}
   if (channel === 'tidecode:ai:start' && process.argv.includes('--code-mutation-only') && args[0]?.text==='Notification fixture') {
     return {ok:false,message:'Resolve the pending workspace revert before sending another message.'}
   }
@@ -216,7 +232,7 @@ ipcMain.handle = (channel, listener) => register(channel, async (event, ...args)
     explorerReplies.set(channel, { count: (explorerReplies.get(channel)?.count ?? 0) + 1, result })
   }
   if (channel === 'tidecode:projects:git-snapshot') sidebarGitCompleted++
-  if (channel === 'tidecode:projects:image' && holdImage) await holdImage
+  if(channel==='tidecode:projects:image'){workspaceImageReads++;if(holdImage)await holdImage}
   if (channel === 'tidecode:projects:document' && delayPreview) {
     delayPreview = false
     await new Promise(resolve => { releasePreview = resolve })
@@ -224,7 +240,17 @@ ipcMain.handle = (channel, listener) => register(channel, async (event, ...args)
   return result
 })
 app.whenReady().then(async () => {
-  const mutationSmoke=process.argv.includes('--code-mutation-only')
+  const terminalSmoke=process.argv.includes('--ai-terminal-only')
+  const terminalRequests=[]
+  let persistentTerminalId
+  const contextRevertSmoke=process.argv.includes('--revert-context-only')
+  const serviceTierSmoke=process.argv.includes('--service-tier-only')
+  let releaseTierStep
+  const chatLinksSmoke=process.argv.includes('--chat-links-only')
+  const externalChatLinks=[]
+  const externalAccessSmoke=process.argv.includes('--external-access-only')
+  const workspaceMentionSmoke=process.argv.includes('--workspace-mentions-only')
+  const mutationSmoke=workspaceMentionSmoke||externalAccessSmoke||serviceTierSmoke||chatLinksSmoke||contextRevertSmoke||process.argv.includes('--code-mutation-only')
   const mutationRequests=[]
   const attachmentSmoke = process.argv.includes('--image-attachments-only')
   const attachmentRequests = []
@@ -240,7 +266,7 @@ app.whenReady().then(async () => {
   const providerComposerSmoke = process.argv.includes('--provider-composer-only') || customProviderDesignSmoke || customProviderIntegrationSmoke
   const customRequests = []
   let customCatalogReads = 0, customCatalogHold
-  if (mutationSmoke || codeModeSmoke || attachmentSmoke || process.argv.includes('--chatgpt-integration-only') || editingSmoke || providerComposerSmoke) {
+  if (terminalSmoke || mutationSmoke || codeModeSmoke || attachmentSmoke || process.argv.includes('--chatgpt-integration-only') || editingSmoke || providerComposerSmoke) {
     const { generateKeyPair, exportJWK, SignJWT } = await import('jose')
     const { publicKey, privateKey } = await generateKeyPair('RS256')
     const jwk = { ...await exportJWK(publicKey), kid: 'fixture-key', alg: 'RS256' }
@@ -248,6 +274,7 @@ app.whenReady().then(async () => {
     const json = value => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
     let auth, authAttempts = 0
     shell.openExternal = async target => {
+      if ((chatLinksSmoke || terminalSmoke) && !target.startsWith('https://auth.openai.com/')) { externalChatLinks.push(target); return }
       authAttempts++
       auth = new URL(target)
       assert.equal(auth.origin, 'https://auth.openai.com')
@@ -310,6 +337,64 @@ app.whenReady().then(async () => {
       }
       if (href === 'https://api.openai.com/v1/responses') {
         const body=JSON.parse(init.body)
+        if(terminalSmoke){
+          terminalRequests.push(body)
+          assert.equal(body.tools[0].name,'exec')
+          assert.match(JSON.stringify({instructions:body.instructions,input:body.input.filter(item=>item.role==='system'||item.role==='developer')}),/tools\.terminal/)
+          const userIndex=body.input.findLastIndex(item=>item.role==='user')
+          const latest=JSON.stringify(body.input[userIndex])
+          const outputs=body.input.slice(userIndex+1).filter(item=>item.type==='function_call_output')
+          const denied=latest.includes('Deny terminal fixture'),optional=latest.includes('Optional terminal fixture')
+          const natural=latest.includes('Natural terminal fixture'),keepSecond=latest.includes('Keep second terminal fixture'),keep=latest.includes('Keep terminal fixture')||keepSecond,check=latest.includes('Check terminal fixture')||latest.includes('Check reloaded terminal fixture'),reloaded=latest.includes('Check reloaded terminal fixture')
+          const scenario=denied?'deny':optional?'optional':natural?'natural':keep?(keepSecond?'keep2':'keep'):check?(reloaded?'reload':'check'):'run'
+          const begin={type:'response.created',response:{id:'resp_terminal_'+terminalRequests.length,created_at:1,model:body.model}}
+          const end={type:'response.completed',response:{usage:{input_tokens:300,output_tokens:30,total_tokens:330}}}
+          const call=(code,index)=>{
+            const args=JSON.stringify({code}),id='call_terminal_'+scenario+'_'+index,itemId='fc_'+id
+            return [begin,{type:'response.output_item.added',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name:'exec',arguments:'',status:'in_progress'}},{type:'response.function_call_arguments.delta',item_id:itemId,output_index:0,delta:args},{type:'response.function_call_arguments.done',item_id:itemId,output_index:0,arguments:args},{type:'response.output_item.done',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name:'exec',arguments:args,status:'completed'}},end]
+          }
+          const reply=text=>[begin,{type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_terminal',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_terminal',output_index:0,delta:text},{type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_terminal',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}},end]
+          let events
+          if(check){
+            if(!outputs.length)events=call('return await tools.monitor({id:'+JSON.stringify(persistentTerminalId)+',waitMs:0})',0)
+            else{
+              assert.equal(JSON.parse(outputs[0].output).status,reloaded?'stopped':'running',reloaded?'Actual reload must stop the managed process':'External link must preserve the managed process')
+              events=reply(reloaded?'Reload stopped terminal.':'Persistent terminal still running.')
+            }
+          }else if(natural&&outputs.length){
+            assert.equal(JSON.parse(outputs[0].output).status,'running')
+            events=reply('Natural terminal started.')
+          }else if(keep&&outputs.length){
+            const result=JSON.parse(outputs[0].output)
+            assert.equal(result.status,'running')
+            persistentTerminalId=result.id
+            events=reply(keepSecond?'Second persistent terminal started.':'Persistent terminal started. [Open local fixture](http://127.0.0.1:48571/)')
+          }else if(!outputs.length){
+            const command=natural?'node -e "setTimeout(()=>process.exit(7),6000)"':denied?'node -e "require(\'fs\').writeFileSync(\'denied-terminal.txt\',\'NOT ALLOWED\')"':'node -e "console.log(process.cwd()+\' TERMINAL_OK\');setInterval(()=>{},1000)"'
+            events=call('return await tools.terminal({command:'+JSON.stringify(command)+',cwd:"@workspace/src",waitMs:800}'+(!denied?',{requireApproval:true}':'')+')',0)
+          }else if(denied){
+            assert.equal(JSON.parse(outputs[0].output).result.status,'denied')
+            events=reply('Terminal denied.')
+          }else if(outputs.length===1){
+            const first=JSON.parse(outputs[0].output)
+            assert.equal(!!first.scriptInterrupted,optional,'Only requested approval creates a deferred terminal result')
+            const value=optional?first.result:first
+            assert.equal(value.status,'running',JSON.stringify(value))
+            assert.equal(value.cwd,path.join(realpathSync(alpha),'src'))
+            events=call('return await tools.monitor({id:'+JSON.stringify(value.id)+',cursor:'+JSON.stringify(value.nextCursor)+',waitMs:3000})',1)
+          }else if(outputs.length===2){
+            const value=JSON.parse(outputs[1].output)
+            assert.equal(value.status,'running')
+            const initial=JSON.parse(outputs[0].output),first=optional?initial.result:initial
+            const combined=[...first.output,...value.output].map(item=>item.text).join('')
+            assert.equal((combined.match(/TERMINAL_OK/g)||[]).length,1,combined)
+            events=call('return await tools.terminate({id:'+JSON.stringify(value.id)+',cursor:'+JSON.stringify(value.nextCursor)+'})',2)
+          }else{
+            assert.equal(JSON.parse(outputs[2].output).status,'stopped')
+            events=reply(optional?'Terminal optional complete.':'Terminal run complete.')
+          }
+          return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
+        }
         if(mutationSmoke){
           mutationRequests.push(body)
           assert.equal(body.store,false);assert.equal(body.tools[0].name,'exec')
@@ -319,16 +404,25 @@ app.whenReady().then(async () => {
           const begin={type:'response.created',response:{id:'resp_mutation',created_at:1,model:body.model}}
           const end={type:'response.completed',response:{usage:{input_tokens:300,output_tokens:30,total_tokens:330}}}
           let events
-          const instructions=latest.match(/(Patch fixture|Deny fixture|Write fixture|Delete fixture|Stale fixture|Dirty fixture|Stop fixture|Read restored fixture|Other chat write fixture|Snapshot A fixture|Snapshot B fixture)/)?.[1]
+          const instructions=latest.match(/(Patch fixture|Deny fixture|Write fixture|Delete fixture|Stale fixture|Dirty fixture|Stop fixture|Read restored fixture|Other chat write fixture|Snapshot A fixture|Snapshot B fixture|Tier tool fixture|External access fixture|Main composer ordinary fixture|Main composer redo fixture)/)?.[1]
           const call=(code,index,name='exec')=>{
             const args=JSON.stringify(name==='exec'?{code}:code),id='call_'+instructions.replaceAll(' ','_')+'_'+index,itemId='fc_'+id
             return [begin,{type:'response.output_item.added',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name,arguments:'',status:'in_progress'}},{type:'response.function_call_arguments.delta',item_id:itemId,output_index:0,delta:args},{type:'response.function_call_arguments.done',item_id:itemId,output_index:0,arguments:args},{type:'response.output_item.done',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name,arguments:args,status:'completed'}},end]
           }
           const reply=text=>[begin,{type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_mutation',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_mutation',output_index:0,delta:text},{type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_mutation',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}},end]
-          if(instructions==='Read restored fixture'){
+          if(serviceTierSmoke){
+            end.response.service_tier=body.service_tier==='fast'?'fast':'default'
+            if(instructions==='Tier tool fixture'&&!outputs.length){
+              await new Promise(resolve=>{releaseTierStep=resolve})
+              events=call('return await tools.dir({path:"."})',0)
+            }else events=reply(instructions==='Tier tool fixture'?'Fast tool complete.':'Standard reply.')
+          }
+          else if(instructions==='Read restored fixture'){
             if(!outputs.length)events=call('return await tools.read({path:"src/main.ts"})',0)
             else{assert.match(outputs.at(-1).output,/const answer = 42;/,'Resent model reads restored workspace bytes');events=reply('Read restored fixture complete.')}
           }
+          else if(chatLinksSmoke)events=reply('[Documentation](https://example.org/docs?q=one#start)\n\nhttp://example.org/plain\n\n[Email](mailto:test@example.org)\n\n[Blocked](file:///C:/Windows/)')
+          else if(instructions?.startsWith('Main composer '))events=reply(instructions+' complete.')
           else if(!instructions)events=reply('Hello.')
           else if(outputs.length===0)events=call('return await tools.dir({path:"src"})',0)
           else if(outputs.length===1){
@@ -344,13 +438,15 @@ app.whenReady().then(async () => {
               'Stop fixture':'return await tools.write({path:"src/stopped.txt",content:"stopped",revision:null})',
               'Other chat write fixture':'return await tools.write({path:"src/other-chat.txt",content:"other chat"})',
               'Snapshot A fixture':'return await Promise.all(["snapshot-a.txt","snapshot-b.txt","snapshot-c.txt"].map(name=>tools.write({path:"src/"+name,content:"A "+name})))',
+              'External access fixture':'return await Promise.all([tools.write({path:"src/external-smoke.txt",content:"workspace"}),tools.write({path:'+JSON.stringify(path.join(beta,'external-smoke.txt'))+',content:"outside"},{requireApproval:true})])',
               'Snapshot B fixture':'return await Promise.all(["snapshot-a.txt","snapshot-b.txt","snapshot-c.txt"].map(name=>tools.write({path:"src/"+name,content:"B "+name})))',
             }[instructions]
             assert.ok(code);events=call(code,1)
           }else{
             const value=JSON.parse(outputs.at(-1).output)
             const result=value.scriptInterrupted?value.result:value
-            if(instructions.startsWith('Snapshot '))assert.deepEqual(result.map(item=>item.status),['applied','applied','applied'])
+            if(instructions==='External access fixture')assert.deepEqual(result.map(item=>item.status),['applied','applied'])
+            else if(instructions.startsWith('Snapshot '))assert.deepEqual(result.map(item=>item.status),['applied','applied','applied'])
             else assert.equal(result.status,instructions==='Deny fixture'?'denied':(instructions==='Stale fixture'||instructions==='Dirty fixture')?'error':'applied',JSON.stringify(value))
             events=reply(instructions+' complete.')
           }
@@ -1088,7 +1184,9 @@ app.whenReady().then(async () => {
     await loaded
     await wait(500)
     if(mutationSmoke){
-      console.log('mutation fixture: select view');await selectView('Editor View','editor');await click('Projects');await pick(alpha)
+      console.log('mutation fixture: select view');await selectView('Editor View','editor')
+      if(externalAccessSmoke){await click('Projects');await pick(beta);await until(hasExplorerText('src'),'Other registered project loaded')}
+      await click('Projects');await pick(alpha)
       await until(hasExplorerText('src'),'Mutation project loaded')
       console.log('mutation fixture: connect');const connected=await js('(async()=>{const signed=await window.tidecodeAi.signIn();if(!signed.ok)return signed;return window.tidecodeAi.refreshModels()})()')
       assert.ok(connected.ok,JSON.stringify(connected))
@@ -1101,6 +1199,285 @@ app.whenReady().then(async () => {
       const send=async prompt=>{await type('Message',prompt);await click('Send message')}
       const pending=()=>until("!!document.querySelector('[data-approval-dock][data-expanded=true]') && !!document.querySelector('[aria-label=\x22Approval request\x22]')",'Actual approval visible',100)
       const decide=async label=>clickText('[aria-label="Approval request"] button',label)
+      if(externalAccessSmoke){
+        await click('Approval mode');await clickText('[role=option]','Full access')
+        await send('External access fixture');await answer('External access fixture')
+        const local=path.join(alpha,'src','external-smoke.txt'),outside=path.join(beta,'external-smoke.txt')
+        assert.equal(readFileSync(local,'utf8'),'workspace')
+        assert.equal(readFileSync(outside,'utf8'),'outside')
+        assert.ok(!await js("!!document.querySelector('[data-approval-dock]')"))
+        const turn=await js("[...document.querySelectorAll('[aria-label=You]')].at(-1).dataset.turnId")
+        await js('document.querySelector('+JSON.stringify('button[data-revert-turn="'+turn+'"]')+').click()')
+        await until("!!document.querySelector('[data-revert-preview=true]')",'Mixed-scope revert preview')
+        assert.equal(require('node:fs').existsSync(local),false);assert.equal(require('node:fs').existsSync(outside),false)
+        await js("document.querySelector('textarea[aria-label=\\x22Edit message\\x22]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+        await until("!document.querySelector('[data-revert-preview=true]')",'Mixed-scope redo')
+        assert.equal(readFileSync(local,'utf8'),'workspace');assert.equal(readFileSync(outside,'utf8'),'outside')
+        // Ordinary inline editing must not swallow a new main-composer send.
+        await js('document.querySelector('+JSON.stringify('[aria-label=You][data-turn-id="'+turn+'"] [data-user-surface]')+').click()')
+        await until("!!document.querySelector('textarea[aria-label=\\x22Edit message\\x22]')",'Ordinary edit open')
+        await send('Main composer ordinary fixture');await answer('Main composer ordinary fixture')
+        await until("!document.querySelector('textarea[aria-label=\\x22Edit message\\x22]') && document.querySelector('textarea[aria-label=Message]').value===''",'New main message exits ordinary edit and clears sent draft')
+        assert.equal(readFileSync(local,'utf8'),'workspace')
+        await selectView('Chat View','chat')
+        const visible="([...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1))"
+        await until(visible+"?.textContent.includes('Main composer ordinary fixture complete.')",'Chat shares existing thread')
+        await js(visible+'.querySelector('+JSON.stringify('button[data-revert-turn="'+turn+'"]')+').click()')
+        await until("!!document.querySelector('[data-revert-preview=true]')",'Revert in Chat View')
+        assert.equal(require('node:fs').existsSync(local),false);assert.equal(require('node:fs').existsSync(outside),false)
+        rejectNextRedo=true
+        await send('Main composer redo fixture')
+        await until("Array.from(document.querySelectorAll('[role=alertdialog]')).some(el=>el.textContent.includes('Synthetic redo refusal'))",'Failed redo leaves send blocked')
+        assert.equal(require('node:fs').existsSync(local),false)
+        assert.equal(require('node:fs').existsSync(outside),false)
+        assert.equal(await js(visible+".querySelectorAll('[aria-label=You]').length"),2,'Failed redo did not send')
+        assert.equal(await js("Array.from(document.querySelectorAll('textarea[aria-label=Message]')).find(el=>el.getClientRects().length).value"),'Main composer redo fixture','Failed redo preserves main draft')
+        await clickText('[role=alertdialog] button','Close')
+        await click('Send message')
+        await until(visible+"?.textContent.includes('Main composer redo fixture complete.') && !document.querySelector('[data-revert-preview=true]')",'Restored workspace before new main send')
+        assert.equal(readFileSync(local,'utf8'),'workspace');assert.equal(readFileSync(outside,'utf8'),'outside')
+        assert.equal(await js(visible+".querySelectorAll('[aria-label=You]').length"),3,'Main send preserves original turns')
+        assert.deepEqual((await js("window.tidecodeAi.pendingReverts()")).value,[])
+        assert.deepEqual(errors,[])
+        console.log('PASS: cross-project Revert/Redo, ordinary edit main send, failed redo preserves draft, successful redo before main send')
+        app.exit(0);return
+      }
+      if(workspaceMentionSmoke){
+        const visible="([...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1))"
+        const visibleInput="([...document.querySelectorAll('textarea[aria-label=Message]')].find(el=>el.getClientRects().length))"
+        const waitReply=async count=>until(visible+".querySelectorAll('[aria-label=You]').length==="+count+" && [...document.querySelectorAll('button[aria-label=\\x22Send message\\x22]')].some(el=>el.getClientRects().length)",'New mention message complete',120)
+        // A real attachment and project image of the same extension must use
+        // the same file glyph. Use in-page clipboard events; no OS clipboard.
+        await js("(()=>{const field="+visibleInput+";field.focus();const bytes=Uint8Array.from(atob("+JSON.stringify(imageFixture.toString('base64'))+"),c=>c.charCodeAt(0));const transfer=new DataTransfer();transfer.items.add(new File([bytes],'preview.png',{type:'image/png'}));field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}))})()")
+        await until(visibleInput+".value.includes('@preview.png')",'Attached image mention staged')
+        await click('Send message');await waitReply(1)
+        console.log('Workspace mention fixture: sent attached image')
+        await type('Message','@preview')
+        const attachmentOption='[role=option][aria-label="Attachment: @attachments/preview.png"]',fileOption='[role=option][aria-label="File: src/preview.png"]'
+        await until("!!document.querySelector("+JSON.stringify(attachmentOption)+")&&!!document.querySelector("+JSON.stringify(fileOption)+")",'Workspace image and attachment discoverable')
+        const icon=selector=>js("(()=>{const svg=document.querySelector("+JSON.stringify(selector)+").querySelector('svg[data-file-icon]');return [svg.dataset.fileIcon,svg.innerHTML]})()")
+        assert.deepEqual(await icon(attachmentOption),await icon(fileOption),'Both image references use the same Explorer icon')
+        console.log('Workspace mention fixture: icon match')
+        await js("document.querySelector("+JSON.stringify(fileOption)+").click()")
+        const mark="document.querySelector('mark[data-image-path=\\x22src/preview.png\\x22]')"
+        await until("!!"+mark,'Workspace image is bound in the composer')
+        await wait(150)
+        const beforeHover=workspaceImageReads
+        const bounds=await js(mark+".getBoundingClientRect().toJSON()")
+        await mouse('mouseMoved',1,1)
+        await mouse('mouseMoved',bounds.left+5,bounds.top+bounds.height/2)
+        await wait(120)
+        if(workspaceImageReads===beforeHover){
+        await js("(()=>{const r="+mark+".getBoundingClientRect();"+visibleInput+".dispatchEvent(new PointerEvent('pointermove',{pointerType:'mouse',bubbles:true,clientX:r.left+4,clientY:r.top+r.height/2}))})()")
+        }
+        for(let i=0;i<30&&workspaceImageReads===beforeHover;i++)await wait(50)
+        assert.ok(workspaceImageReads>beforeHover,'Workspace mention hover requested its guarded image')
+        const imageTip="([...document.querySelectorAll('[role=tooltip] img')].find(el=>el.getClientRects().length&&el.src.startsWith('blob:')))"
+        try{await until("!!"+imageTip,'Workspace draft image preview appears',80)}catch(error){
+          console.log('Workspace image hover:',await js("(()=>{const r="+mark+".getBoundingClientRect(),field="+visibleInput+";return {rect:r.toJSON(),hit:document.elementFromPoint(r.left+4,r.top+r.height/2)?.outerHTML.slice(0,160),value:field.value,tooltips:[...document.querySelectorAll('[role=tooltip]')].map(e=>({text:e.textContent,html:e.outerHTML.slice(0,350)}))}})()"))
+          throw error
+        }
+        assert.equal(await js(imageTip+".naturalWidth"),64)
+        console.log('Workspace mention fixture: workspace draft hover')
+        await js(visibleInput+".dispatchEvent(new PointerEvent('pointerout',{pointerType:'mouse',bubbles:true,relatedTarget:document.body}))")
+        await until("!"+imageTip,'Workspace preview leaves and releases URL')
+        await click('Send message');await waitReply(2)
+        console.log('Workspace mention fixture: sent workspace image')
+        const stored=(await js("window.tidecodeChatHistory.list()")).value[0]
+        const messages=(await js("window.tidecodeChatHistory.read("+JSON.stringify(stored.id)+")")).value
+        assert.equal(messages.filter(message=>message.role==='user').at(-1).draft.mentions[0].path,'src/preview.png')
+        const sent=visible+".querySelector('[data-image-reference=\\x22src/preview.png\\x22]')"
+        await js(sent+".focus({preventScroll:true})")
+        await until("!!"+imageTip,'Sent workspace image preview appears')
+        console.log('Workspace mention fixture: sent image hover')
+        await js(sent+".blur()")
+        await until("!"+imageTip,'Sent image preview closes')
+        // File and folder drag via the actual Explorer/compose handlers,
+        // with the synthetic event avoiding a native shell drag in the fixture.
+        await openProjectFile('main.ts')
+        await type('Message','before after')
+        const dragToChat=async(row,caret)=>js("(()=>{const source=document.querySelector("+JSON.stringify('[data-explorer-entry="'+row+'"]')+"),field="+visibleInput+";field.focus();field.setSelectionRange("+caret+","+caret+");const dataTransfer=new DataTransfer();const event=(element,type)=>element.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));event(source,'dragstart');event(field,'dragover');event(field,'drop');event(source,'dragend');return field.value})()")
+        await dragToChat('src/main.ts',7)
+        await until(visibleInput+".value.includes('@main.ts')",'Explorer file dropped into chat as a mention')
+        assert.equal(await js(visibleInput+".value"),"before @main.ts after")
+        console.log('Workspace mention fixture: file drop')
+        await dragToChat('src',(await js(visibleInput+".value")).length)
+        await until(visibleInput+".value.includes('@src')",'Explorer folder dropped into chat as a mention')
+        console.log('Workspace mention fixture: folder drop')
+        assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;','Mention drop does not move or edit source')
+        await click('Send message');await waitReply(3)
+        console.log('Workspace mention fixture: sent dropped mentions')
+        const after=(await js("window.tidecodeChatHistory.read("+JSON.stringify(stored.id)+")")).value
+        assert.deepEqual(after.filter(message=>message.role==='user').at(-1).draft.mentions.map(item=>[item.path,item.kind]),[['src/main.ts','file'],['src','directory']])
+        await selectView('Chat View','chat')
+        console.log('Workspace mention fixture: switched view')
+        await until("!!"+sent,'Historical workspace image appears in Chat View too')
+        await js(sent+".focus({preventScroll:true})")
+        await until("!!"+imageTip,'Historical image preview uses its chat project in Chat View')
+        await js(sent+".blur()")
+        assert.deepEqual(errors,[])
+        console.log('PASS: same attachment/workspace icon, draft and historical image preview, bound file/folder drag, no disk changes, both views')
+        app.exit(0);return
+      }
+      if(serviceTierSmoke){
+        const verifySelectorFonts=async()=>{
+          const typography=await js("(()=>{const labels=['Approval mode','Model','Reasoning effort'];return labels.map(label=>{const el=[...document.querySelectorAll('button[role=combobox]')].find(b=>b.getAttribute('aria-label')===label&&b.getClientRects().length);const css=getComputedStyle(el);return [css.fontFamily,css.fontSize,css.fontWeight,css.lineHeight]})})()")
+          assert.deepEqual(typography[1],typography[0],'Model and approval trigger typography')
+          assert.deepEqual(typography[2],typography[0],'Reasoning and approval trigger typography')
+          await click('Approval mode')
+          const selectedWeight=await js("getComputedStyle(document.querySelector('[role=listbox][aria-label=\\x22Approval mode\\x22] [aria-selected=true]')).fontWeight")
+          const regularWeight=await js("getComputedStyle(document.querySelector('[role=listbox][aria-label=\\x22Approval mode\\x22] [aria-selected=false]')).fontWeight")
+          const rowCss="el=>{const css=getComputedStyle(el);return [css.paddingTop,css.paddingRight,css.borderRadius,css.minHeight,css.fontWeight,css.lineHeight,css.backgroundColor]}"
+          const approvalSelected=await js("("+rowCss+")(document.querySelector('[role=listbox][aria-label=\\x22Approval mode\\x22] [aria-selected=true]'))")
+          const approvalNormal=await js("("+rowCss+")(document.querySelector('[role=listbox][aria-label=\\x22Approval mode\\x22] [aria-selected=false]'))")
+          await click('Approval mode')
+          await click('Model')
+          const modelWeights=await js("(()=>{const list=document.querySelector('[role=listbox][aria-label=Model]');return [getComputedStyle(list.querySelector('[aria-selected=true] [data-model-name]')).fontWeight,getComputedStyle(list.querySelector('[aria-selected=false] [data-model-name]')).fontWeight,getComputedStyle(list.querySelector('[aria-selected=true] small')).fontWeight]})()")
+          assert.deepEqual(modelWeights,[selectedWeight,regularWeight,typography[0][2]],'Model row selection weight and provider subtitle')
+          const panelSize=await js("(()=>{const list=document.querySelector('[role=listbox][aria-label=Model]');return [Math.round(list.getBoundingClientRect().width),getComputedStyle(list).maxHeight,getComputedStyle(list.querySelector('[role=option]')).minHeight]})()")
+          assert.ok(panelSize[0]>=250&&panelSize[0]<=260,'Model panel is slightly wider: '+panelSize)
+          assert.deepEqual(panelSize.slice(1),['180px','38px'],'Model list and rows are compact')
+          // Model names never display a tooltip, even if clipped.
+          const name="document.querySelector('[role=listbox][aria-label=Model] [data-model-name]')"
+          const rect=await js(name+".getBoundingClientRect().toJSON()")
+          const modelName=await js(name+".textContent")
+          await mouse('mouseMoved',rect.left+10,rect.top+8)
+          await wait(220)
+          assert.equal(await js("Array.from(document.querySelectorAll('[role=tooltip]')).some(e=>e.textContent==="+JSON.stringify(modelName)+")"),false,'Unclipped name has no tooltip')
+          await js(name+".style.maxWidth='28px'")
+          await mouse('mouseMoved',rect.left+9,rect.top+7)
+          await wait(220)
+          assert.equal(await js("Array.from(document.querySelectorAll('[role=tooltip]')).some(e=>e.textContent==="+JSON.stringify(modelName)+")"),false,'Clipped model name has no tooltip')
+          await mouse('mouseMoved',1,1)
+          await js(name+".style.removeProperty('max-width')")
+
+          await click('Model')
+          await click('Reasoning effort')
+          const reasonSelected=await js("("+rowCss+")(document.querySelector('[role=listbox][aria-label=\\x22Reasoning effort\\x22] [aria-selected=true]'))")
+          const reasonNormal=await js("("+rowCss+")(document.querySelector('[role=listbox][aria-label=\\x22Reasoning effort\\x22] [aria-selected=false]'))")
+          assert.deepEqual(reasonSelected,approvalSelected,'Reasoning selected option exactly matches approval')
+          assert.deepEqual(reasonNormal.slice(0,6),approvalNormal.slice(0,6),'Reasoning regular option geometry and typography match approval')
+          await click('Reasoning effort')
+        }
+        await verifySelectorFonts()
+        const group='[aria-label="Service Tier options"]'
+        const checkTier=async expected=>{
+          await click('Reasoning effort')
+          await until("!!document.querySelector("+JSON.stringify(group+' [role="option"][aria-selected="true"]')+")",'Tier group shown')
+          assert.equal(await js("document.querySelector("+JSON.stringify(group+' [role="option"][aria-selected="true"]')+").textContent.trim()"),expected)
+        }
+        await checkTier('Standard')
+        const geometry=await js("(()=>{const group=document.querySelector("+JSON.stringify(group)+"),list=group.querySelector('[role=listbox]');return {width:list.getBoundingClientRect().width,rows:[...list.querySelectorAll('button')].map(b=>b.getBoundingClientRect().toJSON())}})()")
+        for(const row of geometry.rows)assert.ok(Math.abs(row.width-geometry.width)<=1,'Full-width tier row: '+JSON.stringify(geometry))
+        const fastRow=geometry.rows[1]
+        const fastButton="document.querySelector("+JSON.stringify(group+' [role="option"]:last-child')+")"
+        await mouse('mouseMoved',1,1)
+        await wait(180)
+        const neutral=await js("getComputedStyle("+fastButton+").backgroundColor")
+        await mouse('mouseMoved',fastRow.right-6,fastRow.top+fastRow.height/2)
+        await until(fastButton+".matches(':hover')",'Fast hover reaches right edge')
+        await until("getComputedStyle("+fastButton+").backgroundColor!=="+JSON.stringify(neutral),'Fast row paints a hover fill')
+        await mouse('mouseMoved',1,1)
+        await until("getComputedStyle("+fastButton+").backgroundColor==="+JSON.stringify(neutral),'Fast hover clears when leaving')
+        await clickText(group+' [role="option"]','Fast')
+        await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).chatServiceTier==='fast'",'Fast selection saved')
+        await win.webContents.reload()
+        await until("!!document.querySelector('button[aria-label=\"Reasoning effort\"]')",'Reasoning restores on reload')
+        await checkTier('Fast')
+        await clickText(group+' [role="option"]','Fast')
+        await send('Tier tool fixture')
+        for(let i=0;i<150&&!releaseTierStep;i++)await wait(100)
+        assert.ok(releaseTierStep,'Fast request started')
+        assert.equal(mutationRequests[0].service_tier,'fast')
+        await checkTier('Fast')
+        await clickText(group+' [role="option"]','Standard')
+        await type('Message','Queued standard fixture');await click('Queue message')
+        await until("(async()=>((await window.tidecodeAi.followUps()).value??[]).length===1)()",'Standard follow-up persisted')
+        const queue=await js("(async()=>(await window.tidecodeAi.followUps()).value)()")
+        assert.equal(queue[0].serviceTier,'standard')
+        releaseTierStep()
+        await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Standard reply.') && !!document.querySelector('button[aria-label=\"Send message\"]')",'Fast tool and queued Standard complete',150)
+        assert.deepEqual(mutationRequests.map(request=>request.service_tier),['fast','fast',undefined])
+        await selectView('Chat View','chat')
+        await verifySelectorFonts()
+        await checkTier('Standard')
+        await clickText(group+' [role="option"]','Fast')
+        await click('Reasoning effort')
+        await clickText('[role=listbox][aria-label="Reasoning effort"] [role=option]','High')
+        await checkTier('Fast')
+        assert.equal(await js("document.querySelector('[role=listbox][aria-label=\"Reasoning effort\"] [aria-selected=true]').textContent.trim()"),'High')
+        assert.deepEqual(errors,[])
+        console.log('PASS: grouped service tier, full-width hover, separate reasoning, preference reload, Fast tool continuation and queued Standard in both views')
+        app.exit(0);return
+      }
+      if(chatLinksSmoke){
+        await send('Show links')
+        const linkSelector='[aria-label="Conversation"] [data-response-body] a'
+        const clickLink=label=>clickText(linkSelector,label)
+        await until("Array.from(document.querySelectorAll("+JSON.stringify(linkSelector)+")).some(el=>el.textContent==='Documentation')", 'Assistant Markdown link rendered')
+        const appUrl=win.webContents.getURL()
+        assert.deepEqual(externalChatLinks, [], 'Links do not auto-launch')
+        await clickLink('Documentation')
+        assert.deepEqual(externalChatLinks, ['https://example.org/docs?q=one#start'])
+        assert.equal(win.webContents.getURL(),appUrl,'Main window stays in TideCode')
+        await selectView('Chat View','chat')
+        await until("Array.from(document.querySelectorAll("+JSON.stringify(linkSelector)+")).some(el=>el.textContent==='http://example.org/plain' && el.getClientRects().length)", 'Chat View URL rendered')
+        await clickLink('http://example.org/plain')
+        assert.deepEqual(externalChatLinks, ['https://example.org/docs?q=one#start','http://example.org/plain'])
+        // A new-window request must also be sent to the OS, not create an Electron window.
+        await js("window.open('https://example.org/new-window','_blank')")
+        await wait(150)
+        assert.deepEqual(externalChatLinks, ['https://example.org/docs?q=one#start','http://example.org/plain','https://example.org/new-window'])
+        await js("window.open('mailto:test@example.org','_blank')")
+        await js("window.open('file:///C:/Windows/','_blank')")
+        await wait(150)
+        assert.equal(externalChatLinks.length,3,'Non-web protocols never reach the OS opener')
+        assert.equal(win.webContents.getURL(),appUrl)
+        assert.equal(BrowserWindow.getAllWindows().length,1)
+        assert.deepEqual(errors,[])
+        console.log('PASS: Chat and Editor Markdown URLs use the OS browser; new-window requests and unsafe protocols cannot navigate Electron')
+        app.exit(0);return
+      }
+      if(contextRevertSmoke){
+        await send('Hi')
+        await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Hello.') && !!document.querySelector('button[aria-label=\"Send message\"]')",'First answer completed',150)
+        await send('Patch fixture');await pending();await decide('Approve');await answer('Patch fixture')
+        const history=await js('(async()=>{const threads=(await window.tidecodeChatHistory.list()).value;return (await window.tidecodeChatHistory.read(threads[0].id)).value})()')
+        const previous=history.at(-3).live.contextEstimate.usedTokens,full=history.at(-1).live.contextEstimate.usedTokens
+        assert.ok(full>previous,'Later tool results increase context')
+        const indicators="Array.from(document.querySelectorAll('[data-context-indicator]')).filter(el=>el.getClientRects().length)"
+        const expectContext=(tokens,count=1)=>until("("+indicators+").length>="+count+" && ("+indicators+").every(el=>Number(el.dataset.contextUsed)==="+tokens+")",'Visible context indicators reflect '+tokens+' tokens')
+        await expectContext(full)
+        const revert=async turn=>{
+          await js('document.querySelector('+JSON.stringify('button[data-revert-turn="'+turn+'"]')+').click()')
+          await until("!!document.querySelector('[data-revert-preview=true]') && !!document.querySelector('textarea[aria-label=\"Edit message\"]')",'Real Revert preview')
+        }
+        await revert(history.at(-2).turnId);await expectContext(previous,2)
+        assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;')
+        assert.ok(await js("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Patch fixture complete.')"))
+        await selectView('Chat View','chat');await expectContext(previous,2)
+        await selectView('Editor View','editor');await expectContext(previous,2)
+        const owningTab=await js("document.querySelector('[aria-label=\"Open chats\"] [aria-pressed=true]').dataset.tabId")
+        await click('New chat')
+        await until("!document.querySelector('[data-revert-preview=true]')",'Other chat independent')
+        await js('document.querySelector('+JSON.stringify('button[data-tab-id="'+owningTab+'"]')+').click()')
+        await until("!!document.querySelector('[data-revert-preview=true]')",'Owning preview returns')
+        await expectContext(previous,2)
+        const dismiss=async()=>{
+          await js("document.querySelector('textarea[aria-label=\"Edit message\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+          await until("!document.querySelector('[data-revert-preview=true]')",'Redo restores original context')
+          await expectContext(full)
+          assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;')
+        }
+        await dismiss()
+        await revert(history[0].turnId)
+        // With no surviving turns, history usage is zero and only the system remains.
+        await until("("+indicators+").length>=2 && ("+indicators+").every(el=>Number(el.dataset.contextUsed)>0 && Number(el.dataset.contextUsed)<"+previous+")",'First-turn revert removes all conversation context')
+        await dismiss()
+        assert.deepEqual(errors,[])
+        console.log('PASS: context indicator reverts to saved prefix in both views and restores on Redo, without truncating history')
+        app.exit(0);return
+      }
       console.log('mutation fixture: error notice')
       await send('Notification fixture')
       await until("!!document.querySelector('[data-chat-history-notice]')",'Blocked send notice rendered')
@@ -1309,6 +1686,86 @@ app.whenReady().then(async () => {
       console.log('PASS: Windows real Code Mode Patch/Write/Delete, Manual/Approve for me/Full access, denial, stale approval, Stop, persistent diffs, short user bubble')
       app.exit(0);return
     }
+    if(terminalSmoke){
+      await selectView('Editor View','editor')
+      await click('Projects');await pick(alpha)
+      await until(hasExplorerText('src'),'Terminal project loaded')
+      const connected=await js('(async()=>{const signed=await window.tidecodeAi.signIn();if(!signed.ok)return signed;return window.tidecodeAi.refreshModels()})()')
+      assert.ok(connected.ok,JSON.stringify(connected))
+      await until("(async()=>!!(await window.tidecodeProjects.readWorkspaceState()).value?.projectId)()",'Project selection persisted')
+      await win.webContents.reload()
+      await until("!!document.querySelector('textarea[aria-label=Message]')&&[...document.querySelectorAll('[role=combobox][aria-label=Model]')].some(el=>el.textContent.includes('GPT-6'))",'Connected model ready')
+      if(!await js("Array.from(document.querySelectorAll('[role=combobox][aria-label=\"Approval mode\"]')).some(el=>el.getClientRects().length&&el.textContent.trim()==='Manual')")){await click('Approval mode');await clickText('[role=option]','Manual')}
+      const request=async()=>{try{await until("!!document.querySelector('[data-approval-dock][data-expanded=true] [aria-label=\"Approval request\"]')",'Command requests explicit approval')}catch(error){console.log('Terminal fixture:',terminalRequests.length,await js("document.querySelector('[aria-label=Conversation]')?.innerText"));throw error}}
+      const answer=text=>until("[...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1)?.textContent.includes("+JSON.stringify(text)+") && [...document.querySelectorAll('button[aria-label=\"Send message\"]')].some(el=>el.getClientRects().length)",'Terminal response completed',200)
+      await type('Message','Deny terminal fixture');await click('Send message');await request()
+      assert.ok(await js("document.querySelector('[aria-label=\"Approval request\"]').textContent.includes('denied-terminal.txt')"))
+      assert.equal(require('node:fs').existsSync(path.join(alpha,'src','denied-terminal.txt')),false)
+      await clickText('[aria-label="Approval request"] button','Deny');await answer('Terminal denied.')
+      assert.equal(require('node:fs').existsSync(path.join(alpha,'src','denied-terminal.txt')),false)
+      await click('Approval mode');await clickText('[role=option]','Approve for me')
+      await type('Message','Optional terminal fixture');await click('Send message');await request()
+      assert.ok(await js("document.querySelector('[aria-label=\"Approval request\"]').textContent.includes('outside workspace isolation and Revert')"))
+      await clickText('[aria-label="Approval request"] button','Approve')
+      await answer('Terminal optional complete.')
+      await click('Approval mode');await clickText('[role=option]','Full access')
+      await type('Message','Run terminal fixture');await click('Send message')
+      await answer('Terminal run complete.')
+      assert.ok(!await js("!!document.querySelector('[data-approval-dock]')"),'Full access does not require approval even with stale optional signal')
+      const thread=(await js('window.tidecodeChatHistory.list()')).value[0]
+      const messages=(await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value
+      const receipts=messages.at(-1).live.toolReceipts
+      assert.deepEqual(receipts.map(r=>r.kind),['terminal','terminal','terminal'])
+      assert.deepEqual(receipts.map(r=>r.process.status),['running','running','stopped'])
+      await js("([...document.querySelectorAll('[data-activity-kind=work] > button')].at(-1)).click()")
+      await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Monitored terminal')",'Terminal tool receipts displayed')
+      assert.deepEqual(errors,[])
+      await type('Message','Keep terminal fixture');await click('Send message')
+      await answer('Persistent terminal started.')
+      const rendererUrl=win.webContents.getURL()
+      await clickText('[data-response-body] a','Open local fixture')
+      assert.deepEqual(externalChatLinks,['http://127.0.0.1:48571/'])
+      assert.equal(win.webContents.getURL(),rendererUrl)
+      await type('Message','Check terminal fixture');await click('Send message')
+      await answer('Persistent terminal still running.')
+      // A real reload must still stop processes scoped to the previous document.
+      await win.webContents.reload()
+      await until("!!document.querySelector('textarea[aria-label=Message]')",'Reloaded composer')
+      await type('Message','Check reloaded terminal fixture');await click('Send message')
+      await answer('Reload stopped terminal.')
+      const lastWork="([...document.querySelectorAll('[data-activity-kind=work]')].filter(el=>el.getClientRects().length).at(-1))"
+      const lastResult=lastWork+".querySelector('[aria-label=\"Terminal result\"]')"
+      const openLastResult=async()=>{
+        await js(lastWork+".querySelector(':scope > button').click()")
+        await js("[..."+lastWork+".querySelectorAll('button[aria-expanded=false]')].find(b=>b.textContent.includes('Ran ')||b.textContent.includes('Monitored terminal')).click()")
+        await until("!!"+lastResult,'Latest terminal result opened')
+      }
+      const liveStatus=lastResult+".querySelector('[data-terminal-status]').dataset.terminalStatus"
+      await type('Message','Natural terminal fixture');await click('Send message')
+      await answer('Natural terminal started.')
+      await openLastResult()
+      await until(liveStatus+"==='running'",'Current live process is running')
+      await until(liveStatus+"==='exited'",'Natural exit pushes realtime UI update',120)
+      assert.ok(!await js(lastResult+".textContent.includes('Stop process')"),'Natural exit removes stop action')
+      await type('Message','Keep second terminal fixture');await click('Send message')
+      await answer('Second persistent terminal started.')
+      await openLastResult()
+      await until(liveStatus+"==='running'",'Second managed process running')
+      const readSaved=async()=> (await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value
+      const before=(await readSaved()).at(-1).live.toolReceipts
+      assert.equal(before[0].process.status,'running')
+      const missing=await js('window.tidecodeAi.terminalStatus("other-thread",'+JSON.stringify(before[0].process.id)+')')
+      assert.equal(missing.value.status,'unavailable','Other threads cannot inspect process state')
+      await js("[..."+lastResult+".querySelectorAll('button')].find(b=>b.textContent==='Stop process').click()")
+      await until(liveStatus+"==='stopped'",'Stop updates live status')
+      assert.deepEqual((await readSaved()).at(-1).live.toolReceipts,before,'Original tool receipt remains immutable')
+      await js(lastWork+".querySelector(':scope > button').click()")
+      await openLastResult()
+      await until(liveStatus+"==='stopped'",'Reopening the receipt fetches current status instead of historical running')
+      assert.deepEqual(errors,[])
+      console.log('PASS: Windows terminal approval, cwd, cursors, termination, external links, reload cleanup, live natural exit and Stop without rewriting history')
+      app.exit(0);return
+    }
     if(attachmentSmoke){
       await selectView('Editor View','editor')
       await click('Projects');await pick(alpha)
@@ -1318,7 +1775,8 @@ app.whenReady().then(async () => {
       await until("(async()=>!!(await window.tidecodeProjects.readWorkspaceState()).value?.projectId)()", 'Project selection persisted')
       await win.webContents.reload()
       await until("!!document.querySelector('textarea[aria-label=Message]')&&[...document.querySelectorAll('[role=combobox][aria-label=Model]')].some(el=>el.textContent.includes('GPT-6'))",'Connected model ready')
-      const paste=async name=>js(`(()=>{const field=document.querySelector('textarea[aria-label="Message"]');field.focus();const bytes=Uint8Array.from(atob(${JSON.stringify(imageFixture.toString('base64'))}),c=>c.charCodeAt(0));const transfer=new DataTransfer();transfer.items.add(new File([bytes],${JSON.stringify(name)},{type:'image/png'}));field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));return true})()`)
+      const hoverImage=nativeImage.createFromBitmap(Buffer.alloc(100*240*4,255),{width:100,height:240}).toPNG()
+      const paste=async name=>js(`(()=>{const field=document.querySelector('textarea[aria-label="Message"]');field.focus();const bytes=Uint8Array.from(atob(${JSON.stringify(hoverImage.toString('base64'))}),c=>c.charCodeAt(0));const transfer=new DataTransfer();transfer.items.add(new File([bytes],${JSON.stringify(name)},{type:'image/png'}));field.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));return true})()`)
       const waitAlias=name=>until(`document.querySelector('textarea[aria-label="Message"]')?.value.includes(${JSON.stringify('@'+name)})`,'Image pasted as a mention')
       const waitAnswer=()=>until(`[...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1)?.textContent.includes('Image inspected.') && [...document.querySelectorAll('button[aria-label="Send message"]')].some(el=>el.getClientRects().length)`,'Image read and inspected by provider',150)
       const waitRequests=async count=>{
@@ -1338,6 +1796,34 @@ app.whenReady().then(async () => {
       assert.deepEqual(await composerRect(),beforePaste,'Composer still has same geometry')
       assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','v2','attachments')),false,'No files before send')
       assert.equal((await js('window.tidecodeChatHistory.list()')).value.length,beforeThreads,'Pasting does not manufacture a saved chat')
+      const verifyImageHover=async(selector,expected)=>{
+        const find="Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).find(el=>el.getClientRects().length)"
+        const anchor=await js(find+".getBoundingClientRect().toJSON()")
+        const preview="Array.from(document.querySelectorAll('[role=tooltip]')).find(el=>el.querySelector('img')&&el.matches(':popover-open'))"
+        let release
+        const requestsBefore=attachmentHoverRequests
+        attachmentHoverHold=new Promise(resolve=>{release=resolve})
+        try{
+          // The mention's keyboard focus uses the same AttachmentHoverPreview
+          // as mouse hover, without competing with the user's physical cursor.
+          await js(find+".focus({preventScroll:true})")
+          for(let i=0;i<40&&attachmentHoverRequests===requestsBefore;i++)await wait(25)
+          assert.ok(attachmentHoverRequests>requestsBefore,'Mention requested image from host')
+          await wait(180)
+          assert.equal(await js("Array.from(document.querySelectorAll('[role=tooltip]')).some(el=>el.matches(':popover-open')&&el.textContent.includes('Loading image'))"),false,'No undersized placeholder chooses the wrong side')
+          assert.equal(await js("!!"+preview),false,'Image preview waits for real dimensions')
+        }finally{attachmentHoverHold=undefined;release()}
+        await until("!!"+preview,'Actual image tooltip appears')
+        const getPosition=()=>js("(()=>{const tip="+preview+",r=tip.getBoundingClientRect(),i=tip.querySelector('img');return {side:tip.dataset.ssPlacement,top:r.top,bottom:r.bottom,height:i.getBoundingClientRect().height}})()")
+        const firstPosition=await getPosition()
+        assert.equal(firstPosition.side,expected,JSON.stringify({firstPosition,anchor}))
+        assert.ok(firstPosition.height>=175,'Tall image measures before placement')
+        assert.ok(expected==='top'?firstPosition.bottom<=anchor.top:firstPosition.top>=anchor.bottom,'Preview does not overlap the anchor')
+        await wait(220)
+        assert.deepEqual(await getPosition(),firstPosition,'No placement or height jump after first paint')
+        await js(find+".blur()")
+        await until("!"+preview,'Preview is dismissed')
+      }
       await click('Send message');await waitRequests(2);await waitAnswer()
       const first=(await js('window.tidecodeChatHistory.list()')).value[0]
       const firstAttachments=(await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(first.id)+')')).value
@@ -1346,6 +1832,23 @@ app.whenReady().then(async () => {
       const firstMessages=(await js('window.tidecodeChatHistory.read('+JSON.stringify(first.id)+')')).value
       assert.equal(firstMessages[0].draft.mentions[0].path,firstAttachments[0].path)
       assert.equal(firstMessages[1].live.toolReceipts[0].kind,'image')
+      // Place the actual sent mention near both viewport edges in the
+      // disposable fixture. The focus/hover path shares the real image tooltip.
+      const sentSelector='[data-attachment-reference="@attachments/clipboard.png"]'
+      await js("(()=>{const el=document.querySelector("+JSON.stringify(sentSelector)+"),r=el.getBoundingClientRect();el.style.position='fixed';el.style.left=r.left+'px';el.style.top='76px';el.style.zIndex='10'})()")
+      await verifyImageHover(sentSelector,'bottom')
+      await js("document.querySelector("+JSON.stringify(sentSelector)+").style.top=(innerHeight-90)+'px'")
+      await verifyImageHover(sentSelector,'top')
+      await js("document.querySelector("+JSON.stringify(sentSelector)+").removeAttribute('style')")
+      const turn=firstMessages[0].turnId
+      await js('document.querySelector('+JSON.stringify('button[data-revert-turn="'+turn+'"]')+').click()')
+      await until("!!document.querySelector('[data-revert-preview=true]')",'Attachment-only revert is durable')
+      assert.deepEqual((await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(first.id)+')')).value,[],'Reverted attachment hidden from picker')
+      assert.equal((await js('window.tidecodeChatHistory.attachmentPreview('+JSON.stringify(first.id)+',"@attachments/clipboard.png")')).ok,true,'Reverted history and edit still have pixels')
+      await js("document.querySelector('textarea[aria-label=\\x22Edit message\\x22]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+      await until("!document.querySelector('[data-revert-preview=true]')",'Attachment redo completes')
+      assert.deepEqual((await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(first.id)+')')).value,firstAttachments,'Redo restores attachment membership')
+
       const dbFile=path.join(home,'.tidecode','v2','chats.sqlite')
       const db=new (require('node:sqlite').DatabaseSync)(dbFile,{readOnly:true})
       try{
@@ -1460,6 +1963,47 @@ app.whenReady().then(async () => {
       await until("[...document.querySelectorAll('[aria-label=\x22Agent activity\x22] button')].some(button=>button.textContent.includes('Read src/main.ts'))",'Read row rendered')
       const timeline=await js(`[...document.querySelector('[data-activity-kind="work"] [data-worked-steps]').children].map(row=>row.dataset.activityKind??'read')`)
       assert.deepEqual(timeline,['reasoning','message','read','read','reasoning','message','read','reasoning'],'Text, reasoning and discovery rows are chronological')
+      // Compare the actual painted capital-letter and chevron centers, not just
+      // the flex boxes (the full font line box is not the visible glyph box).
+      async function activityChevronInk() {
+        const activity='[aria-label="Agent activity"] button[aria-expanded]'
+        const originalZoom=win.webContents.getZoomFactor()
+        const results=[]
+        try{
+          for(const zoom of [1,1.2]){
+            win.webContents.setZoomFactor(zoom)
+            await wait(150)
+            for(const text of ['Worked for ','Thought for ','Read AGENTS.md','Read src/main.ts']){
+              const target=`[...document.querySelectorAll('${activity}')].find(b=>b.textContent.startsWith(${JSON.stringify(text)}))`
+              if(!await js(`!!(${target})`))continue
+              await js(`(${target}).scrollIntoView({block:'center',inline:'nearest'})`)
+              await wait(70)
+              const geometry=await js(`(()=>{const button=(${target}),label=button.querySelector('span'),icon=button.querySelector('svg'),range=document.createRange();range.setStart(label.firstChild,0);range.setEnd(label.firstChild,1);return {letter:range.getBoundingClientRect().toJSON(),icon:icon.getBoundingClientRect().toJSON(),row:button.getBoundingClientRect().toJSON(),viewport:innerWidth}})()`)
+              let shot
+              try{shot=await win.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true})}
+              catch(error){if(!String(error).includes('UnknownVizError'))throw error;if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');const {data}=await win.webContents.debugger.sendCommand('Page.captureScreenshot',{format:'png',fromSurface:true});shot=nativeImage.createFromBuffer(Buffer.from(data,'base64'))}
+              const {width,height}=shot.getSize(),bitmap=shot.toBitmap(),scale=width/geometry.viewport
+              const inkCenter=rect=>{
+                const x0=Math.max(0,Math.ceil(rect.left*scale)),x1=Math.min(width,Math.floor(rect.right*scale)),y0=Math.max(0,Math.floor(rect.top*scale)),y1=Math.min(height,Math.ceil(rect.bottom*scale))
+                const palette=new Map()
+                for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=4*(y*width+x),c=bitmap[i]+256*bitmap[i+1]+65536*bitmap[i+2];palette.set(c,(palette.get(c)||0)+1)}
+                const bg=[...palette].sort((a,b)=>b[1]-a[1])[0]?.[0]??0
+                let top=y1,bottom=-1
+                for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=4*(y*width+x);if(Math.abs(bitmap[i]-(bg&255))+Math.abs(bitmap[i+1]-((bg>>8)&255))+Math.abs(bitmap[i+2]-((bg>>16)&255))>100){top=Math.min(top,y);bottom=Math.max(bottom,y)}}
+                assert.ok(bottom>=top,'Expected actual glyph pixels for '+text)
+                return (top+bottom+1)/(2*scale)
+              }
+              const delta=inkCenter(geometry.icon)-inkCenter(geometry.letter)
+              results.push({text,zoom,delta:Number(delta.toFixed(2)),rowHeight:geometry.row.height})
+            }
+          }
+        }finally{win.webContents.setZoomFactor(originalZoom);await wait(150)}
+        console.log('Activity chevron optical centers:',JSON.stringify(results))
+        assert.ok(results.length>=6,'Expected multiple real disclosure rows across zooms')
+        return results
+      }
+      const chevronAlignment=await activityChevronInk()
+      assert.ok(chevronAlignment.every(result=>Math.abs(result.delta)<=1 && Math.abs(result.rowHeight-20)<0.1),'Chevron ink is centered with the label, preserving the 20px tool row: '+JSON.stringify(chevronAlignment))
       assert.equal(await js("document.querySelector('article[aria-label=Assistant] > [data-response-body]')?.textContent"),'The answer is 42.','Only the final reply is outside Worked for')
       assert.deepEqual(saved[1].live.textSegments.map(segment=>saved[1].text.slice(segment.start,segment.end)),['I will inspect the project.','Now reading the file.','The answer is 42.'])
       assert.deepEqual(saved[1].live.textSegments.map(segment=>!!segment.intermediate),[true,true,false])
@@ -1845,6 +2389,48 @@ app.whenReady().then(async () => {
       console.log('PASS: CRLF, mixed and legacy CR documents edit, save, close and reopen; Search and Replace agree')
       app.exit(0)
       return
+    }
+    if (process.argv.includes('--chat-scrollbar-only')) {
+      await selectView('Chat View','chat')
+      await until("document.documentElement.hasAttribute('data-ss-overlay-scrollbars')",'Shared overlay is ready')
+      const area='[aria-label="Conversation"]'
+      const install=async()=>js(`(()=>{const area=document.querySelector('${area}'); if(!area.querySelector('[data-chat-scroll-probe]')){const probe=document.createElement('div');probe.dataset.chatScrollProbe='';probe.style.height='2400px';probe.textContent='Overflow fixture';area.append(probe)}area.style.setProperty('--ss-scrollbar-thumb','#fff');area.style.setProperty('--ss-scrollbar-thumb-hover','#fff');area.scrollTop=400;return area.scrollHeight>area.clientHeight+1})()`)
+      const results=[]
+      await js("document.documentElement.dataset.theme='dark'")
+      if(await js("!!document.querySelector('[aria-label=\x22Collapse sidebar\x22]')"))await click('Collapse sidebar')
+      for(const zoom of [1,1.2]){
+        win.webContents.setZoomFactor(zoom)
+        for(const width of [1280,1638]){
+          win.setSize(width,883)
+          await wait(90)
+          for(const open of [false,true,false]){
+            const label=open?'Open side panel':'Collapse side panel'
+            if(await js(`!!document.querySelector('button[aria-label="${label}"]')`))await click(label)
+            await wait(120)
+            assert.equal(await install(),true)
+            const geometry=await js(`(()=>{const a=document.querySelector('${area}'),r=a.getBoundingClientRect();return {width:innerWidth,root:document.documentElement.clientWidth,rootRect:document.documentElement.getBoundingClientRect().right,visual:visualViewport.width,dpr:devicePixelRatio,right:r.right,x:r.left+r.width/2,y:r.top+r.height/2,clip:[...function*(e){for(;e&&e!==document.body;e=e.parentElement)yield {n:e.className,right:e.getBoundingClientRect().right,overflow:getComputedStyle(e).overflowX}}(a)]}})()`)
+            await mouse('mouseMoved',geometry.x,geometry.y);await wait(160)
+            const bar=await js(`(()=>{const thumb=document.querySelector('[data-ss-scrollbar-thumb="vertical"]');if(!thumb)return null;const r=thumb.getBoundingClientRect();return {left:r.left,top:r.top,bottom:r.bottom,right:r.right,width:r.width,hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===thumb}})()`)
+            let painted=false
+            if(bar){
+              let shot
+              try{shot=await win.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true})}
+              catch(error){if(!String(error).includes('UnknownVizError'))throw error;if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3');const {data}=await win.webContents.debugger.sendCommand('Page.captureScreenshot',{format:'png',fromSurface:true});shot=nativeImage.createFromBuffer(Buffer.from(data,'base64'))}
+              const size=shot.getSize(),bitmap=shot.toBitmap(),scale=size.width/geometry.visual
+              const x=Math.min(size.width-1,Math.round(bar.right*scale)-1),y=Math.floor((bar.top+bar.bottom)*scale/2)
+              const offset=(y*size.width+x)*4
+              painted=bitmap[offset]>240&&bitmap[offset+1]>240&&bitmap[offset+2]>240
+            }
+            results.push({zoom,width,open,root:geometry.root,rootRect:geometry.rootRect,visual:geometry.visual,right:geometry.right,bar,painted})
+            if(!bar||Math.abs(bar.right-geometry.right)>1.1||!bar.hit)console.log('Missing Chat scrollbar:',JSON.stringify({zoom,width,open,geometry,bar}))
+          }
+        }
+      }
+      console.log('Chat scrollbar geometries:',JSON.stringify(results))
+      assert.ok(results.every(r=>r.bar&&Math.abs(r.bar.right-r.right)<=1.1&&r.bar.hit&&r.painted),'Chat scrollbar is visible and hittable with side panel closed/open at every measured geometry')
+      assert.deepEqual(errors,[])
+      console.log('PASS: Chat scrollbar at window and internal panel edges')
+      app.exit(0);return
     }
     if (process.argv.includes('--scrollbar-edges-only')) {
       await until("document.documentElement.hasAttribute('data-ss-overlay-scrollbars')", 'Shared overlay is ready')
@@ -3914,6 +4500,62 @@ app.whenReady().then(async () => {
       app.exit(0)
       return
     }
+    if(nativeExplorerTransferSmoke){
+      const sourceFolder=path.join(temp,'native-clipboard-source')
+      mkdirSync(sourceFolder)
+      const external=path.join(sourceFolder,'external-native.txt'),folder=path.join(sourceFolder,'external-folder')
+      mkdirSync(folder);writeFileSync(external,'native copied file');writeFileSync(path.join(folder,'child.txt'),'native copied folder')
+      const destination=path.join(alpha,'transfer-target')
+      writeFileSync(path.join(destination,'external-native.txt'),'existing original')
+      await selectView('Editor View','editor');await click('Projects');await pick(alpha)
+      await until(hasExplorerText('src'),'Native transfer project loaded')
+      await openProjectFile('main.ts')
+      const row=relative=>"document.querySelector("+JSON.stringify('[data-explorer-entry="'+relative+'"]')+")"
+      const key=(relative,letter)=>js("(()=>{const e="+row(relative)+";e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:"+JSON.stringify(letter)+",ctrlKey:true,bubbles:true,cancelable:true}))})()")
+      await key('src/main.ts','c')
+      for(let i=0;i<50&&!nativeClipboardFixture.has(clipboardMarker);i++)await wait(50)
+      assert.ok(nativeClipboardFixture.has(clipboardMarker),'Internal copy writes its own clipboard identity')
+      await clickText('[aria-label="Project files"] button','transfer-target')
+      await key('transfer-target','v')
+      await untilDisk(path.join(destination,'main.ts'),'const answer = 42;','Internal copy and paste preserved')
+      nativeClipboardFixture.clear();nativeClipboardFixture.set('text/uri-list',new Blob([[external,folder].map(filename=>pathToFileURL(filename).href).join('\r\n')],{type:'text/uri-list'}))
+      await key('transfer-target','v')
+      await untilDisk(path.join(destination,'external-native copy.txt'),'native copied file','Native Ctrl+V copied colliding file without overwrite')
+      await untilDisk(path.join(destination,'external-folder','child.txt'),'native copied folder','Native Ctrl+V copied folder')
+      assert.equal(readFileSync(path.join(destination,'external-native.txt'),'utf8'),'existing original')
+      assert.equal(readFileSync(external,'utf8'),'native copied file')
+      assert.equal(existsSync(path.join(destination,'main copy.ts')),false,'Stale internal clipboard must not intercept native clipboard')
+      await until(hasExplorerText('external-native copy.txt'),'Native paste completed and Explorer refreshed')
+      await wait(200)
+      // The trusted main bridge resolves exact file and directory targets.
+      // Intercept only Electron's final OS startDrag to avoid stealing pointer
+      // control or sending files to the user's active Windows Explorer.
+      const nativePayloads=[]
+      win.webContents.startDrag=details=>{nativePayloads.push(details)}
+      const projectId=(await js("window.tidecodeProjects.listProjects()")).value[0].id
+      const capture=await js("window.tidecodeProjects.captureEntries("+JSON.stringify(projectId)+",[{path:'src/main.ts',folder:false},{path:'transfer-target',folder:true}],'drag')")
+      assert.ok(capture.ok,JSON.stringify(capture))
+      const started=await js("window.tidecodeProjects.startNativeDrag("+JSON.stringify(projectId)+","+JSON.stringify(capture.value.token)+")")
+      assert.ok(started.ok,JSON.stringify(started))
+      assert.equal(nativePayloads.length,1)
+      assert.deepEqual(nativePayloads[0].files,[path.join(alpha,'src','main.ts'),destination])
+      const invalid=await js("window.tidecodeProjects.startNativeDrag("+JSON.stringify(projectId)+",'stale-token')")
+      assert.equal(invalid.ok,false);assert.equal(nativePayloads.length,1)
+      await openProjectFile('main.ts')
+      const sourceRect=await js(row('src/main.ts')+".getBoundingClientRect().toJSON()")
+      const x=sourceRect.left+Math.min(45,sourceRect.width/2),y=sourceRect.top+sourceRect.height/2
+      await mouse('mouseMoved',x,y)
+      await mouse('mousePressed',x,y,true)
+      try{
+        await mouse('mouseMoved',x+24,y+5,true)
+        for(let i=0;i<40&&nativePayloads.length<2;i++)await wait(50)
+      }finally{await mouse('mouseReleased',x+24,y+5)}
+      assert.equal(nativePayloads.length,2,'Trusted Explorer pointer gesture invokes native handoff')
+      assert.deepEqual(nativePayloads[1].files,[path.join(alpha,'src','main.ts')])
+      assert.deepEqual(errors,[])
+      console.log('PASS: native clipboard format through Ctrl+V, stale marker arbitration, file/folder copies, collision preservation, validated native startDrag handoff')
+      app.exit(0);return
+    }
     if (process.argv.includes('--explorer-multi-only')) {
       const src=path.join(alpha,'src'), dest=path.join(alpha,'transfer-target')
       writeFileSync(path.join(src,'multi-a.txt'),'A');writeFileSync(path.join(src,'multi-b.txt'),'B')
@@ -4595,6 +5237,63 @@ app.whenReady().then(async () => {
       console.log('PASS: Native external files/folders, duplicate copies, no prompts, full-width folder target and root drops')
       app.exit(0)
       return
+    }
+    if (process.argv.includes('--explorer-image-selection-only')) {
+      const photos=path.join(alpha,'photos')
+      mkdirSync(photos)
+      const pixels=nativeImage.createFromBitmap(Buffer.alloc(64*64*4,255),{width:64,height:64})
+      for(const name of ['a.png','b.jpg','c.png'])writeFileSync(path.join(photos,name),name.endsWith('.jpg')?pixels.toJPEG(90):pixels.toPNG())
+      await selectView('Editor View','editor');await click('Projects');await pick(alpha)
+      await until(hasExplorerText('photos'),'Photos folder appears')
+      await clickExplorerPoint('photos')
+      await until(hasExplorerText('a.png'),'Photo rows visible')
+      const checkImage=name=>`document.querySelector('[aria-label="Image preview"] img[alt="${name}"]')?.naturalWidth>0`
+      const checkSelected=async name=>{
+        const surface=await rowSurface(name)
+        assert.equal(surface.currentFile,'true','Image is selected: '+name)
+        assert.equal(surface.focused,true,'Opening image must not steal Explorer focus: '+name)
+        assert.notEqual(surface.background,'rgba(0, 0, 0, 0)','Selected image row must paint: '+name)
+      }
+      for(const name of ['a.png','b.jpg','a.png','c.png','b.jpg']){
+        await clickExplorerPoint(name)
+        await until(checkImage(name),'Image preview has loaded: '+name)
+        await checkSelected(name)
+      }
+      const canvas='[aria-label="image canvas; scroll to pan"]'
+      const point=await js(`(()=>{const r=document.querySelector('${canvas}').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`)
+      await mouse('mousePressed',...point,true);await mouse('mouseReleased',...point)
+      await until('getComputedStyle('+explorerRow('b.jpg')+').backgroundColor==="rgb(233, 233, 233)"','Focused viewer uses the same gray highlight as the code editor')
+      assert.equal((await rowSurface('b.jpg')).focused,false,'Viewer focus remains on the canvas')
+      await js(`document.querySelector('${canvas}').focus()`)
+      await pressExplorerKey('ArrowRight',39)
+      await until(checkImage('c.png'),'Focused image canvas still supports arrow navigation')
+      assert.equal((await rowSurface('c.png')).background,'rgb(233, 233, 233)','Gray selection tracks the displayed image rather than the original tab')
+      assert.equal((await rowSurface('b.jpg')).background,'rgba(0, 0, 0, 0)','Prior image loses highlight')
+      await js("document.documentElement.dataset.theme='dark'")
+      assert.equal((await rowSurface('c.png')).background,'rgb(48, 48, 48)','Dark theme uses editor gray too')
+      const outside=await js(`(()=>{const r=document.querySelector('textarea[aria-label="Message"]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`)
+      await mouse('mousePressed',...outside,true);await mouse('mouseReleased',...outside)
+      await until('getComputedStyle('+explorerRow('c.png')+').backgroundColor==="rgba(0, 0, 0, 0)"','Clicking outside viewer clears the gray highlight')
+      await js("document.documentElement.dataset.theme='light'")
+      await clickExplorerPoint('a.png')
+      await until(checkImage('a.png'),'Clicking a row again opens its image')
+      await checkSelected('a.png')
+      await openProjectFile('preview.svg')
+      await until(previewHas('fixture-svg-shape'),'SVG source opens')
+      await js(`document.querySelector('[data-tab-id="src/preview.svg"]').focus()`)
+      const shortcut={key:'V',code:'KeyV',windowsVirtualKeyCode:86,modifiers:10}
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{...shortcut,type:'rawKeyDown'})
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{...shortcut,type:'keyUp'})
+      await until('!!document.querySelector(\'[aria-label="SVG preview"] img\')','SVG viewer is open')
+      const svgCanvas=await js(`(()=>{const r=document.querySelector('[aria-label="SVG canvas; scroll to pan"]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`)
+      await mouse('mousePressed',...svgCanvas,true);await mouse('mouseReleased',...svgCanvas)
+      await until('getComputedStyle('+explorerRow('preview.svg')+').backgroundColor==="rgb(233, 233, 233)"','SVG viewer shares editor gray')
+      await pressExplorerKey('ArrowRight',39)
+      await until('!!document.querySelector(\'[aria-label="SVG preview"] img[alt="second.svg"]\')','SVG gallery advances')
+      assert.equal((await rowSurface('second.svg')).background,'rgb(233, 233, 233)','SVG gallery highlight follows its displayed file')
+      assert.deepEqual(errors,[])
+      console.log('PASS: cold and warm raster selections stay highlighted, viewer focus and paging mirror editor gray; clicking away clears')
+      app.exit(0);return
     }
     if (process.argv.includes('--image-pager-only')) {
       await js(`(() => { const now=Date.now.bind(Date), later=window.setTimeout.bind(window); let offset=0; Date.now=()=>now()+offset; window.advanceRetentionClock=()=>{offset+=300100}; window.setTimeout=(callback,delay,...args)=>later(callback,delay>=290000&&delay<=300000?80:delay,...args) })()`)

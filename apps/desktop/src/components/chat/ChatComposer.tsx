@@ -1,5 +1,5 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react'
-import { ArrowUp, Ellipsis, Paperclip, Square } from 'lucide-react'
+import { ArrowUp, ChevronDown, Ellipsis, Paperclip, Square } from 'lucide-react'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { FileMentionInput } from './FileMentionInput'
 import { blankComposer, messageWithFilePaths, type ComposerDraft } from '../../shared/composerMentions'
@@ -12,7 +12,7 @@ import { ContextIndicator } from './ContextIndicator'
 import { ChatFollowUpQueue, type PendingFollowUp } from './ChatFollowUpQueue'
 import { useChatAttachmentInput } from './useChatAttachmentInput'
 import type { ContextEstimate } from '../../shared/chatContext'
-import { approvalModes, formatReasoningEffort, type ApprovalMode, type AiModelSelection } from '../../shared/ai'
+import { approvalModes, formatReasoningEffort, type ApprovalMode, type AiModelSelection, type ServiceTier } from '../../shared/ai'
 import styles from './ChatComposer.module.css'
 
 export interface ChatComposerHandle {
@@ -45,9 +45,12 @@ interface ChatComposerProps {
   onApprovalMode: (mode: ApprovalMode) => void
   modelSelection: AiModelSelection
   onModelSelection: (selection: AiModelSelection) => void
+  serviceTier: ServiceTier
+  onServiceTier: (tier: ServiceTier) => void
   onMenuOpenChange?: (open: boolean) => void
   projectId?: string
   threadId?: string
+  attachmentHistoryRevision?: string
   draft: ComposerDraft & { onChange: (draft: ComposerDraft) => void }
 }
 
@@ -76,7 +79,57 @@ function ComposerSelect({ options, ...props }: SelectProps) {
   )
 }
 
-export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprovalMode, modelSelection, onModelSelection, onMenuOpenChange, draft, projectId, threadId, models, modelsLoading = false, running, historyLoading, onStop, contextUsage, runningContextLimit, onCancelEdit, editingDialogOpen, followUpBehavior, pendingFollowUps = [], followUpsPaused, onRemoveFollowUp, onMoveFollowUp, onResumeFollowUps }: ChatComposerProps) {
+function ServiceTierOptions({tier, onChange, menu=false}: {tier: ServiceTier; onChange: (tier: ServiceTier) => void; menu?: boolean}) {
+  return <section aria-label="Service Tier options">
+    <h3>Service Tier</h3>
+    <div role={menu ? 'listbox' : undefined} aria-label={menu ? 'Service Tier' : undefined} className={styles.tierOptions}>
+      {(['standard','fast'] as const).map(value => <Button key={value} variant="ghost" size="sm" align="start"
+        role={menu ? 'option' : undefined} aria-selected={menu ? tier === value : undefined} aria-pressed={menu ? undefined : tier === value}
+        className={styles.settingOption} aria-description={value === 'fast' ? 'Faster responses; may use more of your ChatGPT allowance' : undefined}
+        onClick={() => onChange(value)}>{value === 'fast' ? 'Fast' : 'Standard'}{menu && tier===value && <span className={styles.tierCheck} aria-hidden="true"/>}</Button>)}
+    </div>
+  </section>
+}
+
+function ReasoningTierMenu({ efforts, effort, tier, onEffort, onTier, open, onOpenChange, inline }: {
+  efforts: string[]; effort: string; tier: ServiceTier; onEffort: (effort: string) => void; onTier: (tier: ServiceTier) => void
+  open: boolean; onOpenChange: (open: boolean) => void; inline: boolean
+}) {
+  const root = useRef<HTMLDivElement>(null)
+  const title = efforts.length ? 'Reasoning effort' : 'Service Tier'
+  const label = efforts.length ? formatReasoningEffort(effort) + (tier === 'fast' ? ' · Fast' : '') : tier === 'fast' ? 'Fast' : 'Standard'
+  const close = () => { onOpenChange(false); root.current?.querySelector('button')?.focus({preventScroll:true}) }
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (!['ArrowUp','ArrowDown','Home','End'].includes(event.key) || !open || !root.current) return
+    const rows = Array.from(root.current.querySelectorAll<HTMLButtonElement>('button[role="option"]'))
+    if (!rows.length) return
+    event.preventDefault()
+    const index = rows.indexOf(document.activeElement as HTMLButtonElement)
+    const next = event.key==='Home' ? 0 : event.key==='End' ? rows.length-1 : index<0 ? event.key==='ArrowUp'?rows.length-1:0 : (index+(event.key==='ArrowUp'?-1:1)+rows.length)%rows.length
+    rows[next]?.focus()
+  }
+  return <Popover ref={root} label={title} open={open} onOpenChange={onOpenChange} side={inline?'bottom':'top'}
+    align="start" panelWidth={136} className={styles.settingsPopover + ' ' + styles.reasoningTierPopover}
+    onKeyDown={navigate}
+    triggerProps={{role:'combobox','aria-haspopup':'dialog',variant:'ghost',size:'sm',className:styles.selector,
+      onKeyDown:event=>{if(!open&&(event.key==='ArrowDown'||event.key==='ArrowUp')){event.preventDefault();onOpenChange(true)}}}}
+    triggerContent={<>{label}<ChevronDown size={12} aria-hidden="true"/></>}>
+    <div className={styles.settingsGroups}>
+      {efforts.length>0 && <section aria-label="Reasoning options">
+        <h3>Reasoning effort</h3>
+        <div role="listbox" aria-label="Reasoning effort" className={styles.tierOptions}>
+          {efforts.map(value=><Button key={value} variant="ghost" size="sm" align="start" role="option"
+            aria-selected={effort===value} className={styles.settingOption} onClick={()=>{onEffort(value);close()}}>
+            {formatReasoningEffort(value)}{effort===value&&<span className={styles.tierCheck} aria-hidden="true"/>}
+          </Button>)}
+        </div>
+      </section>}
+      <ServiceTierOptions tier={tier} menu onChange={value=>{onTier(value);close()}}/>
+    </div>
+  </Popover>
+}
+
+export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprovalMode, modelSelection, onModelSelection, serviceTier, onServiceTier, onMenuOpenChange, draft, projectId, threadId, attachmentHistoryRevision, models, modelsLoading = false, running, historyLoading, onStop, contextUsage, runningContextLimit, onCancelEdit, editingDialogOpen, followUpBehavior, pendingFollowUps = [], followUpsPaused, onRemoveFollowUp, onMoveFollowUp, onResumeFollowUps }: ChatComposerProps) {
   const { text } = draft
   const textarea = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
@@ -91,7 +144,9 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
     }
   }
   const model: ChatModelOption = (modelsLoading ? undefined : models.find(option => option.value === modelSelection.model) ?? models[0]) ?? { value: '', label: 'No model', provider: '', efforts: [], defaultEffort: '', reasoningMode: undefined }
-  const labels = [approvalMode, ...(!modelsLoading ? [model.label, ...(model.efforts.length ? [formatReasoningEffort(modelSelection.effort)] : [])] : [])]
+  const hasReasoningMenu = model.efforts.length > 0 || !!model.supportsFastTier
+  const reasoningLabel = model.efforts.length ? formatReasoningEffort(modelSelection.effort) + (model.supportsFastTier && serviceTier === 'fast' ? ' · Fast' : '') : serviceTier === 'fast' ? 'Fast' : 'Standard'
+  const labels = [approvalMode, ...(!modelsLoading ? [model.label, ...(hasReasoningMenu ? [reasoningLabel] : [])] : [])]
   const labelKey = labels.join('\0')
   const [visibleCount, setVisibleCount] = useState(labels.length)
   const toolbar = useRef<HTMLDivElement>(null)
@@ -130,11 +185,11 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
     setOpenMenu(current => {
       if ((current === 'Approval mode' && visibleCount < 1) ||
           (current === 'Model' && visibleCount < 2) ||
-          (current === 'Reasoning effort' && (visibleCount < 3 || !model.efforts.length)) ||
+          (current === 'Reasoning effort' && (visibleCount < 3 || !hasReasoningMenu)) ||
           (current === 'Chat settings' && visibleCount >= labels.length)) return null
       return current
     })
-  }, [visibleCount, labels.length, model.efforts.length])
+  }, [visibleCount, labels.length, hasReasoningMenu])
   const insidePress = useRef<Event | null>(null)
   useLayoutEffect(() => {
     if (!onCancelEdit || editingDialogOpen) return
@@ -213,7 +268,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
       onRemove={onRemoveFollowUp} onMove={onMoveFollowUp} onResume={onResumeFollowUps} />}
     <form ref={form} className={styles.composer} onSubmit={submit}
       onPointerDownCapture={editing ? event => { insidePress.current = event.nativeEvent } : undefined}>
-      <FileMentionInput field={textarea} draft={draft} projectId={projectId} threadId={threadId} attachmentRevision={attachment.revision} onPaste={attachment.paste} onChange={attachment.updateDraft} onKeyDown={handleKeyDown} onOpenChange={setFileMenuOpen} label={editing ? 'Edit message' : 'Message'} inline={editing} />
+      <FileMentionInput field={textarea} draft={draft} projectId={projectId} threadId={threadId} attachmentRevision={attachment.revision+':'+(attachmentHistoryRevision??'')} onPaste={attachment.paste} onChange={attachment.updateDraft} onKeyDown={handleKeyDown} onOpenChange={setFileMenuOpen} label={editing ? 'Edit message' : 'Message'} inline={editing} />
       {attachment.error && <div role="alert" className={styles.attachmentError}>{attachment.error}</div>}
       <span role="status" className={styles.attachmentStatus}>{attachment.busy ? 'Attaching images...' : ''}</span>
       <div ref={toolbar} className={styles.toolbar}>
@@ -231,14 +286,18 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
             onValueChange={value => { const mode = approvalModes.find(item => item === value); if (mode) onApprovalMode(mode) }} />}
           {!modelsLoading && visibleCount >= 2 && <ChatModelPicker {...menuState('Model')} value={model.value} models={models} inline={!!onCancelEdit}
             onValueChange={chooseModel} />}
-          {!modelsLoading && visibleCount >= 3 && model.efforts.length > 0 && (
+          {!modelsLoading && visibleCount >= 3 && model.supportsFastTier && (
+            <ReasoningTierMenu efforts={model.efforts} effort={modelSelection.effort} tier={serviceTier} {...menuState('Reasoning effort')} inline={editing}
+              onEffort={effort=>onModelSelection({model:model.value,effort})} onTier={onServiceTier} />
+          )}
+          {!modelsLoading && visibleCount >= 3 && !model.supportsFastTier && model.efforts.length > 0 && (
             <ComposerSelect label={model.reasoningMode === 'toggle' || model.reasoningMode === 'budget' ? 'Thinking' : 'Reasoning effort'} {...menuState('Reasoning effort')} value={modelSelection.effort}
               options={model.efforts.map(effort => ({ value: effort, label: formatReasoningEffort(effort) }))}
               onValueChange={effort => onModelSelection({ model: model.value, effort })} />
           )}
           {visibleCount < labels.length && (
             <Popover label="Chat settings" {...menuState('Chat settings')} iconOnly triggerContent={<Ellipsis size={16} />} triggerProps={{ size: 'sm', variant: 'ghost' }}
-              side="top" align="start" panelWidth={!modelsLoading && visibleCount < 2 ? 240 : 180} className={styles.settingsPopover}>
+              side="top" align="start" panelWidth={!modelsLoading && visibleCount < 2 ? 260 : 180} className={styles.settingsPopover}>
               <div className={styles.settingsGroups}>
                 {!modelsLoading && visibleCount < 2 && <section aria-label="Model options">
                   <h3>Model</h3>
@@ -249,6 +308,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
                   {model.efforts.map(effort => <Button key={effort} variant="ghost" size="sm" align="start" aria-pressed={modelSelection.effort === effort}
                     className={styles.settingOption} onClick={() => onModelSelection({ model: model.value, effort })}>{formatReasoningEffort(effort)}</Button>)}
                 </section>}
+                {!modelsLoading && visibleCount < 3 && model.supportsFastTier && <ServiceTierOptions tier={serviceTier} onChange={onServiceTier}/>}
                 {visibleCount < 1 && <section aria-label="Approval options">
                   <h3>Approval mode</h3>
                   {approvalModes.map(mode => <Button key={mode} variant="ghost" size="sm" align="start" aria-pressed={approvalMode === mode}

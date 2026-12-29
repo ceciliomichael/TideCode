@@ -189,11 +189,19 @@ export function readThumb(
   if (!scaleX || !scaleY) return null;
   // Intersect the target's client box with the viewport and clipping ancestors.
   // Top-layer surfaces escape their ordinary DOM ancestors.
+  // clientWidth/clientHeight are rounded integers, whereas the layout
+  // viewport and a full-window panel can end on fractional CSS pixels.
+  // Keep the ordinary desktop viewport wall precise for the clipping test.
+  const visualViewport = window.visualViewport;
+  const viewportWidth = visualViewport?.scale === 1
+    ? visualViewport.width : document.documentElement.clientWidth;
+  const viewportHeight = visualViewport?.scale === 1
+    ? visualViewport.height : document.documentElement.clientHeight;
   const visible = {
     left: Math.max(0, box.left),
     top: Math.max(0, box.top),
-    right: Math.min(document.documentElement.clientWidth, box.right),
-    bottom: Math.min(document.documentElement.clientHeight, box.bottom),
+    right: Math.min(viewportWidth, box.right),
+    bottom: Math.min(viewportHeight, box.bottom),
   };
   const surfaces = isPage(track)
     ? []

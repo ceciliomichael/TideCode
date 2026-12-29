@@ -144,7 +144,13 @@ export function WorkspaceAssetPreview(props: Props) {
     resetKey, gantt: false, active: active && Boolean(image && image.path === path), cameraState,
   })
   const viewport = nav.viewport
-  useLayoutEffect(() => { if (active) viewport.current?.focus({ preventScroll: true }) }, [viewport, active])
+  useLayoutEffect(() => {
+    // Opening from Explorer must leave its selection and keyboard navigation
+    // intact. Tab/canvas navigation can still transfer focus to the preview.
+    if (active && !document.activeElement?.closest('[data-explorer-entry]')) {
+      viewport.current?.focus({ preventScroll: true })
+    }
+  }, [viewport, active])
 
   function fit() {
     changeZoom('fit')

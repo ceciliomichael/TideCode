@@ -13,8 +13,8 @@ export type SnapshotEntry = {
   mode: number; mtime: number; atime: number
 }
 export type Snapshot = SnapshotEntry[]
-export interface RollbackOperation { path: string; before: Snapshot; after: Snapshot }
-export interface RollbackChange { path: string; original: Snapshot; reverted: Snapshot; redoTarget?: Snapshot; undoDisplace?: boolean; redoSource?: Snapshot; redoPrepared?: true }
+export interface RollbackOperation { root?: string; path: string; before: Snapshot; after: Snapshot }
+export interface RollbackChange { root?: string; path: string; original: Snapshot; reverted: Snapshot; redoTarget?: Snapshot; undoDisplace?: boolean; redoSource?: Snapshot; redoPrepared?: true }
 export interface RollbackSession {
   id: string; threadId: string; turnId: string; tailId: string; projectId: string
   root: string | null; changes: RollbackChange[]
@@ -112,7 +112,32 @@ function validateTopology(relative:string, snapshot:Snapshot) {
     }
   }
 }
-export async function planRollback(root: string, operations: RollbackOperation[]): Promise<RollbackChange[]> {
+export function rollbackDisplayPath(change:RollbackChange,relative=change.path) {
+  return change.root?path.join(change.root,...checked(relative)):relative
+}
+function checkedRoot(root:string|null,change:Pick<RollbackChange,'root'|'path'>) {
+  if(change.root&&(!path.isAbsolute(change.root)||path.relative(path.parse(change.root).root,change.root)!==''))throw conflict(change.path)
+  const actual=change.root??root
+  if(!actual)throw conflict(change.path)
+  return actual
+}
+export async function planRollback(root: string|null, operations: RollbackOperation[]): Promise<RollbackChange[]> {
+  if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+op.before.length+op.after.length,0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
+  const groups=new Map<string,{actual:string;operations:RollbackOperation[]}>()
+  for(const op of operations){
+    const actual=checkedRoot(root,op),identity=key(actual)
+    const group=groups.get(identity)??{actual,operations:[]}
+    group.operations.push(op);groups.set(identity,group)
+  }
+  const combined:RollbackChange[]=[]
+  for(const {actual,operations:group} of groups.values()){
+    const changes=await planRootRollback(actual,group)
+    combined.push(...changes.map(change=>group[0].root?{...change,root:actual}:change))
+  }
+  if(Buffer.byteLength(JSON.stringify(combined))>maxBytes||combined.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0),0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
+  return combined
+}
+async function planRootRollback(root: string, operations: RollbackOperation[]): Promise<RollbackChange[]> {
   if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+op.before.length+op.after.length,0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   const roots: string[] = []
   for (const op of operations) {
@@ -218,10 +243,9 @@ async function publishAbsent(root: string, relative: string, desired: Snapshot) 
  * Only this user-authorized redo may displace newer workspace entries. */
 export async function planRedo(session: RollbackSession): Promise<RollbackChange[]> {
   if(session.state!=='preview'||session.inflight!==null)throw new WorkspaceAccessError('The revert preview is not ready.')
-  if(!session.root)return []
   const changes: RollbackChange[]=[]
   for(const change of session.changes) {
-    const redoSource=await captureSnapshot(session.root,change.path)
+    const redoSource=await captureSnapshot(checkedRoot(session.root,change),change.path)
     changes.push({...change,redoPrepared:true,...(!sameSnapshot(redoSource,change.reverted)?{redoSource}:{})})
   }
   if(Buffer.byteLength(JSON.stringify(changes))>maxBytes || changes.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0)+(c.redoSource?.length??0),0)>maxEntries)
@@ -231,7 +255,7 @@ export async function planRedo(session: RollbackSession): Promise<RollbackChange
 
 export async function verifyRollback(root: string, changes: RollbackChange[], reverted: boolean) {
   for (const change of changes) {
-    if (!sameSnapshot(await captureSnapshot(root,change.path),reverted?change.reverted:change.redoTarget??change.original)) throw conflict(change.path)
+    if (!sameSnapshot(await captureSnapshot(checkedRoot(root,change),change.path),reverted?change.reverted:change.redoTarget??change.original)) throw conflict(change.path)
   }
 }
 
@@ -318,25 +342,26 @@ async function applyChange(root: string, change: RollbackChange, current: Snapsh
  * accepts only a known original/reverted state, or a journaled absent midpoint. */
 export async function executeRollback(session: RollbackSession, redo: boolean, recover: boolean,
   mark: (state: RollbackSession['state'], inflight: string|null)=>Promise<void>, recycle:(path:string)=>Promise<void>, allowAbsent=false) {
-  const root=session.root
-  if(!root) { await mark(redo?'redoing':'preview',null);return }
+  if(!session.changes.length) { await mark(redo?'redoing':'preview',null);return }
   const ordered=redo?[...session.changes].reverse():session.changes
   const planned: {change:RollbackChange;current:Snapshot;desired:Snapshot}[]=[]
   for(const change of ordered) {
+    const root=checkedRoot(session.root,change)
     const current=await captureSnapshot(root,change.path)
     const from=redo?(change.redoSource??change.reverted):change.original
     // Automatic recovery of interrupted undo restores actual pre-undo bytes.
     // Explicit redo (including restart midway through a journaled redo) uses
     // this chat's historical after snapshot instead.
     const desired=redo?((!recover||change.redoPrepared)?change.redoTarget??change.original:change.original):change.reverted
-    const journaledMidpoint=redo&&(session.state==='redoing'||session.state==='undoing')&&session.inflight===change.path&&!current.length
-    if(!sameSnapshot(current,from) && !(recover && (sameSnapshot(current,desired) || journaledMidpoint || (allowAbsent && (sameContent(current,from)||sameContent(current,desired)||(!current.length && session.inflight===change.path)))))) throw conflict(change.path)
+    const journaledMidpoint=redo&&(session.state==='redoing'||session.state==='undoing')&&session.inflight===rollbackDisplayPath(change)&&!current.length
+    if(!sameSnapshot(current,from) && !(recover && (sameSnapshot(current,desired) || journaledMidpoint || (allowAbsent && (sameContent(current,from)||sameContent(current,desired)||(!current.length && session.inflight===rollbackDisplayPath(change))))))) throw conflict(change.path)
     planned.push({change,current,desired})
   }
   const state=redo?'redoing':'undoing'
   for(const {change,current,desired} of planned) {
     if(sameSnapshot(current,desired)) continue
-    await mark(state,change.path)
+    const root=checkedRoot(session.root,change)
+    await mark(state,rollbackDisplayPath(change))
     await applyChange(root,change,current,desired,recycle,redo?(change.redoSource!==undefined&&!sameSnapshot(change.redoSource,change.reverted)):!!change.undoDisplace)
     if(!sameSnapshot(await captureSnapshot(root,change.path),desired)) throw conflict(change.path)
     await mark(state,null)

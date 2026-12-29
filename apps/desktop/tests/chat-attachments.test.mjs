@@ -198,3 +198,41 @@ test('queued and steered sends save only their referenced draft images',async()=
     assert.deepEqual((await store.readAttachment(id,steer.path)).bytes,gif)
   }finally{await store.close();await rm(home,{recursive:true,force:true})}
 })
+
+test('Revert hides suffix-only attachments, preserves shared/history images, restores on redo and hides discarded replacement assets',async()=>{
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-attachments-revert-'))
+  const id=randomUUID()
+  let store=new ChatStore(home)
+  try{
+    const old=await store.attachImage(id,{name:'old.png',bytes:png})
+    const latest=await store.attachImage(id,{name:'latest.gif',bytes:gif})
+    const bind=alias=>chooseMention({text:'@x',mentions:[]},0,2,alias).draft
+    const first=bind(old.path)
+    await store.begin(create(id,'first',messageWithFilePaths(first).trim(),first))
+    await store.checkpoint('first','First response','',1,null,{id:'first',type:'completed'})
+    const second=bind(latest.path)
+    await store.begin(create(id,'second',messageWithFilePaths(second).trim(),second))
+    await store.checkpoint('second','Second response','',1,null,{id:'second',type:'completed'})
+    const shared=bind(old.path)
+    await store.begin(create(id,'third',messageWithFilePaths(shared).trim(),shared))
+    await store.checkpoint('third','Third response','',1,null,{id:'third',type:'completed'})
+    assert.deepEqual((await store.listAttachments(id)).map(a=>a.path).sort(),[latest.path,old.path].sort())
+    const preview={id:'attachment-revert',threadId:id,turnId:'second',tailId:'third',projectId:'chats',root:null,changes:[],state:'undoing',inflight:null,ownerPid:process.pid,draft:second}
+    await store.createRollback(preview)
+    await store.markRollback(preview.id,'preview',null)
+    assert.deepEqual(await store.listAttachments(id),[old])
+    assert.deepEqual((await store.readAttachment(id,old.path)).bytes,png)
+    await assert.rejects(store.readAttachment(id,latest.path),/active conversation/)
+    assert.match(await store.attachmentPreview(id,latest.path),/^data:image\/gif;base64,/)
+    await store.validateAttachment(id,latest.path) // editable original mention remains available
+    await store.close();store=new ChatStore(home)
+    assert.deepEqual(await store.listAttachments(id),[old],'Preview survives app restart')
+    await store.clearRollback(preview.id)
+    assert.deepEqual((await store.listAttachments(id)).map(a=>a.path).sort(),[latest.path,old.path].sort())
+    assert.deepEqual((await store.readAttachment(id,latest.path)).bytes,gif)
+    await store.createRollback(preview);await store.markRollback(preview.id,'preview',null)
+    await store.begin({...create(id,'replacement','No image',{text:'No image',mentions:[]}),replace:{turnId:'second',expectedTailId:'third',revertId:preview.id}})
+    assert.deepEqual(await store.listAttachments(id),[old])
+    await assert.rejects(store.attachmentPreview(id,latest.path),/not in the conversation/)
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
+})

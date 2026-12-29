@@ -248,7 +248,7 @@ export function EditorWorkspace({
   const chatWidth = layout.editorChatWidth
   const [confirmReload, setConfirmReload] = useState<{ projectId: string; relative: string }>()
   const workspaceLayout = useRef<HTMLDivElement>(null)
-  const [renameLock, setRenameLock] = useState<{ projectId: string; paths: ReadonlySet<string>; descendants: boolean }>()
+  const [renameLock, setRenameLock] = useState<{ projectId: string; paths: ReadonlySet<string>; descendants: boolean; targets?: {projectId:string;paths:string[]}[] }>()
   const renameLockRef = useRef(renameLock)
   const selectedFile = enabled && project ? projectTabs.find(tab => tab.projectId === project.id)?.active : null
   const editorModels = useWorkspaceEditorModels(projectTabs, selectedFile && project ? documentKey(project.id, selectedFile) : undefined)
@@ -585,13 +585,14 @@ export function EditorWorkspace({
       if(aiMutationLock.current?.id!==id)return
       const lock=aiMutationLock.current.lock
       aiMutationLock.current=undefined
-      if(renameLockRef.current===lock){renameLockRef.current=undefined;setRenameLock(undefined);checkMissingFiles.current(lock.projectId)}
+      if(renameLockRef.current===lock){renameLockRef.current=undefined;setRenameLock(undefined);for(const target of lock.targets??[lock])checkMissingFiles.current(target.projectId)}
     }
     const guard=bridge.onMutationGuard(request=>{
-      if(renameLockRef.current||aiDraftGuard.current(request.projectId,request.paths,request.folder))return false
-      const lock={projectId:request.projectId,paths:new Set(request.paths),descendants:request.folder}
+      const targets=request.targets??[{projectId:request.projectId,paths:request.paths}]
+      if(renameLockRef.current||targets.some(target=>aiDraftGuard.current(target.projectId,target.paths.includes('')?undefined:target.paths,request.folder)))return false
+      const lock={projectId:request.projectId,paths:new Set(request.paths),descendants:request.folder,targets}
       aiMutationLock.current={id:request.id,lock};renameLockRef.current=lock;setRenameLock(lock)
-      if(request.batch)explorerBatch.current.beginExplorerBatch(request.id,request.projectId,request.paths)
+      if(request.batch)for(const target of targets)explorerBatch.current.beginExplorerBatch(request.id,target.projectId,target.paths)
       return true
     })
     const release=bridge.onMutationGuardRelease(unlock)
@@ -626,8 +627,9 @@ export function EditorWorkspace({
 
   function fileLocked(relative: string, lock = renameLock) {
     const canonical=(value:string)=>navigator.userAgent.includes('Windows')?value.toLowerCase():value
-    return lock?.projectId === openProjectId && lock &&
-      [...lock.paths].some(path => canonical(relative) === canonical(path) || (lock.descendants && canonical(relative).startsWith(canonical(path) + '/')))
+    if(!lock)return false
+    const paths=lock.targets?lock.targets.find(target=>target.projectId===openProjectId)?.paths:lock.projectId===openProjectId?[...lock.paths]:undefined
+    return paths?.some(path => !path||canonical(relative) === canonical(path) || (lock.descendants && canonical(relative).startsWith(canonical(path) + '/')))??false
   }
   const [searchJump, setSearchJump] = useState<{ projectId: string; match: ProjectSearchMatch }>()
   const [searchEditor, setSearchEditor] = useState<{ projectId: string | null; path: string; editor: Monaco.IStandaloneCodeEditor }>()
@@ -809,7 +811,7 @@ export function EditorWorkspace({
     }] : []),
   ]
   const reconcileMissingFiles = useOpenFileReconciliation(diffProjectId, probeEntries,
-    id => renameLockRef.current?.projectId === id,
+    id => renameLockRef.current?.projectId === id || !!renameLockRef.current?.targets?.some(target=>target.projectId===id),
     (id, missing) => {
       // A draft may have appeared during the metadata probe. Never remove its
       // source tab or preview; the save conflict remains visible to the user.
@@ -893,7 +895,7 @@ export function EditorWorkspace({
           ]} />
         <div key={openProjectId} ref={sidebar} id={sidebarId} className={styles.navigation} hidden={!section}>
           <SidebarTab active={section === 'explorer'}>
-            <ExplorerFileActions key={project?.id} projectId={root?.ok ? project?.id : undefined} projectName={project?.name}
+            <ExplorerFileActions key={project?.id} projectId={root?.ok ? project?.id : undefined} projectName={project?.name} projectRoot={project?.rootPath}
               gitStatus={gitLabels}
               expandFolder={expandFolder} onOpen={selectFile} onSelect={selection.select} onClearSelection={selection.clear} selectedNodes={selection.selectedNodes} selectionCleared={selection.selectionCleared}
               onTreeKeyDown={selection.onKeyDown}
@@ -1117,14 +1119,25 @@ export function EditorWorkspace({
           })}
           {retainedPreviews.map(({ key, value }) => {
             const selected = key === activePreviewKey
-            return <div key={key} className={styles.warmDiffPane} hidden={!selected} data-warm-preview={key}>
+            const tracksExplorer = selected && value.kind !== 'markdown' && !covered
+            return <div key={key} className={styles.warmDiffPane} hidden={!selected} data-warm-preview={key}
+              onFocusCapture={event => {
+                if (tracksExplorer && (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))) {
+                  highlightTabFile(value.path)
+                }
+              }} onBlurCapture={event => {
+                if (tracksExplorer && (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))) {
+                  pendingTabReveal.current = undefined
+                  setTabHighlight(undefined)
+                }
+              }}>
               {value.kind === 'markdown' ? <DiagramTabHost.Provider value={diagramHost}><WorkspaceFilePreview text={value.text ?? ''} projectId={value.projectId} source={value.source}
                 active={selected} scrollState={markdownStateFor(key)} onOpenPath={openMarkdownPath} anchor={anchors[key]?.anchor} anchorRequest={anchors[key]?.request} onCacheBytes={bytes => { const total=64 * 1024 + (value.text?.length ?? 0) * 16 + bytes; setPreviewWeights(previous => previous[key] === total ? previous : { ...previous, [key]: total }) }} /></DiagramTabHost.Provider>
                 : value.kind === 'svg' ? <WorkspaceAssetPreview kind="svg" projectId={value.projectId} source={value.source} path={value.path}
-                    sourceText={value.text} active={selected} viewState={assetStateFor(key)} onSelect={previews.page}
+                    sourceText={value.text} active={selected} viewState={assetStateFor(key)} onSelect={path => { previews.page(path); if (tracksExplorer) highlightTabFile(path) }}
                     onCacheBytes={bytes => setPreviewWeights(previous => previous[key] === bytes ? previous : { ...previous, [key]: bytes })} />
                 : <WorkspaceAssetPreview kind="raster" projectId={value.projectId} source={value.source} path={value.path}
-                    image={value.image} active={selected} viewState={assetStateFor(key)} onSelect={path => setRasterPage(value.source, path)}
+                    image={value.image} active={selected} viewState={assetStateFor(key)} onSelect={path => { setRasterPage(value.source, path); if (tracksExplorer) highlightTabFile(path) }}
                     onCacheBytes={bytes => setPreviewWeights(previous => previous[key] === bytes ? previous : { ...previous, [key]: bytes })} />}
             </div>
           })}

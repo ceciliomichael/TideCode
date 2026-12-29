@@ -1,4 +1,4 @@
-import type { AiResult } from './ai'
+import type { AiResult, ServiceTier } from './ai'
 import type { ComposerDraft } from './composerMentions'
 import type { CodeModeExample } from './codeModePrompt'
 
@@ -17,12 +17,13 @@ export interface StoredChatMessage {
 export interface FollowUpEntry {
   id: string; threadId: string; runId: string; projectId: string
   text: string; draft: ComposerDraft; behavior: 'queue' | 'steer'
-  profileId: string; model: string; effort?: string; approvalMode: import('./ai').ApprovalMode
+  profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; approvalMode: import('./ai').ApprovalMode
 }
 export interface ChatStartRequest {
   id: string; threadId: string; projectId: string; title: string; profileId: string; model: string; effort?: string; text: string
   draft?: ComposerDraft
   approvalMode?: import('./ai').ApprovalMode
+  serviceTier?: ServiceTier
   followUpId?: string
   /** Original thread provider, supplied only after explicit transfer confirmation. */
   switchFromProfileId?: string

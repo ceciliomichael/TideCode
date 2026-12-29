@@ -108,17 +108,18 @@ export function useMessageEdit(active: Conversation | undefined, editor: boolean
     setSessions(previous=>{const current=previous.get(active.id);if(!current)return previous;const changed=new Map(previous);changed.set(active.id,{...current,...change});return changed})
   }
   async function dismiss(){
-    if(submitting.current)return
+    if(submitting.current)return false
     const current=active?latest.current.get(active.id):undefined
-    if(!current)return
-    if(!current.preview){epoch.current++;setSession(current.threadId,null);return}
+    if(!current)return true
+    if(!current.preview){epoch.current++;setSession(current.threadId,null);return true}
     const ticket=++epoch.current;submitting.current=true;patch({busy:true});setError(undefined)
     try{
       const result=await bridge?.redoRevert?.(current.preview.id)
-      if(!result?.ok){setError(result&&!result.ok?result.message:'Could not restore the original workspace.');void refreshRecovery();if(ticket===epoch.current)patch({busy:false});return}
+      if(!result?.ok){setError(result&&!result.ok?result.message:'Could not restore the original workspace.');void refreshRecovery();if(ticket===epoch.current)patch({busy:false});return false}
       if(ticket===epoch.current)setSession(current.threadId,null)
       void refreshRecovery()
-    }catch{setError('Could not restore the original workspace.');void refreshRecovery();if(ticket===epoch.current)patch({busy:false})}
+      return true
+    }catch{setError('Could not restore the original workspace.');void refreshRecovery();if(ticket===epoch.current)patch({busy:false});return false}
     finally{if(ticket===epoch.current)submitting.current=false}
   }
   async function confirm(replace: (text: string, draft: ComposerDraft, guard: { turnId: string; expectedTailId: string; revertId?:string }) => Promise<boolean>) {

@@ -80,7 +80,7 @@ const { getQuickJS } = require(workerData.modulePath);
   const dataHandle = vm.newString(workerData.dataJson);
   vm.setProp(vm.global, '__tidecodeDataJson', dataHandle);
   dataHandle.dispose();
-  const setup = vm.evalCode('globalThis.data = Object.freeze(JSON.parse(__tidecodeDataJson)); delete globalThis.__tidecodeDataJson; globalThis.tools = Object.freeze(Object.fromEntries(["read","dir","search","edit","write","delete"].map(name => [name, async (args = {}, options) => JSON.parse(await __tidecodeInvoke(name, JSON.stringify({args,options})))])));');
+  const setup = vm.evalCode('globalThis.data = Object.freeze(JSON.parse(__tidecodeDataJson)); delete globalThis.__tidecodeDataJson; globalThis.tools = Object.freeze(Object.fromEntries(["read","dir","search","edit","write","delete","terminal","monitor","terminate"].map(name => [name, async (args = {}, options) => JSON.parse(await __tidecodeInvoke(name, JSON.stringify({args,options})))])));');
   if (setup.error) { setup.error.dispose(); finish({kind:'error',message:'Runtime initialization failed.'}); return; }
   setup.value.dispose();
   // The function's source is provided as data exclusively to the guest engine.
@@ -225,8 +225,8 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
           typeof message.json !== 'string' || Buffer.byteLength(message.json) > invocationLimit(message.name) || ++calls > 24) {
         error('Invalid tool invocation.'); return
       }
-      if (!['read','dir','search','edit','write','delete'].includes(message.name)) { reply(message.id, {status:'error',message:'Use the provided built-in function contracts; use tools.edit for partial edits.'}); return }
-      const readOnly = message.name === 'read' || message.name === 'dir' || message.name === 'search'
+      if (!['read','dir','search','edit','write','delete','terminal','monitor','terminate'].includes(message.name)) { reply(message.id, {status:'error',message:'Use the provided built-in function contracts; use tools.edit for partial edits.'}); return }
+      const readOnly = message.name === 'read' || message.name === 'dir' || message.name === 'search' || message.name === 'monitor'
       // Mutations are bounded by the 24-call cap and serialized by the
       // workspace registry. The four-operation read concurrency cap remains.
       if (readOnly && concurrentReads >= 4) { reply(message.id, { status: 'error', message: 'Too many concurrent reads.' }); return }

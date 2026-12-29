@@ -1,3 +1,4 @@
+import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.ts'
 import { randomUUID } from 'node:crypto'
 import { normalizeDiscoveryQuery, rankDiscovery } from './discovery.ts'
 import { DeferredOperation } from './approval.ts'
@@ -5,14 +6,16 @@ import { prepareMutation, type PreparedMutation } from './mutations.ts'
 import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../../src/shared/ai.ts'
 import path from 'node:path'
 import { opendir } from 'node:fs/promises'
-import { inspectProjectTarget, parseProjectReference, readProjectDirectory, readProjectBytes, normalizeProjectLineEndings, WorkspaceAccessError, workspaceErrorMessage } from '../../projects/projectFilesystem.ts'
+import { inspectProjectTarget, parseProjectReference, readProjectDirectory, readProjectBytes, normalizeProjectLineEndings, sameEntry, WorkspaceAccessError, workspaceErrorMessage } from '../../projects/projectFilesystem.ts'
 import { readProjectDocument } from '../../projects/projectDocuments.ts'
 import { searchProject } from '../../projects/projectSearch.ts'
 import { createProjectRegexScanner } from '../../projects/projectRegexWorker.ts'
 import { excludedSearchDirectory } from '../../projects/searchExclusions.ts'
 
+import { projectReference, location, absoluteToolPath, protectedMutationPath, protectControlRead, publicPath } from './locations.ts'
+export { projectReference } from './locations.ts'
 import { ImageRead, visionMediaType, maxImageBytes } from './imageRead.ts'
-import { readContracts, mutationContracts } from '../../../src/shared/workspaceFunctions.ts'
+import { readContracts, mutationContracts, terminalContracts } from '../../../src/shared/workspaceFunctions.ts'
 
 export interface WorkspaceMutationPolicy {
   mode: ApprovalMode
@@ -55,27 +58,6 @@ function bool(value: unknown) {
   if (typeof value !== 'boolean') fail('Expected a boolean.')
   return value as boolean
 }
-export function projectReference(root: string, value: unknown) {
-  const raw = string(value, 'path')
-  // Reject traversal before any normalization (including absolute aliases).
-  if (raw.split(/[\\/]/).includes('..')) fail('Path traversal is not allowed.')
-  // Windows device namespaces are not normal project paths.
-  if (/^[\\/]{2}[?.][\\/]/.test(raw)) fail('Special device paths are not allowed.')
-  const relative = path.isAbsolute(raw) ? path.relative(root, raw) : raw
-  if (path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) fail('Path is outside the selected project.')
-  // Accept harmless spelling variations: ".", "./", ".\", "./src", "src/",
-  // interior current-directory markers and repeated separators. Keep the
-  // shared segment validator authoritative for all real path components.
-  if (/^[\\/]/.test(relative)) fail('Invalid workspace location.')
-  let normalized = relative.split(/[\\/]/).filter(segment => segment !== '' && segment !== '.').join('/')
-  // A virtual workspace alias has the same canonical identity as a relative
-  // path; absolute paths still refer to their actual filesystem location.
-  if (!path.isAbsolute(raw) && /^@workspace(?:\/|$)/i.test(normalized)) {
-    normalized = normalized.slice('@workspace'.length).replace(/^\//,'')
-  }
-  parseProjectReference(normalized)
-  return normalized
-}
 function cursor(value: unknown, key: string) {
   if (value === undefined) return undefined
   try {
@@ -96,7 +78,7 @@ function boundedRows<T>(rows: T[], limit: number, budget = 12_000) {
   return result
 }
 
-async function read(root: string, args: Record<string, unknown>, signal: AbortSignal) {
+async function read(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
   fields(args, ['path', 'startLine', 'lineCount'])
   const relative = projectReference(root, args.path)
   const parts = parseProjectReference(relative)
@@ -110,7 +92,7 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
     const parent = await inspectProjectTarget(root, parts.slice(0, -1))
     if (!parent.info.isDirectory()) fail('The destination parent is not a directory.')
     signal.throwIfAborted()
-    return { kind: 'missing' as const, status: 'error', code: 'NOT_FOUND', path: relative, message: 'The target does not exist in its existing parent directory.' }
+    return { kind: 'missing' as const, status: 'error', code: 'NOT_FOUND', path: publicPath(root,relative,external), message: 'The target does not exist in its existing parent directory.' }
   }
   signal.throwIfAborted()
   if (info.isDirectory()) fail('This path is a directory. Use tools.dir to list its contents.')
@@ -119,7 +101,7 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
     if(args.startLine!==undefined||args.lineCount!==undefined)fail('Image reads require only path, not line ranges.')
     const {bytes}=await readProjectBytes(root,relative,maxImageBytes)
     signal.throwIfAborted()
-    return new ImageRead(relative,bytes,mediaType)
+    return new ImageRead(publicPath(root,relative,external),bytes,mediaType)
   }
   const startLine = integer(args.startLine, 1, 2_000_000)
   const lineCount = integer(args.lineCount, 80, 500)
@@ -136,19 +118,19 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
   }
   if (!output.length) fail('The selected line is too long; use Search to locate a shorter snippet.')
   const endLine = startLine + output.length - 1
-  return { kind: 'file' as const, path: relative, text: output.join('\n'), startLine, endLine, totalLines: lines.length, revision: document.version, limited: startLine > 1 || endLine < lines.length }
+  return { kind: 'file' as const, path: publicPath(root,relative,external), text: output.join('\n'), startLine, endLine, totalLines: lines.length, revision: document.version, limited: startLine > 1 || endLine < lines.length }
 }
 
-async function listDirectory(root: string, args: Record<string, unknown>, signal: AbortSignal) {
+async function listDirectory(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
   fields(args, ['path', 'limit', 'cursor'])
   const relative = projectReference(root, args.path)
   const limit = integer(args.limit, 100, 256)
-  const key = 'directory:' + relative
+  const key = 'directory:' + absoluteToolPath(root,relative)
   const page = await readProjectDirectory(root, relative, cursor(args.cursor, key))
   signal.throwIfAborted()
   // Bound both count and bytes, retaining the opaque continuation cursor.
   const entries = boundedRows(page.entries, limit)
-  return { kind: 'directory' as const, path: relative, entries, nextCursor: page.limited || entries.length < page.entries.length ? nextCursor(key, entries.at(-1)) : null }
+  return { kind: 'directory' as const, path: publicPath(root,relative,external), entries, nextCursor: page.limited || entries.length < page.entries.length ? nextCursor(key, entries.at(-1)) : null }
 }
 
 async function findNames(root: string, relative: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, signal: AbortSignal) {
@@ -213,8 +195,8 @@ async function search(root: string, args: Record<string, unknown>, signal: Abort
 }
 
 export type CodeModeDispatch = (name: string, args: unknown, signal: AbortSignal, options?: unknown) => Promise<unknown>
-export function createWorkspaceRegistry(rootForProject: () => Promise<string>, onReceipt?: (receipt: WorkspaceToolReceipt) => Promise<void>, policy?:WorkspaceMutationPolicy, discoveryBytes=8192, readAttachment?:ReadAttachment): {dispatch:CodeModeDispatch} {
-  const contracts=policy?[...readContracts,...mutationContracts]:[...readContracts]
+export function createWorkspaceRegistry(rootForProject: () => Promise<string|null>, onReceipt?: (receipt: WorkspaceToolReceipt) => Promise<void>, policy?:WorkspaceMutationPolicy, discoveryBytes=8192, readAttachment?:ReadAttachment, terminal?:{manager:AiTerminalProcesses;scope:TerminalScope}): {dispatch:CodeModeDispatch} {
+  const contracts=policy?[...readContracts,...mutationContracts,...(terminal?terminalContracts:[])]:[...readContracts]
   // Independent mutations submitted together are queued, not rejected.
   // Publication stays serial; overlapping targets remain a conflict.
   let mutationTail: Promise<void> = Promise.resolve()
@@ -241,7 +223,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string>, o
         const available = rankDiscovery(contracts, query, category)
         if (!Number.isInteger(after) || after < 0 || after > available.length) fail('Invalid cursor.')
         const usage = 'Use the returned parameters and result. Pass example.code as exec.code and example.data as exec.data if present.'
-        const categories = ['workspace']
+        const categories = terminal?['workspace','terminal']:['workspace']
         const page: typeof available = []
         // Include the full callable contract, never truncate individual schemas.
         // Bound the serialized page including its cursor and instructions.
@@ -258,6 +240,69 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string>, o
         if(available.length>after&&!page.length)return {status:'error',code:'DISCOVERY_BUDGET',message:'A complete matching tool contract exceeds the discovery page budget. Use a larger context window.'}
         const result=makeResult(page)
         await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Listed tools'+(query?' · '+query.slice(0,100):''),entries:result.tools.map(({name,parameters})=>({name,parameters})),limited:!!result.nextCursor})
+        return result
+      }
+      if(name==='terminal'||name==='monitor'||name==='terminate'){
+        if(!terminal||!policy)fail('AI terminal is unavailable in this environment.')
+        const {manager,scope}=terminal!
+        const wait=(value:unknown,fallback:number)=>{
+          if(value===undefined)return fallback
+          if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>5000)fail('waitMs must be between 0 and 5000.')
+          return value as number
+        }
+        if(name==='terminal'){
+          fields(args,['command','cwd','waitMs'])
+          const command=string(args.command,'command',4096)
+          if(!command.trim()||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(command))fail('Invalid command text.')
+          const waitMs=wait(args.waitMs,1000)
+          const review=policy!.mode==='Manual'||requiresApproval
+          if(deferred||reviewPreparing||(review&&mutationCount>0))return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending mutation or approval first.'}
+          mutationCount++
+          if(review)reviewPreparing=true
+          try{
+            const workspace=await rootForProject()
+            const {root,relative}=location(workspace,args.cwd??'@workspace',true)
+            if(attachmentPath(args.cwd)||/^@attachments(?:\/|$)/i.test(relative))fail('Terminal cwd cannot be a chat attachment.')
+            const inspected=await inspectProjectTarget(root,parseProjectReference(relative))
+            if(!inspected.info.isDirectory())fail('Terminal cwd must be a directory.')
+            signal.throwIfAborted()
+            const preview:MutationPreview={id:randomUUID(),kind:'command',path:inspected.target,summary:'Run terminal command',command,files:[],diffs:[]}
+            const run=async(runSignal:AbortSignal)=>{
+              try{
+                if(review&&!await policy!.ask(preview,runSignal)){
+                  await onReceipt?.({id:preview.id,kind:'denied',label:'Terminal command denied',message:'Not run: '+command})
+                  return {status:'denied'}
+                }
+                const currentRoot=await rootForProject()
+                if(currentRoot!==workspace)fail('Project location changed.')
+                const current=await inspectProjectTarget(root,parseProjectReference(relative))
+                if(!sameEntry(inspected.info,current.info)||!current.info.isDirectory())fail('Terminal working directory changed.')
+                runSignal.throwIfAborted()
+                const result=await manager.start(scope,command,current.target,waitMs,runSignal)
+                try{await onReceipt?.({id:preview.id,kind:'terminal',label:(result.status==='failed'?'Terminal failed: ':'Ran ')+command.split(/\s+/).slice(0,4).join(' ').slice(0,100),command,process:result})}
+                catch(error){await manager.terminate(scope,result.id,result.nextCursor);throw error}
+                return result
+              }catch(error){
+                runSignal.throwIfAborted()
+                const message=workspaceErrorMessage(error,'Terminal command could not be completed.')
+                await onReceipt?.({id:preview.id,kind:'error',label:'Terminal failed',message})
+                return {status:'error',message}
+              }finally{if(review)deferred=false}
+            }
+            if(review){
+              deferred=true
+              return new DeferredOperation(preview,run)
+            }
+            return await run(signal)
+          }finally{
+            if(--mutationCount===0)pendingTargets.clear()
+            if(review)reviewPreparing=false
+          }
+        }
+        fields(args,name==='monitor'?['id','cursor','waitMs']:['id','cursor'])
+        const id=string(args.id,'process ID',128),position=args.cursor===undefined?undefined:string(args.cursor,'cursor',512)
+        const result=name==='monitor'?await manager.monitor(scope,id,position,wait(args.waitMs,2000),signal):await manager.terminate(scope,id,position)
+        await onReceipt?.({id:randomUUID(),kind:'terminal',label:name==='monitor'?'Monitored terminal':'Stopped terminal',process:result})
         return result
       }
       if (name !== 'read' && name !== 'dir' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
@@ -282,24 +327,34 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string>, o
           await previous
           signal.throwIfAborted()
           if (deferred) return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending approval first.'}
-          const root=await rootForProject()
+          const workspace=await rootForProject()
           signal.throwIfAborted()
-          const relative=projectReference(root,args.path)
+          const {root,relative,display,external}=location(workspace,args.path,true)
+          protectedMutationPath(absoluteToolPath(root,relative),workspace)
           if(/^@attachments(?:\/|$)/i.test(relative))fail('Chat attachment paths are read-only.')
-          const key=process.platform==='win32'||process.platform==='darwin'?relative.toLowerCase():relative
+          const full=absoluteToolPath(root,relative).split(path.sep).join('/')
+          const key=process.platform==='win32'||process.platform==='darwin'?full.toLowerCase():full
           if ([...pendingTargets].some(target=>target===key || !target || !key || target.startsWith(key+'/') || key.startsWith(target+'/')))
             return {status:'error',code:'MUTATION_CONFLICT',message:'A concurrent mutation targets the same path or an enclosing folder. Inspect the updated target before retrying.'}
           pendingTargets.add(key)
-          const prepared=await prepareMutation(root,name,args.path===undefined?'':relative,args,signal,policy!.recycle)
+          const prepared=await prepareMutation(root,name,relative,args,signal,policy!.recycle)
+          prepared.workspaceRoot=workspace
+          prepared.relative=relative
+          if(external){
+            const preview=prepared.preview
+            prepared.preview={...preview,path:display,summary:preview.summary.replace(relative,display),
+              files:preview.files.map(file=>({...file,path:publicPath(root,file.path,true)})),
+              diffs:preview.diffs.map(diff=>({...diff,filename:publicPath(root,diff.filename,true)}))}
+          }
           signal.throwIfAborted()
-          if(prepared.beforeHash!==null&&prepared.beforeHash===prepared.afterHash)return {status:'unchanged',path:relative}
+          if(prepared.beforeHash!==null&&prepared.beforeHash===prepared.afterHash)return {status:'unchanged',path:display}
           if(review){
             deferred=true
             return new DeferredOperation(prepared.preview,async runSignal=>{
               try{
                 if(!await policy!.ask(prepared.preview,runSignal)){
                   await onReceipt?.({id:prepared.preview.id,kind:'denied',label:prepared.preview.summary,message:'Rejected by user. Not run.'})
-                  return {status:'denied',path:relative}
+                  return {status:'denied',path:display}
                 }
                 runSignal.throwIfAborted()
                 return await policy!.apply(prepared,runSignal)
@@ -324,7 +379,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string>, o
         let relative: string
         try {
           if(alias)relative=alias
-          else { const root=await rootForProject(); signal.throwIfAborted(); relative=projectReference(root,args.path??'') }
+          else { const root=await rootForProject(); signal.throwIfAborted(); relative=location(root,args.path??'',!!policy).display }
           deferred=true
         } finally {reviewPreparing=false}
         const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:relative||'.',summary:name==='read'?'Read '+(relative||'.'):name==='dir'?'List '+(relative||'.'):'Search '+String(args.query).slice(0,100),files:[],diffs:[]}
@@ -348,10 +403,13 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string>, o
         await onReceipt?.({id:randomUUID(),label:'Read '+alias,...result.metadata})
         return result
       }
-      const root = await rootForProject()
+      const workspace = await rootForProject()
       signal.throwIfAborted()
+      const {root,relative,external}=location(workspace,args.path??(name==='search'?'':undefined),!!policy)
+      protectControlRead(absoluteToolPath(root,relative))
+      const scopedArgs={...args,path:relative}
       if (name === 'read') {
-        const result = await read(root, args, signal)
+        const result = await read(root, scopedArgs, signal, external)
         if(result instanceof ImageRead) {
           await onReceipt?.({id:randomUUID(),label:'Read '+result.metadata.path,...result.metadata})
         } else if (result.kind === 'file' && typeof result.text === 'string') {
@@ -363,12 +421,13 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string>, o
         return result
       }
       if (name === 'dir') {
-        const result = await listDirectory(root, args, signal)
+        const result = await listDirectory(root, scopedArgs, signal, external)
         await onReceipt?.({ id: randomUUID(), label: 'Listed ' + (result.path || '.'), kind: 'list', path: result.path,
           entries: result.entries.map(entry => entry.name), limited: !!result.nextCursor })
         return result
       }
-      const result = await search(root, args, signal)
+      const result = await search(root, scopedArgs, signal)
+      if(external)result.matches=result.matches.map(match=>({...match,path:publicPath(root,match.path,true)}))
       await onReceipt?.({ id: randomUUID(), label: 'Searched ' + String(args.query).slice(0, 100), kind: 'search',
         summary: result.matches.length + ' matches' + (result.limited ? ' (limited)' : ''), matches: result.matches, limited: result.limited })
       return result

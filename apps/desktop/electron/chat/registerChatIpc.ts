@@ -4,7 +4,7 @@ import type { AiResult } from '../../src/shared/ai'
 import type { ChatStore } from './chatStore'
 import type { ChatThreadPatch } from '../../src/shared/chatHistory'
 const validId = (id: unknown): id is string => typeof id === 'string' && !!id.length && id.length <= 200
-export function registerChatIpc(rendererUrl: string, store: ChatStore) {
+export function registerChatIpc(rendererUrl: string, store: ChatStore, stopThread?: (id:string)=>Promise<void>) {
   const url = new URL(rendererUrl).href
   function handle<T>(name: string, action: (...args: unknown[]) => Promise<T>) {
     ipcMain.handle('tidecode:chat:' + name, async (event: IpcMainInvokeEvent,...args): Promise<AiResult<T>> => {
@@ -22,11 +22,15 @@ export function registerChatIpc(rendererUrl: string, store: ChatStore) {
   handle('project-example', id => { if (!validId(id)) throw new Error('Invalid project.'); return store.projectExample(id) })
   handle('read', id => { if (!validId(id)) throw new Error('Invalid thread.'); return store.read(id) })
   handle('branch', (id, turnId) => { if (!validId(id) || !validId(turnId)) throw new Error('Invalid branch.'); return store.branch(id,turnId) })
-  handle('update', (id, input) => {
+  handle('update', async (id, input) => {
     if (!validId(id) || !input || typeof input !== 'object' || Object.keys(input).length !== 1) throw new Error('Invalid thread update.')
     const patch = input as ChatThreadPatch
-    if ('title' in patch && typeof patch.title === 'string' && patch.title.trim() && patch.title.length <= 500 || 'pinned' in patch && typeof patch.pinned === 'boolean' || 'archived' in patch && typeof patch.archived === 'boolean') return store.update(id,patch)
+    if ('title' in patch && typeof patch.title === 'string' && patch.title.trim() && patch.title.length <= 500 || 'pinned' in patch && typeof patch.pinned === 'boolean' || 'archived' in patch && typeof patch.archived === 'boolean') {
+      const updated=await store.update(id,patch)
+      if('archived' in patch&&patch.archived)await stopThread?.(id)
+      return updated
+    }
     throw new Error('Invalid thread update.')
   })
-  handle('delete', id => { if (!validId(id)) throw new Error('Invalid thread.'); return store.deleteArchived(id) })
+  handle('delete', async id => { if (!validId(id)) throw new Error('Invalid thread.'); const result=await store.deleteArchived(id);await stopThread?.(id);return result })
 }

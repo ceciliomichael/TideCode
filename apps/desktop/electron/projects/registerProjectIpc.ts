@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import path from 'node:path'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import type { ProjectBatchEntry, ProjectBatchOutcome, ProjectDocumentFailure, ProjectSelection, WorkspaceResult } from '../../src/shared/projectWorkspace'
 import { canonicalProjectRoot, inspectProjectTarget, inspectProjectFiles, parseProjectReference, readProjectDirectory, readProjectText,
   WorkspaceAccessError, workspaceErrorMessage } from './projectFilesystem'
+import { explorerClipboardFormat, ownsExplorerClipboard, readWindowsClipboardFiles } from './nativeFileClipboard'
 import { createProjectStore, publicProject } from './projectStore'
 import { createWorkspaceStateStore } from './workspaceStateStore'
 import { createProjectWatch, watchReferences } from './projectWatch'
@@ -48,7 +49,7 @@ export function registerProjectIpc(rendererUrl: string) {
   const searchSnapshots = new WeakMap<WebContents, { id: unknown; request: string; snapshot: ProjectSearchSnapshot }>()
   const replacing = new WeakSet<WebContents>()
   const sources = new WeakMap<WebContents, Map<CaptureSlot, SourceSlot>>()
-  const batches = new WeakMap<WebContents, Map<'clipboard' | 'mutation', BatchSlot>>()
+  const batches = new WeakMap<WebContents, Map<CaptureSlot, BatchSlot>>()
   const observed = new WeakSet<WebContents>()
   const mentions = new WeakMap<WebContents, { request: string; controller: AbortController }>()
   const findMentionFiles = createMentionFileFinder()
@@ -91,9 +92,7 @@ export function registerProjectIpc(rendererUrl: string) {
       batches.delete(owner)
     }
     owner.once('destroyed', reset)
-    owner.on('did-start-navigation', details => {
-      if (details.isMainFrame && !details.isSameDocument) reset()
-    })
+    owner.on('did-navigate', reset)
     owner.on('render-process-gone', reset)
   }
 
@@ -286,7 +285,7 @@ export function registerProjectIpc(rendererUrl: string) {
     const parts = parseProjectReference(reference)
     const selected = await inspectProjectTarget(await store.rootFor(id), parts)
     trustedWindow(event)
-    clipboard.writeText(relative ? parts.join('/') || '.' : selected.target)
+    await clipboard.writeText(relative ? parts.join('/') || '.' : selected.target)
   })
 
   handle('create-entry', 'Could not create this entry.', async (_event, id, parent, name, folder) => {
@@ -350,7 +349,7 @@ export function registerProjectIpc(rendererUrl: string) {
   // supplied at execution time. Parent selections subsume their descendants.
   handle('capture-entries', 'Could not select these items.', async (event, id, input, slot) => {
     if (typeof id !== 'string' || !Array.isArray(input) || !input.length || input.length > 128 ||
-        (slot !== 'clipboard' && slot !== 'mutation')) throw new WorkspaceAccessError('Select up to 128 project items.')
+        (slot !== 'clipboard' && slot !== 'mutation' && slot !== 'drag')) throw new WorkspaceAccessError('Select up to 128 project items.')
     const canonical = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value
     const entries = new Map<string, ProjectBatchEntry>()
     for (const item of input) {
@@ -362,10 +361,11 @@ export function registerProjectIpc(rendererUrl: string) {
     }
     const selected = [...entries.values()].filter(item => ![...entries.values()].some(parent => parent.folder && canonical(item.path).startsWith(canonical(parent.path) + '/')))
     const owner = event.sender
-    const slots = batches.get(owner) ?? new Map<'clipboard' | 'mutation', BatchSlot>()
+    const slots = batches.get(owner) ?? new Map<CaptureSlot, BatchSlot>()
     batches.set(owner, slots)
     const pending: BatchSlot = { token: randomUUID(), projectId: id }
     slots.set(slot, pending)
+    if (slot === 'clipboard') await clipboard.write([new ClipboardItem({ [explorerClipboardFormat]: new Blob([pending.token]) })])
     // Invalidate the corresponding single-item ticket as well.
     sources.get(owner)?.delete(slot)
     const root = await store.rootFor(id)
@@ -379,7 +379,7 @@ export function registerProjectIpc(rendererUrl: string) {
     return { token: pending.token }
   })
 
-  function selectedBatch(event: IpcMainInvokeEvent, id: unknown, token: unknown, slot: 'clipboard' | 'mutation') {
+  function selectedBatch(event: IpcMainInvokeEvent, id: unknown, token: unknown, slot: CaptureSlot) {
     const selected = batches.get(event.sender)?.get(slot)
     if (!selected?.files || selected.projectId !== id || selected.token !== token) throw new WorkspaceAccessError('Select the items again.')
     return { selected, files: selected.files }
@@ -397,9 +397,49 @@ export function registerProjectIpc(rendererUrl: string) {
     finally { branches.forEach(branch => folderMutations.delete(branch)); transferring.delete(owner) }
   }
 
+  handle('paste-clipboard', 'Could not paste clipboard items.', async (event, id, directory, token) => {
+    if (typeof id !== 'string' || (token !== undefined && typeof token !== 'string')) throw new WorkspaceAccessError('Invalid clipboard selection.')
+    const parts = parseProjectReference(directory)
+    const items = await clipboard.read()
+    const selected = batches.get(event.sender)?.get('clipboard')
+    if (selected?.files && selected.projectId === id && selected.token === token && await ownsExplorerClipboard(items, selected.token)) {
+      return { kind: 'internal' as const }
+    }
+    if (process.platform !== 'win32') return { kind: 'empty' as const }
+    const paths = await readWindowsClipboardFiles(items)
+    if (!paths.length) return { kind: 'empty' as const }
+    trustedWindow(event)
+    const count = await withBatchLock(event, id, [parts.join('/')], root => importDroppedEntries(root, parts.join('/'), paths))
+    return { kind: 'imported' as const, count }
+  })
+
+  handle('start-native-drag', 'Could not start dragging these items.', async (event, id, token) => {
+    if (process.platform !== 'win32' || typeof id !== 'string') throw new WorkspaceAccessError('Native file dragging is currently supported on Windows.')
+    const { selected, files } = selectedBatch(event, id, token, 'drag')
+    const root = await store.rootFor(id)
+    const paths: string[] = []
+    for (const file of files) {
+      const key = documentKey(id, file.parts.join('/'))
+      if (folderBusy(key) || [...documentSaves.keys(), ...fileMutations].some(branch => within(key, branch) || within(branch, key))) {
+        throw new WorkspaceAccessError('Wait for the current file operations to finish.')
+      }
+      paths.push((await inspectCapturedEntry(root, file)).target)
+    }
+    trustedWindow(event)
+    if (batches.get(event.sender)?.get('drag') !== selected) throw new WorkspaceAccessError('The drag selection changed.')
+    const icon = await app.getFileIcon(paths[0], { size: 'small' }).catch(() => nativeImage.createFromBitmap(Buffer.alloc(16 * 16 * 4, 255), { width: 16, height: 16 }))
+    for (const file of files) await inspectCapturedEntry(root, file)
+    trustedWindow(event)
+    if (batches.get(event.sender)?.get('drag') !== selected) throw new WorkspaceAccessError('The drag selection changed.')
+    // Electron's Windows implementation advertises COPY|LINK, never MOVE.
+    event.sender.startDrag({ file: paths[0], files: paths, icon })
+  })
+
   handle('transfer-entries', 'The items could not be transferred.', async (event, id, token, directory, move) => {
     if (typeof id !== 'string' || typeof move !== 'boolean') throw new WorkspaceAccessError('Invalid file transfer.')
-    const { selected, files } = selectedBatch(event,id,token,'clipboard')
+    const slot = batches.get(event.sender)?.get('drag')?.token === token ? 'drag' : 'clipboard'
+    const { selected, files } = selectedBatch(event,id,token,slot)
+    if (slot === 'clipboard' && !await ownsExplorerClipboard(await clipboard.read(), selected.token)) throw new WorkspaceAccessError('The clipboard changed. Copy or cut the items again.')
     const parts = parseProjectReference(directory)
     const destinations = files.map(file => [...parts,file.parts.at(-1)!].join('/'))
     const sources = files.map(file => file.parts.join('/'))
@@ -422,7 +462,7 @@ export function registerProjectIpc(rendererUrl: string) {
         let resume: (()=>void)|undefined
         try {
           trustedWindow(event)
-          if (batches.get(event.sender)?.get('clipboard') !== selected) throw new WorkspaceAccessError('The clipboard changed.')
+          if (batches.get(event.sender)?.get(slot) !== selected) throw new WorkspaceAccessError('The selection changed.')
           const current=await inspectCapturedEntry(root,file)
           if (move) {
             const watcher=watches.get(event.sender)
@@ -441,7 +481,7 @@ export function registerProjectIpc(rendererUrl: string) {
       if (move && outcome.completed.length) {
         const completed=new Set(outcome.completed.map(item=>item.path))
         selected.files=files.filter(file=>!completed.has(file.parts.join('/')))
-        if (!selected.files.length) batches.get(event.sender)?.delete('clipboard')
+        if (!selected.files.length) batches.get(event.sender)?.delete(slot)
       }
       return outcome
     })
@@ -657,5 +697,5 @@ export function registerProjectIpc(rendererUrl: string) {
     rootFor: store.rootFor,
     isCurrentRenderer: owner => !owner.isDestroyed() && owner.mainFrame.url === appUrl,
   })
-  return { flushWorkspaceState: () => Promise.all([workspaceState.flush(), recycleUndo.dispose()]), closeTerminals: terminal.dispose, rootForProject: store.rootFor }
+  return { flushWorkspaceState: () => Promise.all([workspaceState.flush(), recycleUndo.dispose()]), closeTerminals: terminal.dispose, rootForProject: store.rootFor, listProjectRoots: store.list }
 }

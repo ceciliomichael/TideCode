@@ -35,6 +35,10 @@ const projects: ProjectWorkspaceBridge = {
     return () => { ipcRenderer.removeListener('tidecode:projects:changed', handle) }
   },
   captureEntries: (id, entries, slot) => ipcRenderer.invoke('tidecode:projects:capture-entries', id, entries, slot),
+  pasteClipboard: (id, directory, token) => ipcRenderer.invoke('tidecode:projects:paste-clipboard', id, directory, token),
+  nativeFileDragSupported: process.platform === 'win32',
+  startNativeDrag: (id, token) => ipcRenderer.invoke('tidecode:projects:start-native-drag', id, token),
+  getDroppedPaths: files => files.slice(0, 129).map(file => webUtils.getPathForFile(file)),
   transferEntries: (id, token, directory, move) => ipcRenderer.invoke('tidecode:projects:transfer-entries', id, token, directory, move),
   recycleEntries: (id, token) => ipcRenderer.invoke('tidecode:projects:recycle-entries', id, token),
   listUndoEntries: id => ipcRenderer.invoke('tidecode:projects:list-undo-entries',id),
@@ -76,6 +80,11 @@ const terminal: TerminalWorkspaceBridge = {
 }
 contextBridge.exposeInMainWorld('tidecodeTerminal', terminal)
 
+// One IPC listener regardless of how many historical terminal blocks are open.
+const terminalStatusListeners = new Set<(event:import('../src/shared/ai').TerminalStatusEvent)=>void>()
+const terminalStatusChanged = (_event:Electron.IpcRendererEvent, state:import('../src/shared/ai').TerminalStatusEvent) => {
+  for (const receive of terminalStatusListeners) receive(state)
+}
 const ai: import('../src/shared/ai').AiBridge = {
   state: () => ipcRenderer.invoke('tidecode:ai:state'),
   signIn: id => ipcRenderer.invoke('tidecode:ai:sign-in', id),
@@ -97,6 +106,16 @@ const ai: import('../src/shared/ai').AiBridge = {
   removeFollowUp: id => ipcRenderer.invoke('tidecode:ai:remove-follow-up',id),
   moveFollowUp: (id,beforeId) => ipcRenderer.invoke('tidecode:ai:move-follow-up',id,beforeId),
   cancel: (id, withdrawEmpty) => ipcRenderer.invoke('tidecode:ai:cancel', id, withdrawEmpty),
+  terminalStatus:(threadId,id)=>ipcRenderer.invoke('tidecode:ai:terminal-status',threadId,id),
+  onTerminalStatus:receive=>{
+    if(!terminalStatusListeners.size)ipcRenderer.on('tidecode:ai:terminal-status-changed',terminalStatusChanged)
+    terminalStatusListeners.add(receive)
+    return ()=>{
+      terminalStatusListeners.delete(receive)
+      if(!terminalStatusListeners.size)ipcRenderer.removeListener('tidecode:ai:terminal-status-changed',terminalStatusChanged)
+    }
+  },
+  terminateTerminal:(threadId,id)=>ipcRenderer.invoke('tidecode:ai:terminate-terminal',threadId,id),
   decideApproval: (runId,proposalId,decision) => ipcRenderer.invoke('tidecode:ai:decide-approval',runId,proposalId,decision),
   onMutationGuardRelease:receive=>{
     const handle=(_event:Electron.IpcRendererEvent,id:string)=>receive(id)

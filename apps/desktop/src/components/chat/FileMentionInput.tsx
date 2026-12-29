@@ -1,20 +1,21 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { Textarea } from '../ui/components/input/Input'
 import { createPortal } from 'react-dom'
-import { Folder, Image } from 'lucide-react'
+import { Folder } from 'lucide-react'
 import type { ProjectMentionEntry } from '../../shared/projectWorkspace'
 import type { ChatAttachment } from '../../shared/chatHistory'
 import { useMentionAnchor } from './useMentionAnchor'
-import { AttachmentHoverPreview } from './AttachmentHoverPreview'
+import { AttachmentHoverPreview, canPreviewMention } from './AttachmentHoverPreview'
 import { WorkspaceFileIcon } from '../layout/WorkspaceFileIcon'
-import { chooseMention, isAttachmentPath, mentionTrigger, nativeDraftEdit, type ComposerDraft } from '../../shared/composerMentions'
+import { chooseMention, insertBoundMentions, isAttachmentPath, mentionTrigger, nativeDraftEdit, type ComposerDraft } from '../../shared/composerMentions'
+import { endExplorerMentionDrag, readExplorerMentionDrag } from '../../shared/explorerDrag'
 import styles from './ChatComposer.module.css'
 import highlight from './MentionHighlights.module.css'
 
 type Props = {
   label?: string
   inline?: boolean
-  field: RefObject<HTMLTextAreaElement | null>; projectId?: string; threadId?: string; attachmentRevision?: number; draft: ComposerDraft
+  field: RefObject<HTMLTextAreaElement | null>; projectId?: string; threadId?: string; attachmentRevision?: string; draft: ComposerDraft
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void
   onOpenChange: (open: boolean) => void
   onChange: (next: ComposerDraft) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
@@ -33,7 +34,7 @@ export function FileMentionInput({ field, projectId, threadId, attachmentRevisio
   const [caret, setCaret] = useState(-1)
   const [dismissed, dismiss] = useState<string | null>(null)
   const [results, setResults] = useState<Results | null>(null)
-  const [attachments, setAttachments] = useState<{ threadId: string; revision?: number; entries: ChatAttachment[]; error?: string } | null>(null)
+  const [attachments, setAttachments] = useState<{ threadId: string; revision?: string; entries: ChatAttachment[]; error?: string } | null>(null)
   const [active, setActive] = useState(0)
   const [keyboardNavigation, setKeyboardNavigation] = useState(false)
   const targetCaret = useRef<number | null>(null)
@@ -117,13 +118,39 @@ export function FileMentionInput({ field, projectId, threadId, attachmentRevisio
     else if (selected.bottom > bounds.bottom) list.scrollTop += selected.bottom - bounds.bottom
   }, [visible, paths, index])
 
-  useLayoutEffect(() => { setHoveredImage(null) }, [draft.text, threadId])
+  useLayoutEffect(() => { setHoveredImage(null) }, [draft.text, threadId, projectId])
   function previewImage(event: PointerEvent<HTMLTextAreaElement>) {
-    if (!threadId || event.pointerType === 'touch' || !backdrop.current) return
-    const target = Array.from(backdrop.current.querySelectorAll<HTMLElement>('mark[data-attachment-path]')).find(mark =>
+    if (event.pointerType === 'touch' || !backdrop.current) return
+    const target = Array.from(backdrop.current.querySelectorAll<HTMLElement>('mark[data-image-path]')).find(mark =>
       Array.from(mark.getClientRects()).some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom))
-    const path = target?.dataset.attachmentPath
+    const path = target?.dataset.imagePath
     setHoveredImage(previous => previous?.target === target ? previous : target && path ? { target, path } : null)
+  }
+
+  function dragOver(event: DragEvent<HTMLTextAreaElement>) {
+    if (!readExplorerMentionDrag(event.dataTransfer, projectId, 'over')) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+  function dropMentions(event: DragEvent<HTMLTextAreaElement>) {
+    if (!readExplorerMentionDrag(event.dataTransfer, projectId, 'over')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const nativePaths = event.dataTransfer.files.length ? window.tidecodeProjects?.getDroppedPaths?.(Array.from(event.dataTransfer.files)) ?? [] : []
+    const entries = readExplorerMentionDrag(event.dataTransfer, projectId, 'drop', nativePaths)
+    endExplorerMentionDrag()
+    if (!entries?.length) return
+    const input = event.currentTarget
+    // Keep adjacent text and any already bound token intact. Inserting at the
+    // current native composer caret makes this the same as an attachment pick.
+    const next = insertBoundMentions(draft, input.selectionEnd, entries)
+    targetCaret.current = next.caret
+    dismiss(queryKey)
+    setActive(0)
+    setCaret(next.caret)
+    input.focus({ preventScroll: true })
+    onChange(next.draft)
   }
 
   function syncSelection() {
@@ -190,7 +217,7 @@ export function FileMentionInput({ field, projectId, threadId, attachmentRevisio
       {draft.mentions.map(item => {
         const before = plain(previous, item.start)
         previous = item.end
-        return <Fragment key={item.start}>{before}<mark className={highlight.mark} data-kind={item.kind} data-attachment-path={isAttachmentPath(item.path) ? item.path : undefined}>{item.label}</mark></Fragment>
+        return <Fragment key={item.start}>{before}<mark className={highlight.mark} data-kind={item.kind} data-attachment-path={isAttachmentPath(item.path) ? item.path : undefined} data-image-path={canPreviewMention(item.path, item.kind, threadId, projectId) ? item.path : undefined}>{item.label}</mark></Fragment>
       })}{plain(previous, draft.text.length)}{'\u200b'}
     </div>}
     <Textarea ref={field} className={styles.prompt} variant="ghost" rows={1} aria-label={label}
@@ -200,7 +227,7 @@ export function FileMentionInput({ field, projectId, threadId, attachmentRevisio
       aria-activedescendant={visible && paths?.length ? menuId + '-' + index : undefined}
       onFocus={() => { setFocused(true); syncSelection() }} onBlur={() => { setFocused(false); setActive(0); setKeyboardNavigation(false) }}
       onCompositionStart={() => setComposing(true)} onCompositionEnd={() => { setComposing(false); syncSelection() }}
-      onSelect={syncSelection} onKeyDown={keyboard} onPaste={onPaste}
+      onSelect={syncSelection} onKeyDown={keyboard} onPaste={onPaste} onDragOver={dragOver} onDrop={dropMentions}
       onPointerMove={previewImage} onPointerLeave={() => setHoveredImage(null)}
       onChange={event => {
         const { value, selectionStart } = event.currentTarget
@@ -210,7 +237,7 @@ export function FileMentionInput({ field, projectId, threadId, attachmentRevisio
         setCaret(selectionStart); setActive(0); setKeyboardNavigation(true); dismiss(null)
         onChange(nativeDraftEdit(draft, value, selectionStart))
       }} />
-    {threadId && hoveredImage && <AttachmentHoverPreview key={hoveredImage.path} threadId={threadId} path={hoveredImage.path} target={hoveredImage.target} />}
+    {hoveredImage && <AttachmentHoverPreview key={hoveredImage.path} threadId={threadId} projectId={projectId} path={hoveredImage.path} target={hoveredImage.target} />}
     {hasMarks && <span id={menuId + '-files'} hidden>Referenced items: {draft.mentions.map(item => (item.kind === 'directory' ? 'Folder: ' : 'File: ') + item.path).join(', ')}</span>}
     {visible && createPortal(<div ref={menu} className={styles.mentionMenu} data-mention-picker>
       <div className={styles.mentionHeading}>{threadId ? projectId ? 'Files, folders and attachments' : 'Chat attachments' : 'Files and folders'}</div>
@@ -219,7 +246,7 @@ export function FileMentionInput({ field, projectId, threadId, attachmentRevisio
         {paths?.map((entry, i) => <div role="option" key={entry.path} id={menuId + '-' + i} aria-selected={i === index}
           className={styles.mentionRow} onPointerMove={event => { if (event.pointerType === 'mouse') setActive(i) }} onMouseDown={event => event.preventDefault()}
           onClick={() => select(entry)} aria-label={(isAttachmentPath(entry.path) ? 'Attachment: ' : entry.kind === 'directory' ? 'Folder: ' : 'File: ') + entry.path}>
-          {isAttachmentPath(entry.path) ? <Image size={14} aria-hidden="true" /> : entry.kind === 'directory' ? <Folder size={14} aria-hidden="true" /> : <WorkspaceFileIcon filename={entry.path.split('/').at(-1)!} />}
+          {entry.kind === 'directory' ? <Folder size={14} aria-hidden="true" /> : <WorkspaceFileIcon filename={entry.path.split('/').at(-1)!} />}
           <span>{entry.path.split('/').at(-1)}</span><small>{entry.path}</small>
         </div>)}
       </div>

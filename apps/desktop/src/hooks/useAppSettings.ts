@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { WorkspaceView } from '../shared/workspaceState'
-import { approvalModes, type ApprovalMode, type AiModelSelection, type AiTaskModelSelection } from '../shared/ai'
+import { approvalModes, type ApprovalMode, type AiModelSelection, type AiTaskModelSelection, type ServiceTier } from '../shared/ai'
 
 export type Appearance = 'light' | 'dark' | 'system'
 export type AppLanguage = 'en-US' | 'en-GB' | 'fil-PH'
@@ -16,6 +16,7 @@ export interface AppSettings {
   chatModelSelection: AiModelSelection
   gitTaskModel: AiTaskModelSelection | null
   chatApprovalMode: ApprovalMode
+  chatServiceTier: ServiceTier
 }
 
 const STORAGE_KEY = 'tidecode.app-settings.v1'
@@ -29,6 +30,7 @@ const defaults: AppSettings = {
   chatModelSelection: { model: '', effort: '' },
   gitTaskModel: null,
   chatApprovalMode: 'Manual',
+  chatServiceTier: 'standard',
 }
 
 function loadSettings(): AppSettings {
@@ -50,6 +52,7 @@ function loadSettings(): AppSettings {
         typeof git.effort === 'string' && git.effort.length <= 32
         ? { profileId: git.profileId, modelId: git.modelId, effort: git.effort } : null,
       chatApprovalMode: approvalModes.find(mode => mode === stored?.chatApprovalMode) ?? defaults.chatApprovalMode,
+      chatServiceTier: stored?.chatServiceTier === 'fast' ? 'fast' : 'standard',
     }
   } catch {
     return defaults

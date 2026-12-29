@@ -1,5 +1,5 @@
-import { codeModeExample, codeModePrompt, codeModeToolDefinitions, type CodeModeExample } from './codeModePrompt'
+import { codeModeExample, codeModeSystem, codeModeToolDefinitions, type CodeModeExample } from './codeModePrompt'
 
-export function createContextSystemText(example: CodeModeExample = codeModeExample) {
-  return JSON.stringify({system: codeModePrompt, tools: codeModeToolDefinitions, example})
+export function createContextSystemText(example: CodeModeExample = codeModeExample, terminalEnabled=false) {
+  return JSON.stringify({system: codeModeSystem(terminalEnabled), tools: codeModeToolDefinitions, example})
 }

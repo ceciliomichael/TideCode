@@ -10,6 +10,11 @@ export const mutationContracts = [
   { name:'delete', category:'workspace', description:'Recycle; nonempty folder needs recursive:true.', parameters:{path:'string',recursive:'boolean?'},result:'status,path',example:{code:'return await tools.delete({path:"obsolete.txt"})'} },
 ] as const
 
+export const terminalContracts = [
+  { name:'terminal',category:'terminal',description:'Start a Windows native-shell command; use file tools for edits.',parameters:{command:'string',cwd:'string? (project root, or absolute directory)',waitMs:'number? (1000/5000 max)'},result:'id,status,exitCode,shell,cwd,output,nextCursor,hasMore,truncated',example:{code:'return await tools.terminal({command:"pnpm test",cwd:"@workspace"})'} },
+  { name:'monitor',category:'terminal',description:'Read new command output, without restarting it.',parameters:{id:'string',cursor:'string?',waitMs:'number? (2000/5000 max)'},result:'same as terminal',example:{code:'return await tools.monitor({id:data.id,cursor:data.cursor})',data:{id:'process ID from terminal',cursor:'nextCursor from last result'}} },
+  { name:'terminate',category:'terminal',description:'Stop a running command and its process tree.',parameters:{id:'string',cursor:'string?'},result:'same as terminal',example:{code:'return await tools.terminate({id:data.id})',data:{id:'process ID from terminal'}} },
+] as const
 export const workspaceContracts = [...readContracts, ...mutationContracts] as const
 export const workspaceFunctionReference = workspaceContracts.map(c =>
   'tools.'+c.name+'({'+Object.entries(c.parameters).map(([k,t])=>k+':'+t).join(',')+'}) -> '+c.result+

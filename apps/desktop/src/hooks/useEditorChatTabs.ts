@@ -110,6 +110,15 @@ export function useEditorChatTabs() {
     })
   }, [])
 
+  const clearSentDraft = useCallback((id:string, sent:ComposerDraft) => {
+    setDrafts(previous => {
+      const current=previous[id]
+      if(!current||current.text!==sent.text||current.mentions!==sent.mentions)return previous
+      if(current.title)return {...previous,[id]:{...blankComposer,title:current.title}}
+      const next={...previous};delete next[id];return next
+    })
+  }, [])
+
   function scrollFor(id: string) {
     let saved = scroll.current.get(id)
     if (!saved) {
@@ -135,5 +144,5 @@ export function useEditorChatTabs() {
     return saved
   }
 
-  return { decks, restore, forget, open, ensure, close, draftFor: (id: string) => drafts[id] ?? emptyDraft, updateDraft, recoverDraft, scrollFor, approvalFor }
+  return { decks, restore, forget, open, ensure, close, draftFor: (id: string) => drafts[id] ?? emptyDraft, updateDraft, clearSentDraft, recoverDraft, scrollFor, approvalFor }
 }

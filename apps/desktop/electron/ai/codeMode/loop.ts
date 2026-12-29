@@ -1,6 +1,6 @@
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
 import type { AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
-import { codeModeExample, codeModePrompt, execDescription, execInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
+import { codeModeExample, codeModeSystem, execDescription, execInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { executeCodeMode, isCodeModeData } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens } from '../tokenEstimate.ts'
@@ -92,7 +92,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     let outcome: StepOutcome | undefined
     const materialized = await materializeReadImages(messages,custom,imageStorage,signal)
     imageCount=materialized.imageCount;imageTokens=materialized.imageTokens
-    usage = await stream({ ...request, system: codeModePrompt }, signal, emit, {
+    usage = await stream({ ...request, system: codeModeSystem(request.terminalEnabled) }, signal, emit, {
       messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
     })
     signal.throwIfAborted()

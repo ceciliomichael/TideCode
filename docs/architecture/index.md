@@ -3,7 +3,9 @@
 Current system structure, responsibilities, dependencies and data flows. Verify implementation against source.
 
 - [Desktop application](desktop.md): Electron renderer, workspace, local conversation and settings state, source-owned SSUI, native appearance bridge, and implementation boundaries.
-- [Code Mode and agent context](code-mode.md): isolated read-only JavaScript tools, provider continuation, context accounting, persistence and upcoming mutations.
+- [Code Mode and agent context](code-mode.md): isolated JavaScript runtime, file and terminal tools, approval policy, provider continuation, context accounting and durable Revert.
+- [AI permission and native sandbox plan](sandbox-permissions-plan.md): superseded native MXC sandbox research; separate selector declined.
+- [Workspace image mention and native Explorer transfer plan](explorer-native-transfers-plan.md): implemented Windows clipboard and native drag/drop, with verification limits.
 - [Development checkpoint](../../.memory/2026-12-15/development-checkpoint.md): recorded verification and open work (historical).
 
 [Documentation index](../index.md)

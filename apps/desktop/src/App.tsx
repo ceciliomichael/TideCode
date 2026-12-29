@@ -5,8 +5,8 @@ import { EditorWorkspace } from './components/layout/EditorWorkspace'
 import { ChatWorkspacePanelActions, type ChatWorkspaceTool } from './components/layout/ChatWorkspacePanels'
 import { ChatComposer, type ChatComposerHandle } from './components/chat/ChatComposer'
 import { useAiProvider, type AiProviderController } from './hooks/useAiProvider'
-import { aiModelKey, type AiModelSelection } from './shared/ai'
-import { blankComposer, type ComposerDraft } from './shared/composerMentions'
+import { aiModelKey, type AiModelSelection, type ServiceTier } from './shared/ai'
+import { type ComposerDraft } from './shared/composerMentions'
 import { useContextEstimate } from './hooks/useContextEstimate'
 import { chatHistoryBytes } from './shared/chatMemory'
 import { ChatHeader } from './components/chat/ChatHeader'
@@ -70,7 +70,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     value: aiModelKey(model), id: model.id, profileId: model.profileId ?? ai.state.activeId ?? '',
     label: model.name, provider: model.providerName ?? 'ChatGPT',
     providerLabel: model.providerName ?? ai.state.profiles.find(profile => profile.id === (model.profileId ?? ai.state.activeId))?.email ?? 'ChatGPT',
-    efforts: model.efforts, reasoningMode: model.reasoningMode, contextWindowTokens: model.contextWindowTokens,
+    efforts: model.efforts, supportsFastTier: model.supportsFastTier === true && model.providerKind !== 'custom', reasoningMode: model.reasoningMode, contextWindowTokens: model.contextWindowTokens,
     defaultEffort: model.defaultEffort ?? (model.efforts.includes('medium') ? 'medium' : model.efforts[0] ?? ''),
   }))
   const [threadChoice, setThreadChoice] = useState<{ threadId: string; selection: AiModelSelection } | null>(null)
@@ -89,14 +89,24 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     if (chat.active) setThreadChoice({ threadId: chat.active.id, selection })
     if (settings.chatModelSelection.model !== selection.model || settings.chatModelSelection.effort !== selection.effort) updateAppSettings({ chatModelSelection: selection })
   }
+  const serviceTier: ServiceTier = selectedModel?.supportsFastTier ? settings.chatServiceTier : 'standard'
   const switchFromProfileId = boundProfile && selectedModel && boundProfile !== selectedModel.profileId ? boundProfile : undefined
-  const [providerTransfer, setProviderTransfer] = useState<{ threadId: string; previous: string; model: string; profileId: string; effort: string; text: string; draft: ComposerDraft } | null>(null)
+  const [providerTransfer, setProviderTransfer] = useState<{ threadId: string; previous: string; model: string; profileId: string; effort: string; serviceTier: ServiceTier; text: string; draft: ComposerDraft } | null>(null)
   const liveRun = chat.active?.messages.find(message => message.live?.status === 'running')?.live
   const running = !!liveRun
   // Composer selections apply to the next message; show the active run's
   // measured input and actual budget while the provider is still working.
   const runningModel = liveRun && modelOptions.find(model => model.id === liveRun.model && model.profileId === boundProfile)
-  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, chat.active?.messages, runningModel?.id ?? selectedModel?.id, chat.activeExample)
+  // Revert keeps the original transcript visible and durable, but the
+  // replacement request will use only the history before the edited turn.
+  const revertedTurn = editing.edit?.preview ? editing.edit.turnId : undefined
+  const contextMessages = useMemo(() => {
+    const messages = chat.active?.messages
+    if (!messages || !revertedTurn) return messages
+    const target = messages.findIndex(message => message.role === 'user' && message.turnId === revertedTurn)
+    return target < 0 ? messages : messages.slice(0, target)
+  }, [chat.active?.messages, revertedTurn])
+  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, contextMessages, runningModel?.id ?? selectedModel?.id, chat.activeExample, /Win/i.test(navigator.platform))
   const pickingProject = useRef(false)
   const [pendingSwitch, setPendingSwitch] = useState<ContextSwitch | null>(null)
   const [deletingThread, setDeletingThread] = useState<string | null>(null)
@@ -276,7 +286,8 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     models: modelOptions, modelsLoading, historyLoading: chat.historyLoading, contextUsage, runningContextLimit: liveRun?.contextEstimate?.contextWindowTokens ?? runningModel?.contextWindowTokens, sendOnEnter: settings.sendMessageOnEnter,
     projectId: chat.projects.find(project => project.id === chat.currentProjectId)?.id,
     threadId: chat.composerThreadId,
-    approvalMode: settings.chatApprovalMode, onApprovalMode: (mode: AppSettings['chatApprovalMode']) => updateAppSettings({ chatApprovalMode: mode }), modelSelection, onModelSelection: setModelSelection,
+    attachmentHistoryRevision: [chat.active?.messages.at(-1)?.live?.id??'',editing.edit?.preview?.id??'',...chat.pendingFollowUps.map(entry=>entry.id)].join(':'),
+    approvalMode: settings.chatApprovalMode, onApprovalMode: (mode: AppSettings['chatApprovalMode']) => updateAppSettings({ chatApprovalMode: mode }), modelSelection, onModelSelection: setModelSelection, serviceTier, onServiceTier: (tier: ServiceTier) => updateAppSettings({ chatServiceTier: tier }),
     onStop: () => { activeMessages.current?.pauseFollow(); chat.cancelActive() },
     followUpBehavior:settings.followUpBehavior, pendingFollowUps:chat.pendingFollowUps.map(entry=>({...entry,text:entry.draft.text})), followUpsPaused:chat.followUpsPaused,
     onRemoveFollowUp:chat.removeFollowUp, onMoveFollowUp:chat.moveFollowUp, onResumeFollowUps:chat.resumeFollowUps,
@@ -351,14 +362,14 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             const selected = editorView && id === activeChatTab
             const thread = chat.conversations.find(item => item.id === id)
             return <Activity key={id} mode={selected ? 'visible' : 'hidden'}>
-              <ChatMessages ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id}
+              <ChatMessages ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id} projectId={thread?.projectId}
                 {...(selected ? editProps : {})}
                 onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
                 composerMenuOpen={selected && composerMenuOpen} scrollState={chat.editorTabs.scrollFor(id)} approvalState={chat.editorTabs.approvalFor(id)}
                 emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name ?? 'Chats'} />
             </Activity>
           })}
-          {!editorView && <ChatMessages ref={activeMessages} threadId={chat.composerThreadId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
+          {!editorView && <ChatMessages ref={activeMessages} threadId={chat.composerThreadId} projectId={chat.active?.projectId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
             {...editProps}
             onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
             composerMenuOpen={composerMenuOpen} approvalState={chat.active ? chat.editorTabs.approvalFor(chat.active.id) : undefined} />}
@@ -377,20 +388,28 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             ) : (
               <>
                 <ChatComposer ref={composer} key={editorView ? chat.editorTabs.activeId : chat.draftVersion}
-                  {...composerProps} running={running} historyLoading={chat.historyLoading || !!editing.edit}
+                  {...composerProps} running={running} historyLoading={chat.historyLoading || !!editing.edit?.busy}
                   onSend={(text,draft) => {
-                    if(running){
-                      const next=selectedModel?.profileId===boundProfile?selectedModel:undefined
-                      return chat.enqueueFollowUp(text,draft,settings.followUpBehavior,next?.id,next?modelSelection.effort||undefined:undefined)
-                    }
-                    if (!selectedModel) return false
-                    if (switchFromProfileId && chat.active) {
-                      setProviderTransfer({ threadId: chat.active.id, previous: switchFromProfileId, model: selectedModel.id, profileId: selectedModel.profileId, effort: modelSelection.effort, text, draft })
+                    if (!running && !selectedModel) return false
+                    if (!running && switchFromProfileId && chat.active && selectedModel) {
+                      setProviderTransfer({ threadId: chat.active.id, previous: switchFromProfileId, model: selectedModel.id, profileId: selectedModel.profileId, effort: modelSelection.effort, serviceTier, text, draft })
                       return false
                     }
-                    const accepted = chat.send(text,draft,selectedModel.profileId,selectedModel.id,modelSelection.effort || undefined)
-                    if (accepted) setModelSelection(modelSelection)
-                    return accepted
+                    const send = () => {
+                      if(running){
+                        const next=selectedModel?.profileId===boundProfile?selectedModel:undefined
+                        return chat.enqueueFollowUp(text,draft,settings.followUpBehavior,next?.id,next?modelSelection.effort||undefined:undefined,next?serviceTier:undefined)
+                      }
+                      if(!selectedModel)return false
+                      const accepted=chat.send(text,draft,selectedModel.profileId,selectedModel.id,modelSelection.effort || undefined,undefined,serviceTier)
+                      if(accepted)setModelSelection(modelSelection)
+                      return accepted
+                    }
+                    if(!editing.edit)return send()
+                    void (async()=>{
+                      if(await editing.dismiss()&&send())chat.clearSentDraft(draft)
+                    })()
+                    return false
                   }}
                   draft={chat.composerDraft} onMenuOpenChange={setComposerMenuOpen} />
               </>
@@ -436,11 +455,14 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
           <Button variant="primary" onClick={() => {
             const transfer = providerTransfer
             setProviderTransfer(null)
-            if (chat.active?.id !== transfer.threadId || boundProfile !== transfer.previous || selectedModel?.profileId !== transfer.profileId || selectedModel.id !== transfer.model || modelSelection.effort !== transfer.effort) return
-            if (chat.send(transfer.text,transfer.draft,transfer.profileId,transfer.model,transfer.effort || undefined,transfer.previous)) {
-              chat.composerDraft.onChange(blankComposer)
-              setModelSelection(modelSelection)
-            }
+            if (chat.active?.id !== transfer.threadId || boundProfile !== transfer.previous || selectedModel?.profileId !== transfer.profileId || selectedModel.id !== transfer.model || modelSelection.effort !== transfer.effort || serviceTier !== transfer.serviceTier) return
+            void (async()=>{
+              if(editing.edit&&!await editing.dismiss())return
+              if(chat.send(transfer.text,transfer.draft,transfer.profileId,transfer.model,transfer.effort || undefined,transfer.previous,transfer.serviceTier)){
+                chat.clearSentDraft(transfer.draft)
+                setModelSelection(modelSelection)
+              }
+            })()
           }}>Switch and send</Button>
         </>} />}
       {(editing.error || (editing.edit?.preview && chat.historyError)) && !editing.edit?.confirming && <Dialog open role="alertdialog" title="Workspace revert" description={editing.error ?? chat.historyError} size="sm" hideClose
@@ -453,7 +475,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
         onOpenChange={open => { if (!open) editing.cancelConfirmation() }} actions={<>
           <Button autoFocus variant="ghost" disabled={editing.edit.busy} onClick={editing.cancelConfirmation}>Cancel</Button>
           <Button variant="destructive" disabled={editing.edit.busy} onClick={() => { void editing.confirm(async (text,draft,guard) => {
-            const accepted = !!selectedModel && await chat.replaceTurn(text,draft,selectedModel.profileId,selectedModel.id,modelSelection.effort || undefined,guard,switchFromProfileId)
+            const accepted = !!selectedModel && await chat.replaceTurn(text,draft,selectedModel.profileId,selectedModel.id,modelSelection.effort || undefined,guard,switchFromProfileId,serviceTier)
             if (accepted) setModelSelection(modelSelection)
             return accepted
           }) }}>Replace and send</Button>

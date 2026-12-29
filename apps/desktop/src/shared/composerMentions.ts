@@ -78,23 +78,26 @@ export function chooseMention(draft: ComposerDraft, start: number, caret: number
   return { draft: next, caret: nextCaret }
 }
 
-// Insert attachment references without consuming adjacent draft text. Preserve
+// Insert bound references without consuming adjacent draft text. Preserve
 // existing bound mentions, keeping all ranges in native UTF-16 offsets.
-export function insertAttachmentMentions(draft: ComposerDraft, position: number, paths: readonly string[]) {
+export function insertBoundMentions(draft: ComposerDraft, position: number, entries: readonly ProjectMentionEntry[]) {
   let next = draft, caret = Math.max(0, Math.min(draft.text.length, position))
-  for (const path of paths) {
-    if (!isAttachmentPath(path)) continue
+  for (const { path, kind } of entries) {
     const bound = next.mentions.find(item => caret > item.start && caret < item.end)
     if (bound) caret = bound.end
     const leading = caret > 0 && !/\s/u.test(next.text[caret - 1]) ? ' ' : ''
     const trailing = next.text[caret] === ' ' ? '' : ' '
     const start = caret + leading.length
     const inserted = spliceDraft(next, caret, caret, leading + '@' + trailing)
-    const selected = chooseMention(inserted, start, start + 1, path)
+    const selected = chooseMention(inserted, start, start + 1, path, kind)
     next = selected.draft
     caret = selected.caret
   }
   return { draft: next, caret }
+}
+
+export function insertAttachmentMentions(draft: ComposerDraft, position: number, paths: readonly string[]) {
+  return insertBoundMentions(draft, position, paths.filter(isAttachmentPath).map(path => ({ path, kind: 'file' })))
 }
 
 // Path references are plain visible message text, not automatic content reads.

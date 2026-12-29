@@ -49,6 +49,7 @@ interface ChatMessagesProps {
   visible?: boolean
   tabId?: string
   threadId?: string
+  projectId?: string
   onEditMessage?: (message: ChatMessage) => void
   onRevertMessage?: (message: ChatMessage) => void
   editingTurnId?: string
@@ -134,7 +135,7 @@ function MockAssistant({ message, demo, compact, lastInTurn }: {
 // App-authored provider prefix shown in the conversation. These bubbles
 // are rendered separately from real messages and have no edit/revert/actions.
 export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
-  visible = true, tabId, threadId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
+  visible = true, tabId, threadId, projectId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
   const approvalDock = useRef<ChatApprovalHandle>(null)
   const collapseOnScroll = useCallback(() => approvalDock.current?.collapse(), [])
   const streaming = messages.some(message => message.live?.status === 'running' || (message.demo && mockRunEndAt(message.demo) > Date.now()))
@@ -183,7 +184,7 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
 
   const realReviewFiles:ApprovalChange[]=proposal?[
     {kind:proposal.kind,path:proposal.path,folder:proposal.folder,
-      summary:proposal.kind==='inspect'?proposal.summary:undefined,
+      summary:proposal.kind==='inspect'?proposal.summary:undefined, command:proposal.command,
       onInspect:proposal.folder&&revealFolder?()=>revealFolder(proposal.path):!proposal.folder&&proposal.diffs.length===1&&openDiff?()=>openDiff('proposal:'+proposal.id,proposal.diffs[0],true):undefined},
     ...(proposal.folder?proposal.files.map<ApprovalChange>(file=>{
       const diff=proposal.diffs.find(item=>item.filename===file.path)
@@ -260,7 +261,7 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
               {message.role === 'assistant' ? (
                 message.demo ? <MockAssistant message={message} demo={message.demo} compact={compact} lastInTurn={lastInTurn} /> :
                   <>
-                    {message.live && <LiveChatActivity threadId={threadId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} />}
+                    {message.live && <LiveChatActivity threadId={threadId} projectId={projectId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} />}
                     {finalText && <AssistantBody message={{...message,text:finalText}} compact={compact} />}
                     {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
                     {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
@@ -270,7 +271,7 @@ export function ChatMessages({ ref, messages, loading, emptyStateFolderName, onD
               ) : (
                 editing ? editComposer :
                   <>
-                    <ChatUserMessage threadId={threadId} text={message.text} draft={message.draft} onEdit={edit} />
+                    <ChatUserMessage threadId={threadId} projectId={projectId} text={message.text} draft={message.draft} onEdit={edit} />
                     {revert && !replyTurns.has(revert.turnId) && <ResponseActions revert={revert} />}
                   </>
               )}

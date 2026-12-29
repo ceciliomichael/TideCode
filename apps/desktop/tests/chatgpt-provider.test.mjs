@@ -127,3 +127,33 @@ test('separate reasoning summary parts retain paragraph boundaries without split
   assert.equal(received.filter(p=>p.type==='reasoning').map(p=>p.delta).join(''),'**Exploring story ideas**\n\n**Brainstorming story concepts**')
   assert.equal(received.filter(p=>p.type==='text').map(p=>p.delta).join(''),'Done')
 })
+
+
+test('Fast is an explicit chat-only service-tier option, never a leaked SDK override', () => {
+  const body=JSON.stringify({model:'gpt-6.2-sol',input:[],service_tier:'ultrafast'})
+  assert.equal(JSON.parse(normalizeRequest(body)).service_tier,undefined)
+  assert.equal(JSON.parse(normalizeRequest(body,false,true,'fast')).service_tier,'fast')
+  assert.equal(JSON.parse(normalizeRequest(body,true,false,'fast')).service_tier,undefined)
+})
+
+test('Fast sends the requested tier and rejects unsupported or unconfirmed processing without retry', async () => {
+  const req={id:'tier-run',profileId:'profile',model:'gpt-6.2-sol',serviceTier:'fast',messages:[{role:'user',content:'Hello'}]}
+  let requests=0
+  const transport=actual=>async(url,init)=>{
+    requests++
+    assert.equal(String(url),'https://api.openai.com/v1/responses')
+    assert.equal(JSON.parse(init.body).service_tier,'fast')
+    if(actual==='reject')return Response.json({error:{code:'subscription_sharing_unsupported_capability',param:'service_tier',message:'Unsupported'}},{status:400})
+    const events=[
+      {type:'response.created',response:{id:'resp_tier',created_at:1,model:req.model}},
+      {type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_tier',role:'assistant',status:'in_progress',content:[]}},
+      {type:'response.output_text.delta',item_id:'msg_tier',output_index:0,delta:'OK'},
+      {type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_tier',role:'assistant',status:'completed',content:[{type:'output_text',text:'OK',annotations:[]}]}},
+      {type:'response.completed',response:{service_tier:actual,usage:{input_tokens:1,output_tokens:1,total_tokens:2}}},
+    ]
+    return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
+  }
+  for(const actual of ['fast','priority'])assert.deepEqual(await streamChat('test-token',req,new AbortController().signal,()=>{},transport(actual)),{inputTokens:1,outputTokens:1})
+  for(const actual of ['reject','default',undefined])await assert.rejects(streamChat('test-token',req,new AbortController().signal,()=>{},transport(actual)),/Fast service tier/)
+  assert.equal(requests,5)
+})

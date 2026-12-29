@@ -129,7 +129,9 @@
   border: 0;
   background: transparent;
   box-shadow: none;
+  font-family: var(--ss-font);
   font-size: 14px;
+  font-weight: var(--ss-weight-regular);
   line-height: 16px;
   color: var(--ss-muted);
 }
@@ -190,8 +192,36 @@
 .settingsGroups section { display: grid; gap: 2px; min-width: 0; }
 .settingsGroups section + section { border-block-start: 1px solid var(--ss-line); padding-block-start: 3px; }
 .settingsGroups h3 { font-size: 12px; color: var(--ss-muted); font-weight: var(--ss-weight-strong); margin: 3px 7px 1px; }
-.settingsGroups .settingOption { width: 100%; justify-content: flex-start; min-height: 26px; padding: 3px 7px; font-size: 14px; }
+.settingsGroups .settingOption { width: 100%; justify-content: flex-start; min-height: 26px; padding: 3px 7px; font-size: var(--editor-chat-font-size, 14px); font-weight: var(--ss-weight-option, var(--ss-weight-regular)); }
 .settingsGroups .settingOption[aria-pressed="true"] { background: var(--ss-hover); font-weight: var(--ss-weight-strong); }
+.tierOptions { display: grid; gap: 2px; min-width: 0; width: 100%; justify-items: stretch; }
+.reasoningTierPopover .tierOptions[role="listbox"] { width: 100%; min-width: 0; }
+.settingsGroups .tierOptions > .settingOption { display: flex; width: 100%; min-width: 0; justify-content: space-between; transition: none; }
+.settingsGroups .tierOptions > .settingOption:hover:not(:disabled) { background-color: var(--ss-hover); color: var(--ss-text); }
+
+.reasoningTierPopover .settingsGroups { padding: 5px; gap: 4px; }
+.reasoningTierPopover .settingsGroups section { gap: 4px; }
+.reasoningTierPopover .settingsGroups section + section { padding-block-start: 4px; }
+.reasoningTierPopover .settingsGroups h3 { margin: 2px 8px 0; }
+.reasoningTierPopover .tierOptions { gap: 4px; }
+.reasoningTierPopover .tierOptions > .settingOption {
+  min-height: 28px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--ss-menu-item-radius, max(0px, calc(var(--ss-menu-radius, 12px) - 5px)));
+  font-family: var(--ss-font);
+  font-size: var(--editor-chat-font-size, 14px);
+  font-weight: var(--ss-weight-option, var(--ss-weight-regular));
+  line-height: 16px;
+  color: var(--ss-text);
+}
+.reasoningTierPopover .tierOptions > .settingOption[aria-selected="true"],
+.reasoningTierPopover .tierOptions > .settingOption[aria-selected="true"]:hover {
+  background: var(--ss-selected);
+  font-weight: var(--ss-weight-strong);
+}
+.tierCheck { display: inline-flex; align-items: center; justify-content: center; }
+.tierCheck::before { content: "\2713"; }
 
 .toolbarSizer > span:nth-child(2) { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 
@@ -209,4 +239,4 @@
 .attachmentError { color: var(--ss-red); overflow-wrap: anywhere; }
 .attachmentStatus { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 
-.attachmentPreview { display: block; max-width: min(220px, 45vw); max-height: 180px; object-fit: contain; border-radius: 4px; }
+.attachmentPreview { display: block; max-width: min(220px, 45vw); max-height: min(180px, max(1px, calc(var(--ss-floating-height, 100dvh) - 14px))); object-fit: contain; border-radius: 4px; }

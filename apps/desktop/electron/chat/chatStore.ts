@@ -128,10 +128,40 @@ export class ChatStore {
     }
     return result
   }
-  async listAttachments(threadId:string){return this.attachments.list(threadId)}
-  async validateAttachment(threadId:string,alias:string){await this.attachments.validateReference(threadId,alias)}
-  async readAttachment(threadId:string,alias:string,signal?:AbortSignal){return this.attachments.read(threadId,alias,signal)}
+  /** Derive logical membership from durable messages, not filenames on disk.
+   * During Revert, the visible history prefix owns the active attachment
+   * library. The suffix remains intact for exact Redo and historical hover. */
+  private attachmentReferences(db:DatabaseSync,threadId:string,activeOnly:boolean){
+    const cutoff=activeOnly?db.prepare('SELECT t.seq FROM code_reverts r JOIN turns t ON t.thread_id=r.thread_id AND t.run_id=r.target_id WHERE r.thread_id=?').get(threadId)?.seq:null
+    const aliases=new Set<string>()
+    for(const row of db.prepare("SELECT draft_json FROM turns WHERE thread_id=? AND draft_json LIKE '%@attachments/%' AND (? IS NULL OR seq<?)").all(threadId,cutoff??null,cutoff??null)){
+      try{for(const alias of this.attachmentAliases(validateChatDraft(JSON.parse(String(row.draft_json)))))aliases.add(alias)}catch{/* An invalid historical draft cannot introduce an attachment. */}
+    }
+    // Accepted queued or pending steering turns already own their images.
+    for(const row of db.prepare("SELECT entry_json FROM chat_followups WHERE thread_id=? AND entry_json LIKE '%@attachments/%'").all(threadId)){
+      try{for(const alias of this.attachmentAliases(validateChatDraft(JSON.parse(String(row.entry_json)).draft)))aliases.add(alias)}catch{/* Invalid saved follow-up. */}
+    }
+    return aliases
+  }
+  async listAttachments(threadId:string){
+    const entries=await this.attachments.list(threadId)
+    if(!entries.length)return entries
+    const aliases=this.attachmentReferences(await this.db(),threadId,true)
+    return entries.filter(entry=>aliases.has(entry.path))
+  }
+  async validateAttachment(threadId:string,alias:string){
+    if(!this.attachments.isPending(threadId,alias)&&!this.attachmentReferences(await this.db(),threadId,false).has(alias))
+      throw new ChatAttachmentError('This attachment is not in the conversation.')
+    await this.attachments.validateReference(threadId,alias)
+  }
+  async readAttachment(threadId:string,alias:string,signal?:AbortSignal){
+    signal?.throwIfAborted()
+    if(!this.attachmentReferences(await this.db(),threadId,true).has(alias))
+      throw new ChatAttachmentError('This attachment is not in the active conversation.')
+    return this.attachments.read(threadId,alias,signal)
+  }
   async attachmentPreview(threadId:string,alias:string){
+    await this.validateAttachment(threadId,alias)
     const {bytes,mediaType}=await this.attachments.preview(threadId,alias)
     return 'data:'+mediaType+';base64,'+bytes.toString('base64')
   }
@@ -266,7 +296,7 @@ export class ChatStore {
         const row=db.prepare('SELECT entry_json,id FROM chat_followups WHERE thread_id=? ORDER BY position LIMIT 1').get(request.threadId)
         if(row?.id!==request.followUpId)throw new Error('The pending message order changed. Review the queue before resuming.')
         const entry=row?JSON.parse(String(row.entry_json)) as FollowUpEntry:undefined
-        if(!entry||request.replace||entry.text!==request.text||entry.profileId!==request.profileId||entry.model!==request.model||entry.effort!==request.effort||entry.approvalMode!==request.approvalMode)
+        if(!entry||request.replace||entry.text!==request.text||entry.profileId!==request.profileId||entry.model!==request.model||entry.effort!==request.effort||entry.approvalMode!==request.approvalMode||(entry.serviceTier??'standard')!==(request.serviceTier??'standard'))
           throw new Error('The pending message changed. Review it before resuming.')
         db.prepare('DELETE FROM chat_followups WHERE id=?').run(request.followUpId)
       }
@@ -281,7 +311,7 @@ export class ChatStore {
           // transition. Saved user text and the stable system prefix stay intact.
           const option = row.approval_option === '1'
           const update = option === previousOption ? '' : option
-            ? '\n\n<tool_options>For an action needing my confirmation, pass {requireApproval:true} as the second argument to its tools.* function.</tool_options>'
+            ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
             : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
           if (row.user_text.trim()) providerHistory.push({role:'user',content:row.user_text+update})
           previousOption = option
@@ -388,11 +418,14 @@ export class ChatStore {
       const preview=JSON.parse(String(row.preview_json)) as MutationPreview
       let detail='The operation was interrupted; inspect the current file before retrying.'
       try{
-        const root=await this.rootForProject?.(String(row.project_id))
-        if(root&&path.relative(root,String(row.root))===''){
-          const target=await inspectProjectTarget(root,parseProjectReference(preview.path))
+        const projectRoot=String(row.project_id)==='chats'?null:await this.rootForProject?.(String(row.project_id))
+        const external=path.isAbsolute(preview.path)
+        const root=external?String(row.root):projectRoot
+        const relative=external&&root?path.relative(root,preview.path).split(path.sep).join('/'):preview.path
+        if(root&&path.relative(root,String(row.root))===''&&(!external||path.relative(path.parse(root).root,root)==='')){
+          const target=await inspectProjectTarget(root,parseProjectReference(relative))
           if(target.info.isFile()&&preview.kind!=='delete'){
-            const bytes=(await readProjectBytes(root,preview.path)).bytes
+            const bytes=(await readProjectBytes(root,relative)).bytes
             const current=createHash('sha256').update(bytes).digest('hex')
             detail=current===row.after_hash?'The current file matches the proposed bytes; the interrupted operation was not replayed.':current===row.before_hash?'The current file matches the original bytes; the operation was not replayed.':'The file changed; review it before retrying.'
           }else detail='The target is present. Review it before retrying the interrupted operation.'
@@ -421,11 +454,15 @@ export class ChatStore {
       const preview=JSON.parse(String(row.preview_json)) as MutationPreview
       if(row.state!=='applied'||!row.before_snapshot||!row.after_snapshot||!row.owned)
         throw new Error('Cannot safely revert '+preview.path+': this historical, inherited, or interrupted operation has no verified complete backup.')
-      return {path:preview.path,before:JSON.parse(String(row.before_snapshot)) as Snapshot,after:JSON.parse(String(row.after_snapshot)) as Snapshot}
+      const external=path.isAbsolute(preview.path),root=String(row.root)
+      const relative=external?path.relative(root,preview.path).split(path.sep).join('/'):preview.path
+      parseProjectReference(relative)
+      if(external&&path.relative(path.parse(root).root,root)!=='')throw new Error('Invalid external change root.')
+      return {path:relative,...(external?{root}:{}),before:JSON.parse(String(row.before_snapshot)) as Snapshot,after:JSON.parse(String(row.after_snapshot)) as Snapshot}
     })
     // Explicit Revert restores this thread's owned before-snapshots. Any
     // newer bytes at those roots are captured by planRollback before effects.
-    return {projectId:thread.project_id, roots:[...new Set(rows.map(row=>String(row.root)))], operations}
+    return {projectId:thread.project_id, roots:[...new Set(rows.filter(row=>!path.isAbsolute((JSON.parse(String(row.preview_json)) as MutationPreview).path)).map(row=>String(row.root)))], operations}
   }
   async createRollback(session:RollbackSession) {
     const db=await this.db()

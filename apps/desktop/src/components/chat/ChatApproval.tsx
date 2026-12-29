@@ -1,4 +1,4 @@
-import { Folder } from 'lucide-react'
+import { Folder, Terminal } from 'lucide-react'
 import { useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Button } from '../ui/components/button/Button'
 import { Badge } from '../ui/components/badge/Badge'
@@ -9,12 +9,13 @@ import styles from './ChatActivity.module.css'
 export interface ChatApprovalHandle { collapse: () => void }
 export interface ChatApprovalPresentation { seen: boolean; open: boolean }
 export type ApprovalDecision = 'approved' | 'denied'
-export type ApprovalChange = { kind: 'edit' | 'create' | 'delete' | 'inspect'; path: string; folder?: boolean; summary?:string; onInspect?: () => void }
+export type ApprovalChange = { kind: 'edit' | 'create' | 'delete' | 'inspect' | 'command'; path: string; folder?: boolean; summary?:string; command?:string; onInspect?: () => void }
 const changeStatuses = {
   edit: { letter: 'M', label: 'Modified' },
   create: { letter: 'A', label: 'Added' },
   delete: { letter: 'D', label: 'Deleted' },
   inspect:{letter:'R',label:'Inspection'},
+  command:{letter:'T',label:'Terminal'},
 } as const
 
 export function ChatApprovalDock({ ref, changes, onDecision, composerMenuOpen, presentation, initialOpen = false, real=false }: {
@@ -132,9 +133,15 @@ function ChatApproval({ changes, onDecision, real }: {
   real:boolean
 }) {
   return <section className={styles.approval} aria-label={real?'Approval request':'Mock approval request'}>
-    <ul className={styles.approvalChanges}>{changes.map(({ kind, path, folder, onInspect,summary }) => {
+    <ul className={styles.approvalChanges}>{changes.map(({ kind, path, folder, onInspect,summary,command }) => {
+      if(kind==='command')return <li key={kind+path} className={styles.commandApproval}>
+        <p><Terminal size={14} /> Run terminal command</p>
+        <p>Working directory: <code>{path}</code></p>
+        <pre>{command}</pre>
+        <p>This command runs with your user permissions, outside workspace isolation and Revert.</p>
+      </li>
       const status = changeStatuses[kind]
-      const filename = path.replace(/\/$/, '').split('/').at(-1) ?? path
+      const filename = path.replace(/[\\/]$/, '').split(/[\\/]/).at(-1) ?? path
       const contents = <>
         {folder ? <Folder size={14} aria-hidden="true" /> : <WorkspaceFileIcon filename={filename} />}
         <span className={styles.approvalPath}>{summary??path}{folder && !path.endsWith('/') ? '/' : ''}</span>

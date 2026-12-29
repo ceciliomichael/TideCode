@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react'
+import { Button } from '../ui/components/button/Button'
+import type { TerminalLiveStatus, TerminalToolResult } from '../../shared/ai'
 import { DiffViewer } from '../ui/components/diff-viewer/DiffViewer'
 import type { PreviewFileDiff } from './FileDiffPreview'
 import styles from './ChatActivity.module.css'
@@ -12,6 +15,7 @@ export function deletedFileDiff(file: Extract<DeletedFile, { kind: 'text' }>): P
 }
 
 export type ToolResult =
+  | { kind:'terminal'; process:TerminalToolResult; command?:string }
   | { kind: 'discovery'; entries: DiscoveryReceiptEntry[] }
   | { kind: 'list'; path: string; entries: string[]; limited?: boolean }
   | { kind: 'read'; path: string; startLine: number; endLine: number; text: string }
@@ -21,8 +25,9 @@ export type ToolResult =
   | ({ kind: 'delete'; summary: string; path: string } &
     ({ folder: true; entries: DeletedFile[] } | { folder?: false; file: DeletedFile }))
 
-export function ChatToolResult({ result, rejected = false, completed = false, onOpenDeletedFile }: {
+export function ChatToolResult({ result, rejected = false, completed = false, onOpenDeletedFile, threadId }: {
   result: ToolResult
+  threadId?:string
   rejected?: boolean
   completed?: boolean
   onOpenDeletedFile?: (file: Extract<DeletedFile, { kind: 'text' }>) => void
@@ -36,6 +41,7 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
       <p>Not run.</p>
     </div>
   }
+  if (result.kind === 'terminal') return <TerminalResult result={result} threadId={threadId} />
   if (result.kind === 'discovery') return <div className={styles.result}>
     {result.entries.length ? <ul className={styles.discoveryListing} aria-label="Tool discovery results">{result.entries.map(entry=><li key={entry.name}>
       <code>{entry.name}</code>
@@ -76,5 +82,54 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
     {result.kind === 'diff' && <div className={styles.diff}>
       <DiffViewer {...result.file} layout="stacked" mode="compact" copy={false} />
     </div>}
+  </div>
+}
+
+function TerminalResult({result,threadId}:{result:Extract<ToolResult,{kind:'terminal'}>;threadId?:string}){
+  const historical=result.process.status
+  const needsLive=historical==='running'||historical==='starting'
+  type DisplayStatus=TerminalLiveStatus | {status:'checking';exitCode:null}
+  const [state,setState]=useState<DisplayStatus>(()=>needsLive ? {status:'checking',exitCode:null} : {status:historical,exitCode:result.process.exitCode})
+  const {status,exitCode}=state
+  useEffect(()=>{
+    if(!needsLive){setState({status:historical,exitCode:result.process.exitCode});return}
+    const bridge=window.tidecodeAi
+    if(!threadId||!bridge?.terminalStatus||!bridge.onTerminalStatus){setState({status:'unavailable',exitCode:null});return}
+    let disposed=false,updated=false
+    setState({status:'checking',exitCode:null})
+    const unsubscribe=bridge.onTerminalStatus(event=>{
+      if(disposed||event.threadId!==threadId||event.id!==result.process.id)return
+      updated=true;setState({status:event.status,exitCode:event.exitCode})
+    })
+    void bridge.terminalStatus(threadId,result.process.id).then(response=>{
+      if(!disposed&&!updated)setState(response.ok?response.value:{status:'unavailable',exitCode:null})
+    }).catch(()=>{if(!disposed&&!updated)setState({status:'unavailable',exitCode:null})})
+    return ()=>{disposed=true;unsubscribe()}
+  },[threadId,result.process.id,historical,result.process.exitCode,needsLive])
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState<string>()
+  async function stop(){
+    if(!threadId||busy)return
+    setBusy(true);setError(undefined)
+    try{
+      const response=await window.tidecodeAi?.terminateTerminal(threadId,result.process.id)
+      if(!response?.ok){
+        setError(response&&!response.ok?response.message:'Terminal is unavailable.')
+        const current=await window.tidecodeAi?.terminalStatus(threadId,result.process.id)
+        if(current?.ok)setState(current.value)
+        return
+      }
+      setState(response.value)
+    }catch{setError('Could not stop terminal.')}finally{setBusy(false)}
+  }
+  const output=result.process.output.map(item=>item.text).join('')
+  return <div className={styles.result} aria-label="Terminal result">
+    {result.command&&<pre>{result.command}</pre>}
+    <p>{result.process.shell} · <code>{result.process.cwd}</code></p>
+    <p role="status" data-terminal-status={status}>{status==='unavailable'?'Process unavailable':status==='checking'?'Checking process…':status.charAt(0).toUpperCase()+status.slice(1)}{exitCode!==null?' · Exit '+exitCode:''}</p>
+    {output&&<pre aria-label="Terminal output">{output}</pre>}
+    {(result.process.truncated||result.process.hasMore)&&<p>Output limited. Monitor the process for additional output.</p>}
+    {(status==='running'||status==='starting')&&threadId&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>void stop()}>Stop process</Button>}
+    {error&&<p role="alert">{error}</p>}
   </div>
 }

@@ -65,9 +65,7 @@ export function registerTerminalIpc({ authorize, isCurrentRenderer, rootFor }: T
     const reset = () => endAll(owner)
     owner.once('destroyed', reset)
     owner.on('render-process-gone', reset)
-    owner.on('did-start-navigation', change => {
-      if (change.isMainFrame && !change.isSameDocument) reset()
-    })
+    owner.on('did-navigate', reset)
   }
 
   function handle<T>(channel: string, fallback: string, action: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T> | T) {

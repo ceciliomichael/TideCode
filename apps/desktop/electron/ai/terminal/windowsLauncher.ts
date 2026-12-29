@@ -1,0 +1,78 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { Buffer } from 'node:buffer'
+import { mkdtemp, writeFile, access, rm, rmdir, lstat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { resolveNativeShells } from '../../terminal/nativeShell.ts'
+import { runnerSource } from './windowsRunnerSource.ts'
+
+/** The trusted launcher is compiled once on demand using Windows' own .NET
+ * Framework compiler. No downloaded helper or project-controlled executable. */
+export class WindowsTerminalLauncher {
+  private building?: Promise<string>
+  private directory?: string
+  private closed=false
+  private async build(){
+    if(process.platform!=='win32')throw new Error('AI terminal is currently supported only on Windows.')
+    const system=process.env.SystemRoot
+    if(!system||!path.isAbsolute(system))throw new Error('Windows system directory is unavailable.')
+    const compiler=path.join(system,'Microsoft.NET','Framework64','v4.0.30319','csc.exe')
+    await access(compiler)
+    const dir=await mkdtemp(path.join(tmpdir(),'tidecode-ai-terminal-'))
+    this.directory=dir
+    const source=path.join(dir,'runner.cs'),target=path.join(dir,'runner.exe')
+    await writeFile(source,runnerSource,{encoding:'utf8',flag:'wx'})
+    await new Promise<void>((resolve,reject)=>{
+      const child=spawn(compiler,['/nologo','/target:exe','/optimize+','/out:'+target,source],{windowsHide:true,stdio:'ignore',cwd:dir})
+      const timeout=setTimeout(()=>{child.kill();reject(new Error('AI terminal launcher compilation timed out.'))},15000)
+      child.once('error',error=>{clearTimeout(timeout);reject(error)})
+      child.once('exit',code=>{clearTimeout(timeout);code===0?resolve():reject(new Error('Could not compile the Windows terminal launcher.'))})
+    })
+    return target
+  }
+  async open(command:string,cwd:string):Promise<{process:ChildProcessWithoutNullStreams;shell:string}>{
+    if(this.closed)throw new Error('Terminal engine is shutting down.')
+    const executable=await (this.building??=this.build())
+    const shell=await resolveCommandShell()
+    if(!shell)throw new Error('No supported Windows shell is installed.')
+    if(this.closed)throw new Error('Terminal engine is shutting down.')
+    const isCmd=path.basename(shell.executable).toLowerCase()==='cmd.exe'
+    const argumentsText=isCmd?'/d /s /c "'+command+'"':
+      '-NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(command,'utf16le').toString('base64')
+    // C# receives argument data, not interpolated PowerShell instructions.
+    return {shell:path.basename(shell.executable),process:spawn(executable,[shell.executable,Buffer.from(argumentsText,'utf16le').toString('base64')],{
+      cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],env:terminalEnvironment()
+    })}
+  }
+  async close(){
+    this.closed=true
+    await this.building?.catch(()=>undefined)
+    if(this.directory){
+      // This directory contains exactly the two files we created.
+      for(const file of ['runner.cs','runner.exe'])await rm(path.join(this.directory,file),{force:true}).catch(()=>undefined)
+      await rmdir(this.directory).catch(()=>undefined)
+    }
+  }
+}
+
+/** Inherit only ordinary shell/tool resolution variables, not provider keys or
+ * arbitrary credentials from the Electron host's environment. This is not
+ * a sandbox; every command still requires explicit approval. */
+export function terminalEnvironment(env=process.env){
+  const allowed=new Set(['path','pathext','systemroot','windir','comspec','temp','tmp','userprofile','homedrive','homepath','home','username','userdomain','localappdata','appdata','programfiles','programfiles(x86)','programw6432','programdata','commonprogramfiles','commonprogramfiles(x86)','commonprogramw6432','systemdrive','os','processor_architecture','number_of_processors','psmodulepath'])
+  return Object.fromEntries(Object.entries(env).filter(([key,value])=>allowed.has(key.toLowerCase())&&typeof value==='string'))
+}
+
+// Packaged shell activation can be brokered outside the Job even if the
+// executable is addressed directly. Prefer the native non-packaged shell;
+// fall back to Windows PowerShell rather than risk an unmanaged child.
+async function resolveCommandShell(){
+  for(const candidate of await resolveNativeShells()){
+    const executable=candidate.executable
+    if(/\\WindowsApps\\/i.test(executable))continue
+    try{
+      const info=await lstat(executable)
+      if(info.isFile()&&!info.isSymbolicLink())return candidate
+    }catch{continue}
+  }
+}

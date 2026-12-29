@@ -8,18 +8,10 @@ import { DropdownMenu, type MenuItem } from '../ui/components/dropdown-menu/Drop
 import { Input } from '../ui/components/input/Input'
 import type { FileExplorerNode, FileExplorerRowProps } from '../ui/components/file-explorer/FileExplorer'
 import type { ProjectBatchEntry, ProjectBatchOutcome, ProjectTransferSource, WorkspaceResult } from '../../shared/projectWorkspace'
+import { beginExplorerMentionDrag, endExplorerMentionDrag, explorerDragType, readExplorerMentionDrag } from '../../shared/explorerDrag'
 import styles from './ExplorerFileActions.module.css'
 
-const dragType = 'application/x-tidecode-explorer'
 const renameFocusClass = 'tidecode-rename-focus'
-
-interface FileSource {
-  relative: string
-  label: string
-  move: boolean
-  folder: boolean
-  ticket: Promise<WorkspaceResult<ProjectTransferSource>>
-}
 
 interface FileTarget { relative: string; label: string }
 interface BatchSource { entries: FileExplorerNode[]; move: boolean; ticket: Promise<WorkspaceResult<ProjectTransferSource>> }
@@ -48,6 +40,7 @@ interface ContextMenu {
 interface ExplorerFileActionsProps {
   projectId?: string
   projectName?: string
+  projectRoot?: string
   expandFolder: (id: string) => boolean
   onOpen: (id: string) => void
   onSelect: (id: string) => void
@@ -73,7 +66,7 @@ interface ExplorerFileActionsProps {
 function existingFolder(relative: string) { return relative.slice(0, Math.max(0, relative.lastIndexOf('/'))) }
 
 export function ExplorerFileActions({
-  projectId, projectName, expandFolder, onOpen, onSelect, onClearSelection, selectedNodes, selectionCleared, onTreeKeyDown, getRowClass, onMoved, onRemoved, onRestored, onCreated, entryLoaded,
+  projectId, projectName, projectRoot, expandFolder, onOpen, onSelect, onClearSelection, selectedNodes, selectionCleared, onTreeKeyDown, getRowClass, onMoved, onRemoved, onRestored, onCreated, entryLoaded,
   hasDraft, lockRename, lockPaths, renamePending, onImported, gitStatus, children,
 }: ExplorerFileActionsProps) {
   const bridge = window.tidecodeProjects
@@ -101,7 +94,8 @@ export function ExplorerFileActions({
   const latestHasDraft = useRef(hasDraft)
   const [createError, setCreateError] = useState<string>()
   const [creating, setCreating] = useState(false)
-  const drag = useRef<FileSource>(undefined)
+  const drag = useRef<BatchSource>(undefined)
+  const nativeDrag = useRef<BatchSource>(undefined)
   const dragScroll = useRef({ frame: 0, speed: 0 })
   const busy = useRef(false)
   const capture = useRef(0)
@@ -139,19 +133,6 @@ export function ExplorerFileActions({
     })
     return () => cancelAnimationFrame(frame)
   }, [children, focusAfterRename])
-
-  function sourceFor(node: FileExplorerNode, move: boolean, slot: 'clipboard' | 'drag'): FileSource | undefined {
-    const folder = node.children !== undefined
-    if (!bridge || !projectId || (folder && (!node.id || !move || slot !== 'clipboard'))) return undefined
-    return {
-      relative: node.id,
-      label: node.label,
-      move,
-      folder,
-      ticket: (folder ? bridge.captureFolder(projectId, node.id, 'clipboard') : bridge.captureFile(projectId, node.id, slot))
-        .catch(() => ({ ok: false, message: 'This file could not be selected.' })),
-    }
-  }
 
   function selectionFor(node?: FileExplorerNode) {
     return node && !selectedNodes.some(entry=>entry.id===node.id) ? [node] : [...selectedNodes]
@@ -228,57 +209,33 @@ export function ExplorerFileActions({
     finally {unlock();busy.current=false}
   }
 
-  async function transfer(source: FileSource, target: FileTarget, drop = false) {
-    if (!bridge || !projectId || busy.current) return
-    const reportFailure = (message: string) => {
-      if (!drop) {
-        setErrorTitle('File transfer unavailable')
-        setError(message)
-      }
-    }
-    const pendingEdits = 'Save or keep the pending edits before moving this file.'
-    const destination = [target.relative, source.label].filter(Boolean).join('/')
-    if (source.move && (hasDraft(source.relative, source.folder) || hasDraft(destination, source.folder))) {
-      reportFailure(pendingEdits)
-      return
-    }
-    const unlock = source.move ? lockRename(source.relative, destination, source.folder) : undefined
-    if (source.move && !unlock) {
-      reportFailure('Wait for the other file change to finish.')
-      return
-    }
+  async function paste(target: FileTarget) {
+    if (!bridge || !projectId || busy.current || renamePending) return
+    const source = clipboard
+    let internal = false
     busy.current = true
     try {
-      const ticket = await source.ticket
-      if (!ticket.ok) { reportFailure(ticket.message); return }
-      if (source.move && (latestHasDraft.current(source.relative, source.folder) || latestHasDraft.current(destination, source.folder))) {
-        reportFailure(pendingEdits)
-        return
-      }
-      const result = await (source.folder ? bridge.moveFolder(projectId, ticket.value.token, target.relative) :
-        bridge.transferFile(projectId, ticket.value.token, target.relative, source.move))
-      if (!result.ok) { reportFailure(result.message); return }
-      if (source.move) {
-        onMoved(source.relative, result.value, source.folder)
+      const ticket = source ? await source.ticket : undefined
+      const result = await bridge.pasteClipboard(projectId, target.relative, ticket?.ok ? ticket.value.token : undefined)
+      if (!result.ok) { setErrorTitle('Paste unavailable'); setError(result.message); return }
+      internal = result.value.kind === 'internal'
+      if (!internal) {
+        setClipboard(current => current === source ? undefined : current)
+        if (result.value.kind === 'imported' && result.value.count) onImported(target.relative)
       }
     } catch {
-      reportFailure('The file could not be transferred.')
-    } finally {
-      unlock?.()
-      busy.current = false
+      setErrorTitle('Paste unavailable')
+      setError('The clipboard items could not be pasted.')
+    } finally { busy.current = false }
+    if (!internal || !source) return
+    if (source.entries.some(node => node.children !== undefined && (target.relative === node.id || target.relative.startsWith(node.id + '/')))) {
+      setErrorTitle('File transfer unavailable'); setError('A folder cannot be transferred inside itself.'); return
     }
-  }
-
-  function paste(target: FileTarget) {
-    if (!clipboard || busy.current) return
-    if (clipboard.entries.some(node=>node.children!==undefined && (target.relative===node.id || target.relative.startsWith(node.id+'/')))) {
-      setErrorTitle('File transfer unavailable');setError('A folder cannot be transferred inside itself.');return
+    if (source.move && source.entries.some(node => existingFolder(node.id) === target.relative)) {
+      setErrorTitle('File transfer unavailable'); setError('One or more items are already in this folder.'); return
     }
-    if (clipboard.move && clipboard.entries.some(node=>existingFolder(node.id)===target.relative)) {
-      setErrorTitle('File transfer unavailable');setError('One or more items are already in this folder.');return
-    }
-    if (clipboard.move) setPending({ source: clipboard, target })
-    else void transferBatch(clipboard,target)
+    if (source.move) setPending({ source, target })
+    else void transferBatch(source, target)
   }
 
   function targetFor(node: FileExplorerNode): FileTarget {
@@ -486,7 +443,7 @@ export function ExplorerFileActions({
     if (!ctrl || event.shiftKey || event.altKey) return
     const key=event.key.toLowerCase()
     if(key==='c'||key==='x'){event.preventDefault();remember(items,key==='x')}
-    else if(key==='v'&&clipboard){event.preventDefault();paste(node?targetFor(node):{relative:'',label:projectName||'project root'})}
+    else if(key==='v'){event.preventDefault();void paste(node?targetFor(node):{relative:'',label:projectName||'project root'})}
   }
 
   function dropDestination(event: DragEvent<HTMLDivElement>) {
@@ -526,34 +483,46 @@ export function ExplorerFileActions({
   }
 
   function routeDrop(event: DragEvent<HTMLDivElement>, dropping: boolean) {
-    const internal = event.dataTransfer.types.includes(dragType)
-    const external = !internal && event.dataTransfer.types.includes('Files')
-    if (!internal && !external) return
-    // Even an unsupported drop must not navigate the Electron window.
+    const transfer = event.dataTransfer
+    const nativeFiles = transfer.types.includes('Files')
+    const tagged = transfer.types.includes(explorerDragType)
+    if (!nativeFiles && !tagged) return
     event.preventDefault()
-    const source = internal ? drag.current : undefined
+    const files = dropping && nativeFiles ? Array.from(transfer.files) : []
+    const matched = readExplorerMentionDrag(transfer, projectId, dropping ? 'drop' : 'over',
+      files.length ? bridge?.getDroppedPaths(files) ?? [] : [])
+    const source = matched ? drag.current : undefined
+    const external = !source && !tagged && !drag.current && nativeFiles
     const target = dropDestination(event)
-    const valid = Boolean(bridge && projectId && !busy.current && target &&
-      (external || (source && existingFolder(source.relative) !== target.relative)))
+    const valid = Boolean(bridge && projectId && !busy.current && !renamePending && target &&
+      (external || (source && source.entries.every(node => existingFolder(node.id) !== target.relative &&
+        !(node.children !== undefined && (target.relative === node.id || target.relative.startsWith(node.id + '/')))))))
     if (!dropping) {
       scrollWhileDragging(event)
-      event.dataTransfer.dropEffect = valid ? (external ? 'copy' : 'move') : 'none'
+      // The Windows native drag offers Copy/Link; an internal drop performs
+      // a separate guarded move without asking the operating system to move.
+      transfer.dropEffect = valid ? (nativeFiles ? 'copy' : 'move') : 'none'
       setDropTarget(valid ? target?.relative : undefined)
       return
     }
     stopDragScroll()
     setDropTarget(undefined)
     drag.current = undefined
+    endExplorerMentionDrag()
     if (!valid || !target) return
-    if (source) void transfer(source, target, true)
-    else void importDrop(target.relative, Array.from(event.dataTransfer.files))
+    if (source) void transferBatch(source, target)
+    else void importDrop(target.relative, files)
   }
 
   async function importDrop(directory: string, files: File[]) {
     if (!bridge || !projectId || !files.length) return
     busy.current = true
     try {
-      await bridge.importDroppedEntries(projectId, directory, files).catch(() => undefined)
+      const result = await bridge.importDroppedEntries(projectId, directory, files)
+      if (!result.ok) { setErrorTitle('File transfer unavailable'); setError(result.message) }
+    } catch {
+      setErrorTitle('File transfer unavailable')
+      setError('The dropped items could not be imported.')
     } finally {
       onImported(directory)
       busy.current = false
@@ -575,7 +544,7 @@ export function ExplorerFileActions({
       className: [getRowClass(node.id, landing || renaming), landing ? styles.dropTarget : '',
         cut ? styles.cutRow : '', renaming ? styles.renameRow : '',
         focusAfterRename === node.id ? renameFocusClass : ''].filter(Boolean).join(' '),
-      draggable: !folder && !renaming && !(selectedNodes.length>1&&selectedNodes.some(entry=>entry.id===node.id)) && Boolean(bridge && projectId && !hasDraft(node.id)),
+      draggable: !renaming && Boolean(node.id && !node.id.startsWith(':') && bridge && projectId && !hasDraft(node.id, folder)),
       onContextMenu: event => {
         event.preventDefault()
         event.stopPropagation()
@@ -587,13 +556,48 @@ export function ExplorerFileActions({
         if (!event.defaultPrevented) onTreeKeyDown(event, node.id)
       },
       onDragStart: event => {
-        const source = sourceFor(node, true, 'drag')
-        if (!source) { event.preventDefault(); return }
+        if (!bridge || !projectId || busy.current || renamePending || nativeDrag.current) { event.preventDefault(); return }
+        const entries = checkBatch(selectionFor(node))
+        if (!entries) { event.preventDefault(); return }
+        const source: BatchSource = { entries, move: true,
+          ticket: bridge.captureEntries(projectId, batchEntries(entries), 'drag')
+            .catch(() => ({ ok: false, message: 'The items could not be selected.' })) }
         drag.current = source
-        event.dataTransfer.effectAllowed = 'move'
-        event.dataTransfer.setData(dragType, 'file')
+        event.dataTransfer.effectAllowed = 'copyMove'
+        const separator = projectRoot?.startsWith('/') ? '/' : '\\'
+        const absolute = projectRoot ? entries.map(entry => projectRoot + (projectRoot.endsWith(separator) ? '' : separator) +
+          entry.id.split('/').join(separator)) : []
+        beginExplorerMentionDrag(projectId, entries.map(entry => ({ path: entry.id, kind: entry.children === undefined ? 'file' : 'directory' })),
+          event.dataTransfer, bridge.nativeFileDragSupported ? absolute : [])
+        // Test/DOM-only drag events retain the same guarded HTML drag path.
+        // Actual desktop gestures start the OS drag instead of a second HTML drag.
+        if (!event.nativeEvent.isTrusted || !bridge.nativeFileDragSupported || !absolute.length) return
+        event.preventDefault()
+        event.stopPropagation()
+        nativeDrag.current = source
+        void source.ticket.then(async ticket => {
+          if (!ticket.ok) throw new Error(ticket.message)
+          const result = await bridge.startNativeDrag(projectId, ticket.value.token)
+          if (!result.ok) throw new Error(result.message)
+        }).catch(error => {
+          setErrorTitle('File transfer unavailable')
+          setError(error instanceof Error ? error.message : 'The items could not be dragged.')
+        }).finally(() => {
+          // Windows posts the drop to the renderer while its native drag loop
+          // unwinds. Keep the ticket briefly until the queued drop can run.
+          window.setTimeout(() => {
+            if (nativeDrag.current !== source) return
+            nativeDrag.current = undefined
+            if (drag.current === source) { drag.current = undefined; endExplorerMentionDrag() }
+            stopDragScroll()
+            setDropTarget(undefined)
+          }, 100)
+        })
       },
-      onDragEnd: () => { stopDragScroll(); drag.current = undefined; setDropTarget(undefined) },
+      onDragEnd: () => {
+        if (nativeDrag.current) return
+        stopDragScroll(); drag.current = undefined; endExplorerMentionDrag(); setDropTarget(undefined)
+      },
     }
   }
 
@@ -609,7 +613,7 @@ export function ExplorerFileActions({
       item('open','Open',()=>{for(const entry of items.filter(entry=>entry.children===undefined).slice(0,maxBatch))onOpen(entry.id)},!items.some(entry=>entry.children===undefined)||items.length>maxBatch),
       item('cut','Cut',()=>remember(items,true),selected.some(entry=>hasDraft(entry.id,entry.children!==undefined))),
       item('copy','Copy',()=>remember(items,false),selected.some(entry=>hasDraft(entry.id,entry.children!==undefined))),
-      item('paste','Paste',()=>paste(targetFor(node)),!clipboard),
+      item('paste','Paste',()=>paste(targetFor(node)),!projectId),
       {...item('delete','Delete',()=>beginDelete(items),selected.some(entry=>hasDraft(entry.id,entry.children!==undefined))||renamePending,false),danger:true,separatorBefore:true},
     ]
     const paths = node ? [
@@ -621,7 +625,7 @@ export function ExplorerFileActions({
       return [
         item('new-file', 'New File', () => beginCreate(target.relative, false, menu.anchor), !projectId, false),
         item('new-folder', 'New Folder', () => beginCreate(target.relative, true, menu.anchor), !projectId, false),
-        { ...item('paste', 'Paste', () => paste(target), !clipboard), separatorBefore: true },
+        { ...item('paste', 'Paste', () => paste(target), !projectId), separatorBefore: true },
         ...(node?.id ? [
           item('rename', 'Rename', () => beginMutation(node, 'rename', menu.anchor), hasDraft(node.id, true) || renamePending, false),
           item('cut', 'Cut', () => remember([node], true), hasDraft(node.id, true)),
@@ -637,6 +641,7 @@ export function ExplorerFileActions({
       item('rename', 'Rename', () => beginMutation(node, 'rename', menu.anchor), hasDraft(node.id) || renamePending, false),
       item('cut', 'Cut', () => remember([node], true), hasDraft(node.id)),
       item('copy', 'Copy', () => remember([node], false)),
+      item('paste', 'Paste', () => paste(targetFor(node)), !projectId),
       ...paths,
     ]
   }

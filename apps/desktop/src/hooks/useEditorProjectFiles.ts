@@ -134,13 +134,14 @@ export function useEditorProjectFiles(
     setVisibleBatches(new Map(batches.current))
   }
   function finishExplorerBatch(id: string) {
+    let changed=false
     for (const [project, current] of batches.current) {
       if (current.id !== id) continue
       if (project === projectId) batches.current.set(project, { ...current, finished: true })
       else batches.current.delete(project)
-      setVisibleBatches(new Map(batches.current))
-      break
+      changed=true
     }
+    if(changed)setVisibleBatches(new Map(batches.current))
   }
   const watchId = useId()
   const revision = snapshot.revision

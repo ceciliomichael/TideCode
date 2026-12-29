@@ -13,6 +13,7 @@ export interface ChatModelOption {
   id?: string
   efforts: string[]
   defaultEffort: string
+  supportsFastTier?: boolean
   reasoningMode?: string
   contextWindowTokens?: number
 }
@@ -83,7 +84,7 @@ export function ChatModelPicker({ models, value, onValueChange, open, onOpenChan
   const root = useRef<HTMLDivElement>(null)
   const label = models.find(model => model.value === value)?.label ?? 'No model'
   return <Popover ref={root} label="Model" open={open} onOpenChange={onOpenChange}
-    side={inline ? 'bottom' : 'top'} panelWidth={240} disabled={!models.length} className={styles.picker}
+    side={inline ? 'bottom' : 'top'} panelWidth={260} disabled={!models.length} className={styles.picker}
     triggerProps={{ role: 'combobox', 'aria-haspopup': 'listbox', variant: 'ghost', size: 'sm', className: composer.selector,
       onKeyDown: event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); onOpenChange(true) } } }}
     triggerContent={<><span className={styles.triggerLabel}>{label}</span><ChevronDown size={12} aria-hidden="true" /></>}>

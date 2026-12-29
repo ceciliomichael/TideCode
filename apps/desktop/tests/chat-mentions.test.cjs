@@ -91,3 +91,44 @@ test('attachment aliases serialize once, preserve UTF-16 ranges, and safely shar
   assert.equal(messageWithFilePaths(inserted),'😄 @src/cat.png @attachments/test.png @attachments/cat.png ')
   assert.equal(inserted.mentions.every(item=>inserted.text.slice(item.start,item.end)===item.label),true)
 })
+
+test('explorer mentions insert files and folders without consuming neighboring text', () => {
+  const { insertBoundMentions } = require('../src/shared/composerMentions.ts')
+  const original = plain('Look🙂after')
+  const result = insertBoundMentions(original, 'Look🙂'.length, [
+    {path:'src/two words.txt',kind:'file'},
+    {path:'src/assets',kind:'directory'},
+    {path:'test/two words.txt',kind:'file'},
+  ])
+  assert.equal(result.draft.text, 'Look🙂 @src/two words.txt @assets @test/two words.txt after')
+  assert.equal(messageWithFilePaths(result.draft), 'Look🙂 @src/two words.txt @src/assets @test/two words.txt after')
+  assert.deepEqual(result.draft.mentions.map(item => item.kind), ['file','directory','file'])
+  assert.equal(result.draft.text.slice(result.caret),'after')
+  assert.ok(result.draft.mentions.every(item => result.draft.text.slice(item.start,item.end)===item.label))
+  const inside = insertBoundMentions(result.draft, result.draft.mentions[0].start+2, [{path:'docs',kind:'directory'}])
+  assert.deepEqual(inside.draft.mentions.map(item=>item.path), ['src/two words.txt','docs','src/assets','test/two words.txt'])
+})
+
+test('Explorer drag tickets bind only live same-project payloads and exact native paths', () => {
+  const { beginExplorerMentionDrag, endExplorerMentionDrag, readExplorerMentionDrag, explorerDragType } = require('../src/shared/explorerDrag.ts')
+  const transfer = {types:[], value:'', setData(type, value){ this.types=[type]; this.value=value }, getData(){ return this.value }}
+  const entries = [{path:'src/a.ts',kind:'file'},{path:'docs',kind:'directory'}]
+  assert.equal(readExplorerMentionDrag(transfer,'project','drop'),null)
+  beginExplorerMentionDrag('project',entries,transfer,['C:/App/src/a.ts','C:/App/docs'])
+  assert.deepEqual(transfer.types,[explorerDragType])
+  assert.deepEqual(readExplorerMentionDrag(transfer,'project','over'),entries)
+  assert.deepEqual(readExplorerMentionDrag(transfer,'project','drop'),entries)
+  assert.equal(readExplorerMentionDrag(transfer,'other','drop'),null)
+  const fake = {...transfer, value:'file'}
+  assert.equal(readExplorerMentionDrag(fake,'project','drop'),null)
+  const native = {...transfer,types:['Files']}
+  assert.deepEqual(readExplorerMentionDrag(native,'project','over'),entries)
+  assert.equal(readExplorerMentionDrag(native,'project','drop',['C:/Other/src/a.ts','C:/App/docs']),null)
+  assert.deepEqual(readExplorerMentionDrag(native,'project','drop',['c:/app/docs','c:/app/src/a.ts']),entries)
+  assert.equal(readExplorerMentionDrag(native,'project','drop',['C:/App/src/a.ts','C:/App/docs','C:/App/extra']),null)
+  endExplorerMentionDrag()
+  assert.equal(readExplorerMentionDrag(transfer,'project','drop'),null)
+  assert.equal(readExplorerMentionDrag(native,'project','drop',['C:/App/docs','C:/App/src/a.ts']),null)
+  beginExplorerMentionDrag('project',[{path:'../outside',kind:'file'}],transfer)
+  assert.equal(readExplorerMentionDrag(transfer,'project','over'),null)
+})

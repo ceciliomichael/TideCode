@@ -382,3 +382,45 @@ test('two chats create identical paths and alternate their own historical snapsh
    for(const file of names){assert.ok(saved.includes('A '+file));assert.ok(saved.includes('B '+file))}
  }finally{await store.close()}
 })
+
+test('external absolute mutations and workspace-relative mutations share a durable Revert/Redo preview',async t=>{
+ const {root,temp,recycle}=await fixture(t)
+ const {ChatStore}=await storeModule
+ const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
+ const {appliedReceipt}=await import('../electron/ai/codeMode/mutations.ts')
+ const {captureSnapshot,planRollback,planRedo,executeRollback,rollbackDisplayPath}=await rollback
+ const home=path.join(temp,'home');await mkdir(home)
+ const external=path.join(temp,'outside.txt'),inside=path.join(root,'inside.txt')
+ let store=new ChatStore(home,async()=>root)
+ try{
+   await store.begin(request('one'))
+   const signal=new AbortController().signal
+   const {dispatch}=createWorkspaceRegistry(async()=>root,undefined,{mode:'Full access',recycle,ask:async()=>assert.fail(),apply:async prepared=>{
+      const before=await captureSnapshot(prepared.root,prepared.relative),receipt=appliedReceipt(prepared.preview)
+      await store.beginMutation('one',prepared.root,prepared.preview,prepared.beforeHash,prepared.afterHash,receipt,before)
+      const applied=await prepared.apply(signal)
+      const after=await captureSnapshot(prepared.root,prepared.relative)
+      await store.finishMutation('one',prepared.preview.id,'applied',receipt,after)
+      return {status:'applied',path:prepared.preview.path,revision:applied.revision}
+   }})
+   assert.equal((await dispatch('write',{path:'inside.txt',content:'inside'},signal)).status,'applied')
+   assert.equal((await dispatch('write',{path:external,content:'outside'},signal)).status,'applied')
+   const alias=process.platform==='win32'?external[0].toLowerCase()+external.slice(1):external
+   assert.equal((await dispatch('edit',{path:alias,edits:[{oldText:'outside',newText:'outside updated'}]},signal)).status,'applied')
+   await store.checkpoint('one','done','',1,null,{id:'one',type:'completed'})
+   const source=await store.rollbackSource('thread','one','one')
+   assert.deepEqual(source.roots,[root])
+   const changes=await planRollback(root,source.operations)
+   assert.deepEqual(changes.map(change=>rollbackDisplayPath(change)),['inside.txt',external])
+   const s={...session(root,changes),tailId:'one'}
+   await store.createRollback(s)
+   await executeRollback(s,false,false,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
+   assert.equal(await existence(inside),false);assert.equal(await existence(external),false)
+   await store.close();store=new ChatStore(home,async()=>root)
+   const pending=(await store.reverts())[0]
+   await writeFile(external,'newer')
+   const redo=await planRedo(pending);await store.prepareRedo(pending,redo)
+   await executeRollback({...pending,changes:redo,state:'redoing'},true,false,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
+   assert.equal(await readFile(inside,'utf8'),'inside');assert.equal(await readFile(external,'utf8'),'outside updated')
+ }finally{await store.close()}
+})

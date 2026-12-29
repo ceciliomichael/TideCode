@@ -396,7 +396,7 @@ test('optional confirmation guidance appears only on capability transitions, per
       const visible=await store.begin({...request(id),text,approvalMode:mode},undefined,undefined,context)
       assert.equal(visible.at(-1).content,text)
       const current=context.at(-1).content
-      if(index===2||index===6)assert.match(current,/<tool_options>.*requireApproval:true/)
+      if(index===2||index===6){assert.match(current,/<tool_options>.*requireApproval:true/);assert.match(current,/Judge the effect, not just the function name/);assert.match(current,/paths outside the workspace/)}
       else if(index===4)assert.match(current,/<tool_options>Omit the optional second argument/)
       else assert.equal(current,text)
       assert.deepEqual(context.slice(0,previous.length),previous)

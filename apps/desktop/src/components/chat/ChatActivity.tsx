@@ -102,8 +102,8 @@ function LiveMutationReceipt({receipt,runId}:{receipt:Extract<WorkspaceToolRecei
   </div>
 }
 
-export const LiveChatActivity = memo(function LiveChatActivity({ id, threadId, reasoning, running, hasText, startedAt, reasoningStartedAt, firstTextAt, finishedAt, toolReceipts = [], activityPhase, pendingApproval, reasoningSegments, textSegments, text, compact }: {
-  id:string; threadId?:string; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
+export const LiveChatActivity = memo(function LiveChatActivity({ id, threadId, projectId, reasoning, running, hasText, startedAt, reasoningStartedAt, firstTextAt, finishedAt, toolReceipts = [], activityPhase, pendingApproval, reasoningSegments, textSegments, text, compact }: {
+  id:string; threadId?:string; projectId?:string; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
 }) {
   const phase = activityPhase ?? (hasText ? 'text' : reasoning.trim() ? 'reasoning' : 'waiting')
   const waiting = running && phase === 'waiting' && !pendingApproval
@@ -130,7 +130,7 @@ export const LiveChatActivity = memo(function LiveChatActivity({ id, threadId, r
   })
   const activityRows:ReactNode[]=[]
   function steerBubble(receipt:Extract<WorkspaceToolReceipt,{kind:'steer'}>){
-    return <div key={receipt.id} className={messageStyles.userMessage} aria-label="You" data-activity-kind="steer"><ChatUserMessage threadId={threadId} text={receipt.text} draft={receipt.draft}/></div>
+    return <div key={receipt.id} className={messageStyles.userMessage} aria-label="You" data-activity-kind="steer"><ChatUserMessage threadId={threadId} projectId={projectId} text={receipt.text} draft={receipt.draft}/></div>
   }
   const steerReceipts = toolReceipts.filter((receipt):receipt is Extract<WorkspaceToolReceipt,{kind:'steer'}>=>receipt.kind==='steer')
 
@@ -161,7 +161,7 @@ export const LiveChatActivity = memo(function LiveChatActivity({ id, threadId, r
     }
     activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':undefined}
       label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.label}>
-      {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt}/>}
+      {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt} threadId={threadId}/>}
       {receipt.limited&&<div className={styles.result}><p>Limited result</p></div>}
     </Disclosure>)
   }

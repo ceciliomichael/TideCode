@@ -15,8 +15,15 @@
 .trigger, .waiting, [data-activity-kind="change"] > .toolName { user-select: none; }
 .trigger:hover, .trigger:focus-visible { color: var(--ss-text); }
 .trigger:focus-visible { outline: 1px solid var(--ss-focus); outline-offset: 3px; }
-.trigger svg { flex: none; transition: rotate 140ms ease; }
-.trigger[aria-expanded="true"] svg { rotate: 90deg; }
+.trigger > svg {
+  display: block; flex: none; align-self: center;
+  /* Match the visible cap-height center without moving the label or changing
+     the 20px activity row and its established message spacing. */
+  translate: 0 -.03em;
+  translate: 0 calc((1cap - 1em) / 8);
+  transition: rotate 140ms ease;
+}
+.trigger[aria-expanded="true"] > svg { rotate: 90deg; }
 .body { margin-block-start: var(--activity-gap); }
 .workBody, .toolRows { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--activity-gap); }
 .workBody:not(:has(> [data-activity-kind="steer"])) { opacity: .9; }
@@ -170,3 +177,9 @@
 .disclosure[data-activity-kind="work"] > .body > .workBody > [data-activity-kind="steer"] {
   margin-inline-start: calc(-1 * (var(--chat-assistant-width-inset) / 2 + var(--chat-assistant-content-inset) + var(--chat-content-indent, 6px)));
 }
+
+.commandApproval { display:grid; gap:4px; padding:8px; min-width:0; font-size:12px; overflow-wrap:anywhere; }
+.commandApproval p { margin:0; }
+.commandApproval p:first-child { display:flex; gap:6px; align-items:center; font-weight:600; }
+.commandApproval p:last-child { color:var(--ss-muted); }
+.commandApproval pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; padding:6px; margin:0; background:var(--ss-bg); border-radius:4px; user-select:text; }

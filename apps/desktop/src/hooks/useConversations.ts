@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AiRunEvent, ApprovalMode } from '../shared/ai'
+import type { AiRunEvent, ApprovalMode, ServiceTier } from '../shared/ai'
 import type { ChatStartRequest, ChatThreadPatch, FollowUpEntry } from '../shared/chatHistory'
 import { codeModeExample, type CodeModeExample } from '../shared/codeModePrompt'
 import { advanceReasoning, advanceAssistantText } from '../shared/reasoningTimeline'
@@ -401,7 +401,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
 
   /** Ordinary turns paint immediately; a replacement must not truncate the UI
    * until the single guarded SQLite transaction actually committed. */
-  function start(text: string, original: ComposerDraft, profileId: string, model: string, effort?: string, replace?: ChatStartRequest['replace'], switchFromProfileId?: string, queued?:FollowUpEntry): Promise<boolean> | undefined {
+  function start(text: string, original: ComposerDraft, profileId: string, model: string, effort?: string, replace?: ChatStartRequest['replace'], switchFromProfileId?: string, queued?:FollowUpEntry, serviceTier:ServiceTier='standard'): Promise<boolean> | undefined {
     const bridge = window.tidecodeAi
     const thread=queued?conversationsRef.current.find(item=>item.id===queued.threadId):active
     const targetProject=queued?.projectId??currentProjectId
@@ -439,7 +439,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       finish(runId, run, 'error'); setHistoryError(message)
       return false
     }
-    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: targetProject, title, text, draft, replace, switchFromProfileId,approvalMode:queued?.approvalMode??approvalMode,followUpId:queued?.id }).then(result => {
+    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: targetProject, title, text, draft, replace, switchFromProfileId,approvalMode:queued?.approvalMode??approvalMode,serviceTier:queued?.serviceTier??serviceTier,followUpId:queued?.id }).then(result => {
       if (!result.ok) return fail(result.message)
       const canonical = result.value.text
       if (result.value.codeModeExample) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, codeModeExample: result.value.codeModeExample } : thread))
@@ -479,7 +479,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     })
   }
   useLayoutEffect(()=>{drainQueue.current=drainPending})
-  function enqueueActive(text:string,draft:ComposerDraft,behavior:'queue'|'steer',model?:string,effort?:string){
+  function enqueueActive(text:string,draft:ComposerDraft,behavior:'queue'|'steer',model?:string,effort?:string,serviceTier?:ServiceTier){
     if(!active||active.archived||!window.tidecodeAi?.enqueueFollowUp)return false
     const threadId=active.id,runId=activeRuns.current.get(threadId)
     if(!runId)return false
@@ -487,7 +487,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     if(!followUpsRef.current.some(entry=>entry.threadId===threadId))pausePending(threadId,false)
     const id=crypto.randomUUID()
     void queueOperation(async()=>{
-      const result=await window.tidecodeAi!.enqueueFollowUp(runId,{id,text,draft,behavior,model,effort,approvalMode})
+      const result=await window.tidecodeAi!.enqueueFollowUp(runId,{id,text,draft,behavior,model,effort,approvalMode,serviceTier})
       if(!result.ok)throw new Error(result.message)
       // Persistence succeeded. A failed refresh must not restore a duplicate draft.
       try{await refreshFollowUps()}
@@ -567,9 +567,10 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     togglePin,
     toggleArchive,
     composerDraft: { ...editorTabs.draftFor(draftKey), onChange: (draft: ComposerDraft) => editorTabs.updateDraft(draftKey, draft) },
-    send: (text: string, draft: ComposerDraft, profile: string, model: string, effort?: string, switchFromProfileId?: string) => !!start(text,draft,profile,model,effort,undefined,switchFromProfileId),
-    replaceTurn: (text: string, draft: ComposerDraft, profile: string, model: string, effort: string | undefined, replace: NonNullable<ChatStartRequest['replace']>, switchFromProfileId?: string) =>
-      start(text,draft,profile,model,effort,replace,switchFromProfileId) ?? Promise.resolve(false),
+    clearSentDraft: (draft: ComposerDraft) => editorTabs.clearSentDraft(draftKey,draft),
+    send: (text: string, draft: ComposerDraft, profile: string, model: string, effort?: string, switchFromProfileId?: string, serviceTier?:ServiceTier) => !!start(text,draft,profile,model,effort,undefined,switchFromProfileId,undefined,serviceTier),
+    replaceTurn: (text: string, draft: ComposerDraft, profile: string, model: string, effort: string | undefined, replace: NonNullable<ChatStartRequest['replace']>, switchFromProfileId?: string, serviceTier?:ServiceTier) =>
+      start(text,draft,profile,model,effort,replace,switchFromProfileId,undefined,serviceTier) ?? Promise.resolve(false),
     cancelActive: () => { if (activeId) void cancelThread(activeId, false) }, cancelThread, focusComposer,
     pendingFollowUps: followUps.filter(entry=>entry.threadId===activeId),
     followUpsPaused: !!activeId&&pausedFollowUps.current.has(activeId),

@@ -1,10 +1,12 @@
 import { ChatStore } from './chat/chatStore'
 import { registerChatIpc } from './chat/registerChatIpc'
+import { AiTerminalProcesses } from './ai/terminal/processes'
 import { registerAiIpc } from './ai/registerAiIpc'
-import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerProjectIpc } from './projects/registerProjectIpc'
+import { markdownWebUrl } from '../src/shared/markdownLinks'
 
 const mainDirectory = __dirname
 const rendererPath = path.join(mainDirectory, '../dist/index.html')
@@ -53,6 +55,21 @@ function createWindow() {
       : {}),
   })
 
+  // Keep the desktop renderer on the app. Ordinary web links, including
+  // modified clicks that request a new window, belong in the OS browser.
+  const openWebLink = (value: string) => {
+    const url = markdownWebUrl(value)
+    if (url) void shell.openExternal(url).catch(error => console.error('Could not open web link:', error))
+  }
+  window.webContents.on('will-navigate', event => {
+    event.preventDefault()
+    openWebLink(event.url)
+  })
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openWebLink(url)
+    return { action: 'deny' }
+  })
+
   if (devServerUrl) return window.loadURL(devServerUrl)
   return window.loadFile(rendererPath)
 }
@@ -83,10 +100,11 @@ app.on('activate', () => {
 })
 
 void app.whenReady().then(() => {
-  const { flushWorkspaceState, closeTerminals, rootForProject } = registerProjectIpc(devServerUrl || pathToFileURL(rendererPath).href)
+  const { flushWorkspaceState, closeTerminals, rootForProject, listProjectRoots } = registerProjectIpc(devServerUrl || pathToFileURL(rendererPath).href)
   const history = new ChatStore(app.getPath('home'), rootForProject)
-  registerChatIpc(devServerUrl || pathToFileURL(rendererPath).href, history)
-  const closeAi = registerAiIpc(devServerUrl || pathToFileURL(rendererPath).href, history, rootForProject)
+  const aiTerminals=new AiTerminalProcesses()
+  registerChatIpc(devServerUrl || pathToFileURL(rendererPath).href, history,id=>aiTerminals.stopMatching(scope=>scope.threadId===id))
+  const closeAi = registerAiIpc(devServerUrl || pathToFileURL(rendererPath).href, history, rootForProject,aiTerminals,listProjectRoots)
   app.once('will-quit', event => {
     event.preventDefault()
     closeTerminals()

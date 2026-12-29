@@ -21,8 +21,8 @@ function rememberKnownSystem(source: string,count: number) {
   try { localStorage.setItem(systemCacheKey, JSON.stringify(knownSystem)) } catch { /* local-only cache */ }
 }
 
-export function useContextEstimate(conversationId: string | undefined, model: string, messages: readonly ChatMessage[] = empty, rawModel = model, example?: CodeModeExample): ContextEstimate {
-  const systemText = useMemo(() => createContextSystemText(example), [example])
+export function useContextEstimate(conversationId: string | undefined, model: string, messages: readonly ChatMessage[] = empty, rawModel = model, example?: CodeModeExample,terminalEnabled=false): ContextEstimate {
+  const systemText = useMemo(() => createContextSystemText(example,terminalEnabled), [example,terminalEnabled])
   const customSystemTokens = useMemo(() => new TextEncoder().encode(systemText).length, [systemText])
   const latest = messages.at(-1)
   const measured = latest?.live?.status === 'running' || latest?.live?.model === rawModel ? latest?.live?.contextEstimate : undefined
