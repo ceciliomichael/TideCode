@@ -17,6 +17,8 @@ export interface CommandItem {
   keywords?: readonly string[];
   /** Display only; does not register an action shortcut. */
   shortcut?: readonly string[];
+  /** Marks the current destination independently of keyboard or pointer focus. */
+  current?: boolean;
   disabled?: boolean;
   onSelect: () => void;
 }

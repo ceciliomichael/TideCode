@@ -35,26 +35,25 @@ export function isPage(target: HTMLElement) {
   return target === document.scrollingElement;
 }
 
+function isTopLayerHost(node: HTMLElement) {
+  return node.matches("dialog[open]") || (CSS.supports("selector(:popover-open)") && node.matches(":popover-open"));
+}
+
 export function getLayerHost(target: HTMLElement): HTMLElement {
   for (let node: HTMLElement | null = target; node; node = node.parentElement) {
-    if (node.matches("dialog[open]")) return node;
-    if (
-      CSS.supports("selector(:popover-open)") &&
-      node.matches(":popover-open")
-    )
-      return node;
+    if (isTopLayerHost(node)) return node;
   }
   return document.body;
 }
 
-function scrollable(target: HTMLElement, axis: ScrollAxis) {
+function scrollable(target: HTMLElement, axis: ScrollAxis, computed?: CSSStyleDeclaration) {
   const adapter = getScrollAdapter(target);
   if (adapter) {
     const { viewport, content } = adapter.read(axis);
     return hasScrollOverflow(viewport, content);
   }
   if (target instanceof HTMLSelectElement) return false;
-  const style = getComputedStyle(target);
+  const style = computed ?? getComputedStyle(target);
   const vertical = axis === "vertical";
   const overflow = vertical ? style.overflowY : style.overflowX;
   if (isPage(target)) {
@@ -81,14 +80,15 @@ export function findScrollTargets(hit: Element | null): ScrollTargets {
       start = node;
       break;
     }
-    if (node instanceof HTMLElement && getLayerHost(node) === node) break;
+    if (node instanceof HTMLElement && (node === document.body || isTopLayerHost(node))) break;
   }
   for (let node = start; node; node = node.parentElement) {
     if (!(node instanceof HTMLElement)) continue;
+    const computed = getScrollAdapter(node) ? undefined : getComputedStyle(node);
     for (const axis of axes) {
-      if (!result[axis] && scrollable(node, axis)) result[axis] = node;
+      if (!result[axis] && scrollable(node, axis, computed)) result[axis] = node;
     }
-    if (getLayerHost(node) === node && node !== document.body) return result;
+    if (isTopLayerHost(node)) return result;
     if (result.vertical && result.horizontal) return result;
   }
   if (page instanceof HTMLElement && hit) {
@@ -103,7 +103,7 @@ function px(value: string) {
   return Math.max(0, parseFloat(value) || 0);
 }
 
-function clientBox(target: HTMLElement) {
+function clientBox(target: HTMLElement, computed?: CSSStyleDeclaration) {
   if (isPage(target)) {
     return {
       left: 0,
@@ -115,7 +115,7 @@ function clientBox(target: HTMLElement) {
     };
   }
   const rect = target.getBoundingClientRect();
-  const style = getComputedStyle(target);
+  const style = computed ?? getComputedStyle(target);
   const leftBorder = px(style.borderLeftWidth);
   const rightBorder = px(style.borderRightWidth);
   const topBorder = px(style.borderTopWidth);
@@ -143,8 +143,8 @@ function clientBox(target: HTMLElement) {
 
 // A scrollbar uses the full track. Only its paint is clipped by rounded
 // surfaces; using the radius as track padding leaves a gap at each end.
-function cornerRadii(element: HTMLElement, box: ReturnType<typeof clientBox>) {
-  const style = getComputedStyle(element);
+function cornerRadii(element: HTMLElement, box: ReturnType<typeof clientBox>, computed?: CSSStyleDeclaration) {
+  const style = computed ?? getComputedStyle(element);
   const corners = [
     style.borderTopLeftRadius,
     style.borderTopRightRadius,
@@ -177,13 +177,15 @@ export function readThumb(
   target: HTMLElement,
   axis: ScrollAxis,
 ): ScrollThumb | null {
-  if (!target.isConnected || !scrollable(target, axis)) return null;
+  if (!target.isConnected) return null;
+  const style = getComputedStyle(target);
+  if (!scrollable(target, axis, style)) return null;
   const vertical = axis === "vertical";
   const adapter = getScrollAdapter(target);
   const metrics = adapter?.read(axis);
   const track = adapter?.trackElement ?? target;
-  const box = clientBox(track);
-  const style = getComputedStyle(target);
+  const trackStyle = track === target ? style : getComputedStyle(track);
+  const box = clientBox(track, trackStyle);
   const thickness = px(style.getPropertyValue("--ss-scrollbar-size")) || 4;
   const { scaleX, scaleY } = box;
   if (!scaleX || !scaleY) return null;
@@ -205,7 +207,7 @@ export function readThumb(
   };
   const surfaces = isPage(track)
     ? []
-    : [{ box, radii: cornerRadii(track, box) }];
+    : [{ box, radii: cornerRadii(track, box, trackStyle) }];
   const host = getLayerHost(track);
   for (
     let parent = track.parentElement;
@@ -214,9 +216,13 @@ export function readThumb(
   ) {
     if (parent === document.body || parent === document.documentElement) break;
     const parentStyle = getComputedStyle(parent);
-    const clip = clientBox(parent);
     const clipsX = clipOverflow.test(parentStyle.overflowX);
     const clipsY = clipOverflow.test(parentStyle.overflowY);
+    if (!clipsX && !clipsY) {
+      if (parent === host) break;
+      continue;
+    }
+    const clip = clientBox(parent, parentStyle);
     if (clipsX) {
       visible.left = Math.max(visible.left, clip.left);
       visible.right = Math.min(visible.right, clip.right);
@@ -226,7 +232,7 @@ export function readThumb(
       visible.bottom = Math.min(visible.bottom, clip.bottom);
     }
     if (clipsX && clipsY)
-      surfaces.push({ box: clip, radii: cornerRadii(parent, clip) });
+      surfaces.push({ box: clip, radii: cornerRadii(parent, clip, parentStyle) });
     if (parent === host) break;
   }
   if (visible.right <= visible.left || visible.bottom <= visible.top)
@@ -245,7 +251,7 @@ export function readThumb(
   // Only real occupied space (resize handle or the other thumb)
   // shortens a track. Rounded corners clip the paint rather than its travel.
   const reserveCorner =
-    !vertical && scrollable(target, "vertical") ? thickness : 0;
+    !vertical && scrollable(target, "vertical", style) ? thickness : 0;
   const resizeInset =
     target instanceof HTMLTextAreaElement && style.resize !== "none" ? 14 : 0;
   const start = Math.max(

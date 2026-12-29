@@ -116,6 +116,7 @@
   isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--history-pin-width) var(--history-archive-width);
+  column-gap: 0;
 }
 
 .palette.historyPalette :global([data-command-group-label]) {
@@ -161,8 +162,9 @@
   background: transparent;
 }
 
-/* Paint one CommandPalette highlight across the title and its sibling actions. */
+/* Paint one CommandPalette highlight across the current, hovered or keyboard-focused title and its sibling actions. */
 .palette.historyPalette :global([data-command-id^="thread-"]:has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"])):is(
+  [data-current="true"],
   [data-keyboard-active="true"],
   :has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"])[data-keyboard-active="true"]),
   :has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"]) + :is([data-command-id^="archive-thread-"],[data-command-id^="delete-thread-"])[data-keyboard-active="true"])
@@ -178,17 +180,21 @@
   inset-inline-start: 0;
   inset-inline-end: calc(-1 * (var(--history-pin-width) + var(--history-archive-width)));
   border-radius: var(--editor-palette-row-radius);
-  background: var(--ss-selected);
+  background: var(--history-row-highlight, var(--ss-hover));
   pointer-events: none;
   z-index: -1;
 }
 
-.palette.historyPalette :global([data-command-id^="thread-"]:has([data-history-current])) {
-  background: var(--ss-selected);
+.palette.historyPalette :global([data-command-id^="thread-"][data-current="true"]) {
+  --history-row-highlight: var(--ss-selected);
 }
 
-.palette.historyPalette :global([data-command-id^="thread-"]:hover:not(:has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"]))):not(:has([data-history-current]))) {
-  background: var(--ss-hover);
+.palette.historyPalette :global([data-command-id^="thread-"]:not([data-current="true"]):has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"])):is(
+  [data-keyboard-active="true"],
+  :has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"])[data-keyboard-active="true"]),
+  :has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"]) + :is([data-command-id^="archive-thread-"],[data-command-id^="delete-thread-"])[data-keyboard-active="true"])
+)) {
+  --history-row-highlight: var(--ss-focus-surface);
 }
 
 .palette.historyPalette :global(:is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"]))::before,

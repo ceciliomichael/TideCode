@@ -17,14 +17,15 @@ const resizeBenchmark = process.argv.includes('--resize-benchmark')
 const retention = process.argv.includes('--retention')
 const memoryExtended = process.argv.includes('--memory-extended')
 const streamBenchmark = process.argv.includes('--stream-benchmark')
-const longEditor = process.argv.includes('--long-editor-anchor')
+const currentCommand = process.argv.includes('--current-command-only')
+const longEditor = process.argv.includes('--long-editor-anchor') || currentCommand
 const longHistory = process.argv.includes('--long-history') || longEditor
 const imageHoverMemory = process.argv.includes('--image-hover-memory')
 const lazyActivityUi = process.argv.includes('--lazy-activity-ui')
 const diffSnapshotUi = process.argv.includes('--diff-snapshot-ui')
 let diffSnapshotReads = 0
 let lazyActivityReads = 0
-const historyCount = longHistory ? 500 : streamBenchmark ? 100 : 20
+const historyCount = currentCommand ? 5 : longHistory ? 500 : streamBenchmark ? 100 : 20
 const memoryConnected = process.argv.includes('--memory-connected') || streamBenchmark || idleProbe
 const chatMemory = process.argv.includes('--chat-memory')
 const readonlyMemory = process.argv.includes('--readonly-memory')
@@ -356,6 +357,68 @@ async function run() {
     await click('[data-command-id="'+resizeProjectId+'"]')
     await entry('alpha.ts')
     const openThread=async id=>{await label('Chat history');await until(id=>!!document.querySelector('[data-command-id="thread-'+id+'"]'),id);await click('[data-command-id="thread-'+id+'"]')}
+    if(currentCommand){
+      const close=async()=>{await win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});await until(()=>!document.querySelector('dialog[open]'))}
+      const assertCurrent=async(id,history=false)=>{
+        await until(id=>!!document.querySelector('dialog[open] [data-command-id="'+id+'"][aria-current="true"]'),id)
+        const result=await js((id,history)=>{
+          const row=document.querySelector('dialog[open] [data-command-id="'+id+'"]')
+          const style=getComputedStyle(row,history?'::before':null)
+          const probe=document.createElement('span');probe.style.backgroundColor='var(--ss-selected)';row.append(probe)
+          const expected=getComputedStyle(probe).backgroundColor;probe.remove()
+          return {count:document.querySelectorAll('dialog[open] [aria-current="true"]').length,background:style.backgroundColor,expected,end:style.insetInlineEnd}
+        },id,history)
+        assert.equal(result.count,1)
+        assert.equal(result.background,result.expected,'Current destination has persistent selected background')
+        if(history)assert.equal(result.end,'-60px','History highlight spans both action columns')
+      }
+      if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+      const assertHover=async(current,other,history=false)=>{
+        const bounds=await js((id,other,history)=>{
+          const current=document.querySelector('dialog[open] [data-command-id="'+id+'"]')
+          const row=document.querySelector('dialog[open] [data-command-id="'+other+'"]')
+          const a=current.getBoundingClientRect(), b=row.getBoundingClientRect()
+          return {x:Math.round(b.left+b.width*.35),y:Math.round(b.top+b.height*.5),gap:Math.max(b.top-a.bottom,a.top-b.bottom)}
+        },current,other,history)
+        assert.ok(Math.abs(bounds.gap-4)<1,'Rows have a four-pixel gap: '+bounds.gap)
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:bounds.x,y:bounds.y,button:'none',buttons:0})
+        const state=await until((id,history)=>{
+          const row=document.querySelector('dialog[open] [data-command-id="'+id+'"]')
+          if(!row.matches(':hover'))return false
+          const probe=document.createElement('span');probe.style.backgroundColor='var(--ss-hover)';row.append(probe)
+          const expected=getComputedStyle(probe).backgroundColor;probe.remove()
+          const background=getComputedStyle(row,history?'::before':null).backgroundColor
+          return background===expected&&{background,expected}
+        },other,history)
+        assert.equal(state.background,state.expected)
+        await assertCurrent(current,history)
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1,button:'none',buttons:0})
+        await until((id,history)=>{const row=document.querySelector('dialog[open] [data-command-id="'+id+'"]');return !row.matches(':hover')&&(history?getComputedStyle(row,'::before').content==='none':getComputedStyle(row).backgroundColor==='rgba(0, 0, 0, 0)')},other,history)
+      }
+      await label('Projects');await assertCurrent(resizeProjectId);await assertHover(resizeProjectId,emptyProjectId);await click('[data-command-id="'+emptyProjectId+'"]')
+      await label('Projects');await assertCurrent(emptyProjectId);await click('[data-command-id="'+resizeProjectId+'"]')
+      await entry('alpha.ts')
+      await openThread('memory-chat-0')
+      await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-4'))
+      await label('Chat history');await assertCurrent('thread-memory-chat-0',true);await assertHover('thread-memory-chat-0','thread-memory-chat-1',true);await close()
+      await openThread('memory-chat-1')
+      await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-1-4'))
+      await label('Chat history');await assertCurrent('thread-memory-chat-1',true);await close()
+      await click('[aria-label="Open chats"] [data-tab-id="memory-chat-0"]')
+      await label('Chat history');await assertCurrent('thread-memory-chat-0',true);await assertHover('thread-memory-chat-0','thread-memory-chat-1',true);await close()
+      await label('Settings')
+      assert.ok(await js(()=>!document.body.textContent.includes('Ctrl-drag scrolling')))
+      assert.ok(await js(()=>!Object.hasOwn(JSON.parse(localStorage.getItem('tidecode.app-settings.v1')),'ctrlDragScroll')))
+      await click('button','Back to app')
+      await label('Settings')
+      await click('[aria-label="Theme"] button','Dark')
+      await click('button','Back to app')
+      await until(()=>document.documentElement.dataset.theme==='dark')
+      await label('Projects');await assertCurrent(resizeProjectId);await assertHover(resizeProjectId,emptyProjectId);await close()
+      await label('Chat history');await assertCurrent('thread-memory-chat-0',true);await assertHover('thread-memory-chat-0','thread-memory-chat-1',true);await close()
+      console.log('PASS: project and chat current highlight follows switching; retired gesture preference absent')
+      return
+    }
     await openThread('memory-chat-0')
     await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-499'))
     await js(()=>{const a=document.querySelector('[aria-label="Conversation"]');const target=a.querySelector('[data-turn-id="memory-chat-0-250"][aria-label="You"]');a.scrollTop+=target.getBoundingClientRect().top-a.getBoundingClientRect().top+10})

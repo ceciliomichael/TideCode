@@ -14,15 +14,8 @@ interface FoldHint { anchor: Element; label: string }
 export function WorkspaceCodeEditor(props: CodeEditorProps) {
   const [hint, setHint] = useState<FoldHint>()
   return <>
-    <CodeEditor {...props} detectIndentation lineNumbersMinChars={5}
+    <CodeEditor {...props} detectIndentation folding indentationGuides lineNumbersMinChars={5}
       onEditorMount={editor => {
-        editor.updateOptions({
-          folding: true,
-          foldingHighlight: true,
-          foldingStrategy: 'auto',
-          showFoldingControls: 'mouseover',
-          guides: { indentation: true, highlightActiveIndentation: true, bracketPairs: false },
-        })
         const markScrolled = () => {
           const node = editor.getDomNode()
           const top = editor.getScrollTop()

@@ -83,10 +83,12 @@ function paint(bar: Bar, target: HTMLElement | null, axis: ScrollAxis) {
   ].map((value) => value + "px");
   const radiusX = clip.radii.map((radius) => radius / sx + "px");
   const radiusY = clip.radii.map((radius) => radius / sy + "px");
-  bar.layer.style.clipPath = `inset(${inset.join(" ")} round ${radiusX.join(" ")} / ${radiusY.join(" ")})`;
+  const clipPath = `inset(${inset.join(" ")} round ${radiusX.join(" ")} / ${radiusY.join(" ")})`;
+  if (bar.layer.style.clipPath !== clipPath) bar.layer.style.clipPath = clipPath;
   const style = getComputedStyle(target);
   for (const token of ["--ss-scrollbar-thumb", "--ss-scrollbar-thumb-hover"]) {
-    bar.thumb.style.setProperty(token, style.getPropertyValue(token));
+    const value = style.getPropertyValue(token);
+    if (bar.thumb.style.getPropertyValue(token) !== value) bar.thumb.style.setProperty(token, value);
   }
   const right = snap(geometry.left + geometry.width);
   const bottom = snap(geometry.top + geometry.height);
@@ -97,13 +99,17 @@ function paint(bar: Bar, target: HTMLElement | null, axis: ScrollAxis) {
   const top = axis === "horizontal"
     ? bottom - Math.max(1, Math.round(geometry.height * dpr + 0.001)) / dpr
     : snap(geometry.top);
-  Object.assign(bar.thumb.style, {
-    display: "block",
-    left: (left - rect.left) / sx + "px",
-    top: (top - rect.top) / sy + "px",
-    width: (right - left) / sx + "px",
-    height: (bottom - top) / sy + "px",
-  });
+  const thumbStyle = bar.thumb.style;
+  // Position changes on every wheel frame. Keep the thumb's stable layout
+  // dimensions and clipping separate from its compositor translation.
+  const width = (right - left) / sx + "px";
+  const height = (bottom - top) / sy + "px";
+  const transform = "translate3d(" + (left - rect.left) / sx + "px," +
+    (top - rect.top) / sy + "px,0)";
+  if (thumbStyle.display !== "block") thumbStyle.display = "block";
+  if (thumbStyle.width !== width) thumbStyle.width = width;
+  if (thumbStyle.height !== height) thumbStyle.height = height;
+  if (thumbStyle.transform !== transform) thumbStyle.transform = transform;
   bar.target = target;
   bar.geometry = geometry;
 }

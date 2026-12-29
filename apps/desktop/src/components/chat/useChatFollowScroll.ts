@@ -51,25 +51,53 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       return next
     }
 
+    // A wheel gesture usually moves only within the current row or one
+    // adjacent row. Keep exact visible identity without scanning distant
+    // content-visibility placeholders on every native scroll.
+    let anchorRow: HTMLElement | undefined
     function remember() {
       if (!saved) return
       saved.following = follow
       if (restoreTop !== undefined || restoreAnchor) return
       saved.top = area!.scrollTop
-      // Long transcript intrinsic heights can be estimated again after a
-      // cached tab is evicted. Preserve the visible turn, not just a pixel.
-      if (follow || !area!.dataset.longHistory) { saved.anchor = undefined; return }
+      if (follow || !area!.dataset.longHistory) { saved.anchor = undefined; anchorRow = undefined; return }
       const top = area!.getBoundingClientRect().top
+      let row: HTMLElement | undefined
+      let rect: DOMRect | undefined
       const rows = messages!.children
-      let lo = 0, hi = rows.length
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1
-        if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1
-        else hi = mid
+      if (anchorRow?.parentElement === messages) {
+        let candidate: HTMLElement | undefined = anchorRow
+        for (let attempts = 0; candidate && attempts < 3; attempts++) {
+          const bounds = candidate.getBoundingClientRect()
+          if (bounds.bottom <= top) {
+            candidate = candidate.nextElementSibling as HTMLElement | undefined
+            continue
+          }
+          if (bounds.top > top && candidate.previousElementSibling) {
+            const previous = candidate.previousElementSibling as HTMLElement
+            if (previous.getBoundingClientRect().bottom > top) {
+              candidate = previous
+              continue
+            }
+          }
+          row = candidate
+          rect = bounds
+          break
+        }
       }
-      const row = rows[lo] as HTMLElement | undefined
+      if (!row) {
+        let lo = 0, hi = rows.length
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1
+          if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1
+          else hi = mid
+        }
+        row = rows[lo] as HTMLElement | undefined
+        rect = row?.getBoundingClientRect()
+      }
+      anchorRow = row
       const turnId = row?.dataset.turnId, label = row?.getAttribute('aria-label')
-      saved.anchor = turnId && label ? { turnId, label, offset: row.getBoundingClientRect().top - top } : undefined
+      saved.anchor = turnId && label && rect ? { turnId, label, offset: rect.top - top } : undefined
     }
     function cancelAnchorRestore() {
       restoreAnchor = undefined
@@ -154,16 +182,17 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
     }
     function setFollow(next: boolean) {
       cancelAnchorRestore()
+      const changed = follow !== next
       follow = next
       clampedToLatest = false
       restoreTop = undefined
       remember()
-      setFollowing(next)
+      if (changed) setFollowing(next)
       if (next) schedule()
       else { manual = false; stopFrame() }
     }
     function onScroll() {
-      if (!area || !area.clientHeight || !area.getClientRects().length) return
+      if (!area || !area.clientHeight) return
       syncLatest()
       const own = Math.abs(area.scrollTop - ownScrollTop) < 1 && Math.abs(area.scrollTop - lastObservedTop) < 1
       // A later user scroll back to the same coordinate is not our old write.
@@ -181,14 +210,15 @@ export function useChatFollowScroll(hasMessages: boolean, saved?: ChatScrollStat
       onUserScroll?.()
       const direction = area.scrollTop - lastObservedTop
       lastObservedTop = area.scrollTop
-      if (direction < -.5) setFollow(false)
+      if (direction < -.5 && (follow || manual || restoreTop !== undefined)) setFollow(false)
       else if (direction > .5 && edge - area.scrollTop <= 24 && (!follow || paused)) { paused = false; setFollow(true) }
       else remember()
     }
     function onWheel(event: WheelEvent) {
+      const restoring = restoreTop !== undefined || Boolean(restoreAnchor)
       cancelAnchorRestore()
       if (event.deltaY !== 0 || event.deltaX !== 0) onUserScroll?.()
-      if (event.deltaY < 0 && bottom() > 0) setFollow(false)
+      if (event.deltaY < 0 && bottom() > 0 && (follow || manual || restoring)) setFollow(false)
       else if (event.deltaY > 0 && area && bottom() - area.scrollTop <= 24 && (!follow || paused)) { paused = false; setFollow(true) }
     }
     function startInteraction(event: PointerEvent) {

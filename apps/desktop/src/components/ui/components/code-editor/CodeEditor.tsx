@@ -70,6 +70,8 @@ export interface CodeEditorProps
   tabSize?: number;
   /** Infer tabs or spaces and indentation width from the initially opened document. */
   detectIndentation?: boolean;
+  folding?: boolean;
+  indentationGuides?: boolean;
   wordWrap?: boolean;
   showToolbar?: boolean;
   showStatusBar?: boolean;
@@ -191,6 +193,8 @@ export function CodeEditor({
   highlightActiveLine = true,
   tabSize = 2,
   detectIndentation = false,
+  folding = false,
+  indentationGuides = false,
   wordWrap = false,
   showToolbar = true,
   showStatusBar = true,
@@ -231,6 +235,8 @@ export function CodeEditor({
   // A controlled echo of our own Monaco change already has the exact value.
   // Check the live model version first so external edits still reconcile.
   const emittedValue = useRef<{ model: MonacoEditor.ITextModel; version: number; value: string } | null>(null);
+  const appliedOptions = useRef<MonacoEditor.IEditorOptions | null>(null);
+  const appliedIndentation = useRef<{ model: MonacoEditor.ITextModel; detect: boolean; size: number } | null>(null);
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState(false);
@@ -258,6 +264,9 @@ export function CodeEditor({
       lineHeight,
       padding: { top: padding, bottom: padding },
       autoIndent: "full",
+      folding,
+      ...(folding ? { foldingHighlight: true, foldingStrategy: "auto", showFoldingControls: "mouseover" } : {}),
+      guides: { indentation: indentationGuides, highlightActiveIndentation: indentationGuides, bracketPairs: false },
     }),
     [
       label,
@@ -271,6 +280,8 @@ export function CodeEditor({
       fontSize,
       lineHeight,
       padding,
+      folding,
+      indentationGuides,
     ],
   );
   const latest = useRef({
@@ -280,6 +291,9 @@ export function CodeEditor({
     autoFocus,
     editorOptions,
     modelRetention,
+    detectIndentation,
+    tabSize,
+    disabled,
     syntaxHighlighting,
     resolved,
   });
@@ -290,6 +304,9 @@ export function CodeEditor({
     autoFocus,
     editorOptions,
     modelRetention,
+    detectIndentation,
+    tabSize,
+    disabled,
     syntaxHighlighting,
     resolved,
   };
@@ -297,7 +314,7 @@ export function CodeEditor({
   useLayoutEffect(() => {
     let disposed = false;
     let cleanup: (() => void) | undefined;
-    const mount = (monaco: Awaited<ReturnType<typeof loadEditorEngine>>, language: string) => {
+    const mount = (monaco: Awaited<ReturnType<typeof loadEditorEngine>>, language: string, exactModel?: MonacoEditor.ITextModel) => {
       if (disposed || !host.current) return;
       engine.current = monaco;
       const initial = latest.current;
@@ -308,9 +325,18 @@ export function CodeEditor({
       const model = retained?.model ?? create();
       // A reopened model keeps its tokenization and undo history if the
       // controlled document has not changed while the editor was detached.
-      if (retained && model.getValue() !== initial.value) model.setValue(initial.value);
+      if (retained && model !== exactModel && model.getValue() !== initial.value) model.setValue(initial.value);
       if (model.getLanguageId() !== language)
         monaco.editor.setModelLanguage(model, language);
+      // Configure the model before attachment, rather than scanning and
+      // relaying options through a second React effect after the first paint.
+      const size = Math.max(1, initial.tabSize);
+      if (initial.detectIndentation) model.detectIndentation(true, size);
+      else model.updateOptions({ tabSize: size, insertSpaces: true });
+      model.updateOptions({ trimAutoWhitespace: true });
+      appliedIndentation.current = { model, detect: initial.detectIndentation, size };
+      appliedOptions.current = initial.editorOptions;
+      emittedValue.current = { model, version: model.getVersionId(), value: initial.value };
       const scrollbarSize = parseFloat(getComputedStyle(host.current).getPropertyValue("--ss-scrollbar-size")) || 4;
       const editor = monaco.editor.create(host.current, {
         model,
@@ -349,6 +375,7 @@ export function CodeEditor({
         ...editorWithFont(host.current, latest.current.editorOptions),
       });
       instance.current = editor;
+      if (initial.disabled) editor.getDomNode()?.setAttribute("inert", "");
       const scrollbars = attachEditorScrollbars(editor, host.current);
       const feedback = attachReadOnlyFeedback(
         editor,
@@ -376,6 +403,8 @@ export function CodeEditor({
         theme.disconnect();
         changes.dispose();
         emittedValue.current = null;
+        appliedOptions.current = null;
+        appliedIndentation.current = null;
         cursor.dispose();
         feedback.dispose();
         scrollbars.dispose();
@@ -404,7 +433,7 @@ export function CodeEditor({
     // Mount it before the browser paints the tab's empty loading shell.
     if (monaco && cached && !cached.isDisposed() &&
         cached.getLanguageId() === readyLanguage && cached.getValue() === initial.value) {
-      try { mount(monaco, readyLanguage); }
+      try { mount(monaco, readyLanguage, cached); }
       catch { handleError(); }
     } else {
       void loadEditorLanguage(
@@ -422,6 +451,9 @@ export function CodeEditor({
     const model = instance.current?.getModel();
     if (!ready || !model) return;
     const fallback = Math.max(1, tabSize);
+    const applied = appliedIndentation.current;
+    if (applied?.model === model && applied.detect === detectIndentation && applied.size === fallback) return;
+    appliedIndentation.current = { model, detect: detectIndentation, size: fallback };
     if (detectIndentation) model.detectIndentation(true, fallback);
     else model.updateOptions({ tabSize: fallback, insertSpaces: true });
     model.updateOptions({ trimAutoWhitespace: true });
@@ -458,8 +490,10 @@ export function CodeEditor({
   useEffect(() => {
     const editor = instance.current;
     if (!ready || !editor) return;
-    if (host.current)
+    if (host.current && appliedOptions.current !== editorOptions) {
+      appliedOptions.current = editorOptions;
       editor.updateOptions(editorWithFont(host.current, editorOptions));
+    }
     if (disabled) editor.getDomNode()?.setAttribute("inert", "");
     else editor.getDomNode()?.removeAttribute("inert");
   }, [ready, disabled, editorOptions]);

@@ -64,6 +64,7 @@ export function NewChatDialog({
     return {
       id: 'thread-' + conversation.id,
       label: conversation.title,
+      current: conversation.id === activeThreadId,
       description: editorView ? undefined : projects.find(project => project.id === conversation.projectId)?.name ?? 'Unassigned',
       trailingContent: editorView ? undefined : formatUpdatedAt(conversation.updatedAt),
       icon: <MessageSquareText />,
@@ -100,6 +101,7 @@ export function NewChatDialog({
   const projectItems: CommandItem[] = projects.map(project => ({
     id: project.id,
     label: project.name,
+    current: project.id === projectId,
     group: 'Projects',
     icon: <Folder />,
     trailingContent: projectLocationHint(project, projects),
@@ -125,7 +127,7 @@ export function NewChatDialog({
         historyItems.push({
           id: 'thread-' + thread.id,
           label: thread.title,
-          labelContent: archived ? <span data-history-current={thread.id === activeThreadId || undefined}>{thread.title}</span> : undefined,
+          current: thread.id === activeThreadId,
           icon: <MessageSquareText />,
           group,
           onSelect: () => onSelectChat(thread.id),

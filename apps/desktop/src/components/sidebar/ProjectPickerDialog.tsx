@@ -23,6 +23,7 @@ export function ProjectPickerDialog({
       label: project.name,
       group: 'Your projects',
       icon: current ? <Check /> : <Folder />,
+      current,
       trailingContent: [location, current ? 'Current project' : undefined].filter(Boolean).join(' · ') || undefined,
       keywords: location ? [location] : undefined,
       onSelect: () => onSelect(project.id),

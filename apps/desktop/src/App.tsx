@@ -26,6 +26,7 @@ import { ALL_PROJECTS, ARCHIVED_PROJECT, useConversations } from './hooks/useCon
 import { useAppSettings, type AppSettings } from './hooks/useAppSettings'
 import { useSaveWorkspace, useWorkspaceStartup, useWorkspaceState } from './hooks/useWorkspaceState'
 import { useTabRetention } from './hooks/useTabRetention'
+import { loadEditorEngine } from './components/ui/components/code-editor/editorEngine'
 import styles from './App.module.css'
 
 interface ContextSwitch {
@@ -49,6 +50,22 @@ interface AppWorkspaceProps {
 }
 
 function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: updateAppSettings }: AppWorkspaceProps) {
+  // Start the shared editor engine just after the initial workspace frame.
+  // No document/model or language worker is needed until a real file opens.
+  useEffect(() => {
+    let timer: number | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        void loadEditorEngine().then(() => {
+          performance.mark('tidecode:editor-warm-ready')
+        }).catch(() => undefined) // Opening a file can retry a failed prewarm.
+      }, 0)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [])
   const { workspace, setView, updateLayout, updateProjectTabs } = useWorkspaceState(startup.state, appSettings.workspaceView)
   const settings = { ...appSettings, workspaceView: workspace.view }
   const editorView = settings.workspaceView === 'editor'

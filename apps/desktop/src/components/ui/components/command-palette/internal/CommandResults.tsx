@@ -85,9 +85,11 @@ export function CommandResults({
                       .filter(Boolean)
                       .join(". ") || undefined
                   }
+                  aria-current={item.current || undefined}
                   aria-selected={item.id === activeId}
                   aria-disabled={item.disabled || undefined}
                   data-command-id={item.id}
+                  data-current={item.current || undefined}
                   data-active={item.id === activeId}
                   data-keyboard-active={keyboardNavigation && item.id === activeId || undefined}
                   className={s.option}

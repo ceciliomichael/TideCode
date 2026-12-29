@@ -157,6 +157,7 @@ shell.trashItem = async filename => {
   assert.ok(!existsSync(restoreTarget))
   renameSync(absolute, restoreTarget)
 }
+let commitActionHold, rejectCommitAction = false, receivedCommitAction = 0
 let sidebarGitReads = 0
 let sidebarGitCompleted = 0
 let sidebarSearchReads = 0
@@ -191,6 +192,11 @@ dialog.showOpenDialog = async (owner, options) => {
 }
 const register = ipcMain.handle.bind(ipcMain)
 ipcMain.handle = (channel, listener) => register(channel, async (event, ...args) => {
+  if (channel === 'tidecode:projects:git-action' && args[1]?.kind === 'commit' && commitActionHold) {
+    receivedCommitAction++
+    await commitActionHold
+    if (rejectCommitAction) return {ok:false,message:'Synthetic commit refusal'}
+  }
   if (channel === 'tidecode:chat:list' && historyListHold) await historyListHold
   if(channel==='tidecode:chat:attachment-preview'){attachmentHoverRequests++;if(attachmentHoverHold)await attachmentHoverHold}
   if(channel==='tidecode:ai:redo-revert'&&rejectNextRedo){rejectNextRedo=false;return {ok:false,message:'Synthetic redo refusal'}}
@@ -6097,7 +6103,28 @@ app.whenReady().then(async () => {
       const commitButton = panel + ' button'
       assert.ok(await js("Array.from(document.querySelectorAll(" + JSON.stringify(commitButton) + ")).find(b => b.textContent.trim() === 'Commit').disabled"))
       await type('Commit message', 'Save staged fixture')
-      await clickText(commitButton, 'Commit')
+      const beforeCommit = git(repo,'rev-parse','HEAD')
+      async function beginOptimisticCommit(reject) {
+        const previous = receivedCommitAction
+        rejectCommitAction = reject
+        let release
+        commitActionHold = new Promise(resolve=>{release=resolve})
+        await clickText(commitButton, 'Commit')
+        // IPC is held BEFORE the real Git command; this is genuine optimistic UI.
+        for(let tries=0;receivedCommitAction===previous&&tries<40;tries++) await wait(25)
+        assert.equal(receivedCommitAction,previous+1)
+        await until(`document.querySelector('textarea[aria-label="Commit message"]').value==='' && !document.querySelector('button[aria-label="Unstage src/main.ts"]')`,'Commit draft and staged rows clear before Git replies')
+        assert.equal(git(repo,'rev-parse','HEAD'), beforeCommit)
+        assert.equal(git(repo,'show',':src/main.ts'),'staged change')
+        assert.ok(await js(`Boolean(document.querySelector('button[aria-label="Discard src/main.ts"]'))`),'Unstaged edit stays visible during commit')
+        assert.ok(await js(`(() => {const panel=document.querySelector('section[aria-label="Source Control"]'), advanced=[...panel.querySelectorAll('button')].find(b=>b.textContent.trim()==='Advanced'), chevron=panel.querySelector('button[aria-label="Commit actions"]');return [advanced,chevron].every(b=>b.disabled && getComputedStyle(b).opacity==='1')})()`),'Advance and chevron stay full opacity while actually disabled')
+        release()
+        commitActionHold=undefined
+      }
+      await beginOptimisticCommit(true)
+      await until(`document.querySelector('textarea[aria-label="Commit message"]').value==='Save staged fixture' && !!document.querySelector('button[aria-label="Unstage src/main.ts"]')`,'Rejected commit restores draft and staged files')
+      assert.equal(git(repo,'rev-parse','HEAD'), beforeCommit)
+      await beginOptimisticCommit(false)
       await until("document.querySelector('[data-source-commit][data-head]')?.textContent.includes('Save staged fixture')", 'Commit appears in real history')
       assert.equal(git(repo, 'show', 'HEAD:src/main.ts'), 'staged change')
       assert.equal(readFileSync(file, 'utf8'), 'outside edit after review\n')

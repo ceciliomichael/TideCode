@@ -118,10 +118,13 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   const [message, setMessage] = useState(viewState?.message ?? '')
   const [notice, setNotice] = useState('')
   const [generating, setGenerating] = useState(false)
+  const [optimisticVersion, setOptimisticVersion] = useState<string>()
+  const commitPending = useRef(false)
   const generation = useRef<{ id: string; cancelled: boolean } | undefined>(undefined)
   const hasDraftRef = useRef(hasDraft)
   hasDraftRef.current = hasDraft
-  const busy = gitBusy || generating
+  const committing = optimisticVersion !== undefined
+  const busy = gitBusy || generating || committing
   useEffect(() => () => {
     // Activity hides/unmounts this panel on project or view navigation.
     // Do not finish a remote-assisted commit in a now-abandoned panel.
@@ -170,9 +173,11 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   const rows = useMemo(() => graphRows(repo?.history ?? []), [repo?.history])
   const stagedFiles = repo?.staged ?? []
   const unstagedFiles = repo?.unstaged ?? []
-  const clean = !!repo && !repo.limited && !error && !stagedFiles.length && !unstagedFiles.length
+  // Only hide the staged snapshot being committed; any fresher Git state remains visible.
+  const visibleStagedFiles = committing && repo?.version === optimisticVersion ? [] : stagedFiles
+  const clean = !!repo && !repo.limited && !error && !visibleStagedFiles.length && !unstagedFiles.length
   useLayoutEffect(() => { syncStickySection(changesList.current) },
-    [stagedFiles.length, unstagedFiles.length, stagedOpen, unstagedOpen, changesOpen, repo])
+    [visibleStagedFiles.length, unstagedFiles.length, stagedOpen, unstagedOpen, changesOpen, repo])
 
   function openDiff(request: GitDiffRequest, historyLabel?: HistoryDiffLabel) {
     if (onOpenDiff) onOpenDiff(request, historyLabel)
@@ -180,7 +185,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   }
 
   async function execute(action: GitAction) {
-    if (gitBusy || generation.current) return
+    if (gitBusy || generation.current || commitPending.current) return
     const affected = 'paths' in action ? action.paths : action.kind === 'commit' ? stagedFiles.map(file => file.path) : undefined
     if ((action.kind === 'pull' || action.kind === 'commit' || action.kind === 'stage' || action.kind === 'discard') &&
         hasDraftRef.current?.(action.kind === 'pull' || (action.kind === 'commit' && action.branch) ? undefined : affected)) {
@@ -188,11 +193,38 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       return
     }
     setNotice('')
-    const result = await run(action)
-    setNotice(result.ok ? result.value.message : result.message)
-    if (!result.ok) return
-    if (result.value.committed) { if (viewState) viewState.message = ''; setMessage(''); setAdvancedOpen(false) }
-    if (action.kind === 'pull' || action.kind === 'discard') onFilesChanged?.(affected)
+    const committingNow = action.kind === 'commit'
+    const priorMessage = message
+    if (committingNow) {
+      // Optimism changes presentation only. The original version, staged paths,
+      // and Git action remain authoritative, including preflight validation.
+      commitPending.current = true
+      setOptimisticVersion(action.version)
+      setMessage('')
+      if (viewState) viewState.message = ''
+    }
+    try {
+      const result = await run(action)
+      setNotice(result.ok ? result.value.message : result.message)
+      if (committingNow && (!result.ok || !result.value.committed)) {
+        setMessage(priorMessage)
+        if (viewState) viewState.message = priorMessage
+      }
+      if (!result.ok) return
+      if (result.value.committed) setAdvancedOpen(false)
+      if (action.kind === 'pull' || action.kind === 'discard') onFilesChanged?.(affected)
+    } catch {
+      if (committingNow) {
+        setMessage(priorMessage)
+        if (viewState) viewState.message = priorMessage
+      }
+      setNotice('Could not complete this Git action.')
+    } finally {
+      if (committingNow) {
+        commitPending.current = false
+        setOptimisticVersion(undefined)
+      }
+    }
   }
 
   function toggleStage(targets: GitFile[], stage: boolean) {
@@ -223,7 +255,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   }
 
   function fileSection(isStaged: boolean) {
-    const listed = isStaged ? stagedFiles : unstagedFiles
+    const listed = isStaged ? visibleStagedFiles : unstagedFiles
     const open = isStaged ? stagedOpen : unstagedOpen
     const toggle = isStaged ? setStagedOpen : setUnstagedOpen
     const label = isStaged ? 'Staged Changes' : 'Changes'
@@ -332,7 +364,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
           {repo || (quietInitialRead && checking) ? <><div className={styles.commit}>
             <Textarea variant="outline" className={commitStyles.commitField} rows={3} aria-label="Commit message"
               placeholder={messagePlaceholder} disabled={busy} value={message} onValueChange={setMessage} />
-            <div className={styles.commitActions}>
+            <div className={styles.commitActions} data-committing={committing}>
               <div className={styles.split}>
                 <Button size="sm" variant="primary" disabled={!generating && (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
                 <DropdownMenu label="Commit actions" align="end" iconOnly className={styles.commitMenu} disabled={busy || !canCommit || (!message.trim() && !canGenerate)}

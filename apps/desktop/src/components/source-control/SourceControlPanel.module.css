@@ -65,6 +65,8 @@
 }
 .commitActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
 .commitActions button { font-size: 12px; }
+.commitActions[data-committing="true"] > button:disabled,
+.commitActions[data-committing="true"] .split button[aria-haspopup="menu"]:disabled { opacity: 1; }
 .commitActions > button,
 .commitActions .split > button,
 .commitActions .split button[aria-haspopup="menu"] { box-shadow: none; height: 28px; min-height: 28px; padding-block: 3px; padding-inline: 8px; }

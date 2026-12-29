@@ -51,6 +51,11 @@
   min-height: 0;
   padding: var(--command-results-padding);
 }
+.results [role="listbox"] > div {
+  display: flex;
+  flex-direction: column;
+  row-gap: 4px;
+}
 .groupLabel {
   padding: 10px 10px 5px;
   font-size: var(--ss-font-size-small);
@@ -71,8 +76,14 @@
   font-size: var(--ss-font-size-control);
   line-height: 1.4;
 }
-.option:where([data-keyboard-active="true"], [data-navigation="pointer"] *:hover:not([aria-disabled="true"])) {
+.option:where([data-current="true"]) {
   background: var(--ss-selected);
+}
+.option:where([data-navigation="pointer"] *:hover:not([aria-disabled="true"]):not([data-current="true"])) {
+  background: var(--ss-hover);
+}
+.option:where([data-keyboard-active="true"]:not([data-current="true"])) {
+  background: var(--ss-focus-surface);
 }
 .option[aria-disabled="true"] {
   opacity: 0.45;
