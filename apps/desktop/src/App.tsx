@@ -1,4 +1,4 @@
-import { Activity, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArchiveRestore } from 'lucide-react'
 import { useMessageEdit } from './hooks/useMessageEdit'
 import { EditorWorkspace } from './components/layout/EditorWorkspace'
@@ -130,6 +130,19 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const [sidebarQuery, setSidebarQuery] = useState('')
   const editorProject = chat.projects.find(project => project.id === chat.currentProjectId)
   const hasProjects = chat.projects.length > 0
+  useEffect(() => {
+    if (!editorView || settingsOpen || dialog || pendingSwitch) return
+    const openProjectPicker = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing || event.getModifierState('AltGraph') ||
+          !event.altKey || !(event.ctrlKey || event.metaKey) || event.shiftKey ||
+          event.key.toLowerCase() !== 'p' || document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setDialog('editorProjects')
+    }
+    window.addEventListener('keydown', openProjectPicker, true)
+    return () => window.removeEventListener('keydown', openProjectPicker, true)
+  }, [editorView, settingsOpen, dialog, pendingSwitch])
   const bridge = window.tidecodeProjects
   useSaveWorkspace(workspace, editorProject?.id ?? null, chat.historyReady ? chat.active?.id ?? null : undefined, chat.historyReady ? chat.tabSnapshots : undefined)
 

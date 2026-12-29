@@ -33,6 +33,7 @@ export function ActivityBar({
             className={s.item}
             label={item.label}
             variant="ghost"
+            size="sm"
             aria-pressed={value === item.id}
             onClick={() => onValueChange(value === item.id ? null : item.id)}
           >
@@ -47,6 +48,7 @@ export function ActivityBar({
             className={s.item}
             label={item.label}
             variant="ghost"
+            size="sm"
             onClick={item.onClick}
           >
             {item.icon}

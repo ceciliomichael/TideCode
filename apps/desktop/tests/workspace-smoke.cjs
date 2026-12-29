@@ -2701,8 +2701,23 @@ app.whenReady().then(async () => {
       await checkPalette('[data-command-id="new-thread"]')
       await closeDialog()
       await selectView('Editor View','editor')
+      await click('Explorer')
+      const railHover = []
+      for (const label of ['Explorer','Search','Source Control','Projects','Settings']) {
+        const selector = 'nav[aria-label="Workspace activity"] button[aria-label="' + label + '"]'
+        const box = await js(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`)
+        await mouse('mouseMoved',box.x+box.width/2,box.y+box.height/2)
+        await wait(200)
+        railHover.push(await js(`(() => {const el=document.querySelector(${JSON.stringify(selector)}), css=getComputedStyle(el), rect=el.getBoundingClientRect(); return {width:rect.width,height:rect.height,radius:css.borderRadius,background:css.backgroundColor,color:css.color,icon:getComputedStyle(el.querySelector('svg')).width}})()`))
+      }
+      assert.ok(railHover.every(style=>style.width===38 && style.height===38 && JSON.stringify(style)===JSON.stringify(railHover[3])), 'All five rail hover surfaces match: '+JSON.stringify(railHover))
+      await mouse('mouseMoved',1,1)
+      await click('Explorer')
       await click('Projects')
       await checkPalette('[data-command-id="add-project"]')
+      await closeDialog()
+      await win.webContents.sendInputEvent({type:'keyDown', keyCode:'P', modifiers:['control','alt']})
+      await until(`!!document.querySelector('dialog[open] [aria-label="Search projects"]')`, 'Project search shortcut opens command menu')
       await closeDialog()
       await click('Chat history')
       await checkPalette('[data-command-id="history-view"],[data-command-id="history-project"]')
