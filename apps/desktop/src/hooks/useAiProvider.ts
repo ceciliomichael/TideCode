@@ -20,7 +20,7 @@ export function useAiProvider() {
         const enabled = pendingModels.current.get(`${model.profileId ?? snapshot.activeId}:${model.id}`)?.enabled ?? model.enabled
         const old = retained.get(aiModelKey(model))
         return old && old.enabled === enabled && old.name === model.name && old.profileId === model.profileId &&
-          old.providerName === model.providerName && old.providerKind === model.providerKind && old.reasoningMode === model.reasoningMode &&
+          old.providerName === model.providerName && old.providerKind === model.providerKind && old.providerPreset===model.providerPreset && old.reasoningMode === model.reasoningMode &&
           old.contextWindowTokens === model.contextWindowTokens && old.defaultEffort === model.defaultEffort && old.efforts.join() === model.efforts.join() ? old : { ...model, enabled }
       }) }
     })

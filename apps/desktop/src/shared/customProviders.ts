@@ -1,4 +1,5 @@
 export const defaultCustomContextWindowTokens = 16_384
+export type ProviderPreset = 'deepseek'
 
 export type ReasoningType = 'provider-default' | 'toggle' | 'effort' | 'budget' | 'always' | 'none'
 
@@ -27,16 +28,18 @@ export const reasoningLevels = (draft: CustomReasoningDraft) =>
 export interface CustomModelInput { id: string; reasoning: CustomReasoningDraft; contextWindowTokens?: number }
 export interface CustomProviderInput {
   id?: string
+  preset?: ProviderPreset
   name: string
   baseURL: string
   apiKey: string
   discovery: 'automatic' | 'manual'
   models: string[]
 }
-export interface CustomModel extends CustomModelInput { name: string; enabled: boolean }
+export interface CustomModel extends CustomModelInput { name: string; enabled: boolean; maxOutputTokens?: number; supportsImage?: boolean }
 /** Renderer-facing, never contains credentials. */
 export interface CustomProvider {
   id: string
+  preset?: ProviderPreset
   name: string
   baseURL: string
   hasApiKey: boolean

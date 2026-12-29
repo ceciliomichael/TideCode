@@ -58,6 +58,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   saveStep?: (messages: ModelMessage[]) => Promise<void>,
   yieldForSteering?: () => Promise<boolean>,
   imageStorage?: CodeModeImageStorage,
+  options?:{preserveEveryResponse?:boolean;maxOutputTokens?:number;multipartToolImages?:boolean},
 ) {
   // The provider adapters check the actual serialized payload immediately
   // before transmission. This estimate is deliberately conservative.
@@ -65,7 +66,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const minimumOutput = 256
   const example = request.codeModeExample ?? codeModeExample
   const preflight=request.codeModePreflight??[]
-  const formattedPreflight=(await materializeReadImages(preflight,custom,undefined,signal)).messages
+  const formattedPreflight=(await materializeReadImages(preflight,custom&&!options?.multipartToolImages,undefined,signal)).messages
   const reserved=new Set(preflight.flatMap(message=>message.role==='assistant'&&Array.isArray(message.content)?message.content.flatMap(part=>part.type==='tool-call'?[part.toolCallId]:[]):[]))
   const messages: ModelMessage[] = [...example, ...preflight, ...(request.codeModeHistory ?? request.messages)]
   const seen = new Set<string>()
@@ -88,7 +89,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     if (custom) {
       serialized.max_tokens = contextWindow
       const upperInput = await estimateInput(serialized)
-      serialized.max_tokens = Math.max(0, contextWindow - upperInput - margin)
+      serialized.max_tokens = Math.min(options?.maxOutputTokens??contextWindow,Math.max(0, contextWindow - upperInput - margin))
       body = JSON.stringify(serialized)
     }
     const usedTokens = imageCount ? await estimateInput(serialized) : await estimateContext(body, custom)
@@ -105,7 +106,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   for (;;) {
     signal.throwIfAborted()
     let outcome: StepOutcome | undefined
-    const materialized = await materializeReadImages(messages,custom,imageStorage,signal)
+    const materialized = await materializeReadImages(messages,custom&&!options?.multipartToolImages,imageStorage,signal)
     imageCount=materialized.imageCount;imageTokens=materialized.imageTokens
     usage = await stream({ ...request, system: codeModePrompt }, signal, emit, {
       messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
@@ -116,7 +117,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     if (!calls.length) {
       if (finishReason !== 'stop') throw new Error('The provider stopped before completing the response.')
       steps.push(...response)
-      if (seen.size) await saveStep?.(steps)
+      if (seen.size||options?.preserveEveryResponse) await saveStep?.(steps)
       return usage
     }
     // Never execute a partial stream, unknown provider-owned function, or

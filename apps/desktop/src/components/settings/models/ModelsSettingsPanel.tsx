@@ -5,6 +5,7 @@ import { Search, Server, Settings2 } from 'lucide-react'
 import { CustomModelSettingsDialog } from './CustomModelSettingsDialog'
 import type { CustomProvider, CustomModel } from '../../../shared/customProviders'
 import { BsOpenai } from 'react-icons/bs'
+import { SiDeepseek } from 'react-icons/si'
 import { Button, IconButton } from '../../ui/components/button/Button'
 import { Tooltip } from '../../ui/components/tooltip/Tooltip'
 import { Card } from '../../ui/components/card/Card'
@@ -30,7 +31,7 @@ const ModelRow = memo(function ModelRow({ model, provider, disabled, onChange, o
       </div>
     </div>
     <div className={styles.configure}>
-      {model.providerKind === 'custom' && <Tooltip content="Edit model"><IconButton variant="ghost" size="sm" label={`Configure ${model.name} from ${provider.label}`} disabled={disabled} onClick={event => { event.stopPropagation(); onConfigure(model) }}><Settings2 size={14} /></IconButton></Tooltip>}
+      {model.providerKind === 'custom' && !model.providerPreset && <Tooltip content="Edit model"><IconButton variant="ghost" size="sm" label={`Configure ${model.name} from ${provider.label}`} disabled={disabled} onClick={event => { event.stopPropagation(); onConfigure(model) }}><Settings2 size={14} /></IconButton></Tooltip>}
     </div>
     <div className={styles.picker}>
       <Checkbox label="" aria-label={`Show ${model.name} in picker`} checked={model.enabled} disabled={disabled} onCheckedChange={checked => void onChange(model.id, checked, model.profileId)} />
@@ -44,10 +45,10 @@ export function ModelsSettingsPanel({ ai }: SettingsPageProps) {
   const configure = useCallback((model: AiModel) => {
     const provider = ai.state.customProviders?.find(item => item.id === model.profileId)
     const detail = provider?.models.find(item => item.id === model.id)
-    if (provider && detail) setEditing({provider, model: detail})
+    if (provider && !provider.preset && detail) setEditing({provider, model: detail})
   }, [ai.state.customProviders])
   const needle = query.trim().toLowerCase()
-  const providers = useMemo(() => new Map(ai.state.customProviders?.map(provider => [provider.id, { id: provider.id, label: provider.name, icon: <Server /> }])), [ai.state.customProviders])
+  const providers = useMemo(() => new Map(ai.state.customProviders?.map(provider => [provider.id, { id: provider.id, label: provider.name, icon: provider.preset==='deepseek'?<SiDeepseek />:<Server /> }])), [ai.state.customProviders])
   const providerFor = (model: AiModel): ModelProvider => providers.get(model.profileId ?? '') ?? openAiProvider
   const filtered = ai.state.models.filter(model => `${model.name} ${model.id} ${providerFor(model).label}`.toLowerCase().includes(needle))
   const active = ai.state.profiles.find(p => p.id === ai.state.activeId)

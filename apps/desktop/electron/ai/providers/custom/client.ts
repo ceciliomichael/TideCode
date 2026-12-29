@@ -4,11 +4,14 @@ import { codeModeTools, ContextLimitError, type CodeModeStep } from '../../codeM
 import type { AiRunEvent, AiRunRequest } from '../../../../src/shared/ai'
 import type { CustomModel } from '../../../../src/shared/customProviders'
 import { modelId, reasoningBody, validateBaseURL, type CustomProfile } from './configuration.ts'
+import type { ProviderPreset } from '../../../../src/shared/customProviders.ts'
+import { deepSeekBaseURL, deepSeekBody, parseDeepSeekModels, type DeepSeekModelMetadata } from '../deepseek/configuration.ts'
 
 const authHeaders = (apiKey: string): Record<string, string> => apiKey ? { Authorization: 'Bearer ' + apiKey } : {}
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024
 
-export async function discoverCustomModels(baseURL: string, apiKey: string, transport = fetch, signal?: AbortSignal) {
+export async function discoverCustomModels(baseURL: string, apiKey: string, transport = fetch, signal?: AbortSignal, preset?:ProviderPreset):Promise<Array<Pick<CustomModel,'id'|'name'> & Partial<DeepSeekModelMetadata>>> {
+  if(preset==='deepseek'&&(baseURL!==deepSeekBaseURL||!apiKey))throw new Error('Enter a valid DeepSeek API key.')
   const endpoint = validateBaseURL(baseURL) + '/models'
   try {
     const response = await transport(endpoint, { headers: authHeaders(apiKey), redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000) })
@@ -28,6 +31,7 @@ export async function discoverCustomModels(baseURL: string, apiKey: string, tran
     } finally { await reader.cancel().catch(() => undefined) }
     const body = JSON.parse(json + decoder.decode()) as { data?: unknown[] }
     if (!Array.isArray(body.data)) throw new Error('Invalid model catalog.')
+    if(preset==='deepseek')return parseDeepSeekModels(body.data)
     const models = new Map<string, { id: string; name: string }>()
     for (const item of body.data.slice(0, 1000)) {
       if (!item || typeof item !== 'object' || !('id' in item)) continue
@@ -40,18 +44,24 @@ export async function discoverCustomModels(baseURL: string, apiKey: string, tran
     if (!models.size) throw new Error('No available models.')
     return [...models.values()]
   } catch {
-    throw new Error('Could not discover models. Check your endpoint and API key, or use manual model IDs.')
+    throw new Error(preset==='deepseek'?'Could not connect to DeepSeek. Verify the API key and try again.':'Could not discover models. Check your endpoint and API key, or use manual model IDs.')
   }
 }
 
 export async function streamCustomChat(profile: CustomProfile, model: CustomModel, request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, transport = fetch, step?: CodeModeStep) {
   let budgetError: ContextLimitError | undefined
+  let providerStatus:number|undefined
   const baseURL = validateBaseURL(profile.baseURL)
-  const mapping = reasoningBody(model.reasoning, request.effort)
+  const deepSeek=profile.preset==='deepseek'
+  if(deepSeek&&(baseURL!==deepSeekBaseURL||!profile.apiKey))throw new Error('Connect DeepSeek with an API key first.')
+  if(deepSeek&&step?.imageCount&&!model.supportsImage)throw new Error('This DeepSeek model does not accept images. Select DeepSeek Flash for image input.')
+  const mapping = deepSeek?undefined:reasoningBody(model.reasoning, request.effort)
   const provider = createOpenAICompatible({
     name: 'tidecode-custom', baseURL, ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
     includeUsage: false,
+    ...(deepSeek?{supportsMultiPartToolContent:true}:{}),
     transformRequestBody: body => {
+      if(deepSeek)return deepSeekBody(body,model,request.effort)
       if (!mapping) return body
       const result = { ...body }
       let parent: Record<string, unknown> = result
@@ -79,20 +89,34 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
         if (typeof body !== 'string') throw new Error('Invalid provider request.')
         try { body = await step.admit(body) } catch (error) { if (error instanceof ContextLimitError) budgetError = error; throw error }
       }
-      return transport(url, { ...init, body, headers, redirect: 'error' })
+      const response=await transport(url, { ...init, body, headers, redirect: 'error' })
+      if(deepSeek&&!response.ok)providerStatus=response.status
+      return response
     },
   })
+  // DeepSeek supports very large generations. Keep the existing stall
+  // protection without a fixed wall-clock deadline for a healthy stream.
+  const idleController=deepSeek?new AbortController():undefined
+  let idleTimer:ReturnType<typeof setTimeout>|undefined
+  const resetIdle=()=>{
+    if(!idleController)return
+    clearTimeout(idleTimer)
+    idleTimer=setTimeout(()=>idleController.abort(new Error('DeepSeek stream timed out.')),180_000)
+    idleTimer.unref()
+  }
+  resetIdle()
   try {
     const response = streamText({
       model: provider.chatModel(request.model), messages: step?.messages ?? request.messages, maxRetries: 0,
       ...(step ? { tools: codeModeTools } : {}),
       ...(request.system ? { system: request.system } : {}),
-      ...(request.task ? { maxOutputTokens: 1024 } : {}),
-      abortSignal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
-      ...(request.task || step ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: 'word' }) } : {}),
+      ...(request.task ? { maxOutputTokens: request.taskOutputTokens??1024 } : {}),
+      abortSignal: AbortSignal.any([signal,idleController?.signal??AbortSignal.timeout(180_000)]),
+      ...(request.task || step || deepSeek ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: 'word' }) } : {}),
     })
     let finished = false, toolStreaming = false
     for await (const part of response.fullStream) {
+      resetIdle()
       signal.throwIfAborted()
       if (part.type === 'text-delta') { toolStreaming = false; emit({ id: request.id, type: 'text', delta: part.text }) }
       else if (part.type === 'reasoning-start') { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: '' }) }
@@ -114,8 +138,16 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
   } catch {
     if (signal.aborted) throw signal.reason
     if (budgetError) throw budgetError
+    if(idleController?.signal.aborted)throw new Error('DeepSeek stopped responding. Retry or choose another model.')
+    if(deepSeek&&providerStatus){
+      if(providerStatus===401||providerStatus===403)throw new Error('DeepSeek rejected the API key or access. Check the connection.')
+      if(providerStatus===402)throw new Error('DeepSeek API balance is insufficient. Top up your account or choose another provider.')
+      if(providerStatus===429)throw new Error('DeepSeek rate limit reached. Try again shortly.')
+      if(providerStatus>=500)throw new Error('DeepSeek is temporarily unavailable. Try again shortly.')
+      if(providerStatus===400)throw new Error('DeepSeek rejected the request. Check the selected model, context and supported inputs.')
+    }
     if (step?.imageCount) throw new Error('Custom provider could not process the image tool result. Check that the selected model and endpoint support image input.')
     // Provider errors may contain full request bodies, URLs and secrets.
-    throw new Error('Custom provider request failed. Check the model, connection and reasoning settings.')
-  }
+    throw new Error(deepSeek?'DeepSeek request failed. Check your API key, balance, model and reasoning settings.':'Custom provider request failed. Check the model, connection and reasoning settings.')
+  } finally { clearTimeout(idleTimer) }
 }

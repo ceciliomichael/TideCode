@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Plus, Server } from 'lucide-react'
 import type { CustomProvider } from '../../../shared/customProviders'
 import { CustomProviderDialog } from './CustomProviderDialog'
+import { DeepSeekProviderDialog } from './DeepSeekProviderDialog'
 import { BsOpenai } from 'react-icons/bs'
 import { SiAnthropic, SiDeepseek, SiGooglegemini } from 'react-icons/si'
 import { Dialog } from '../../ui/components/dialog/Dialog'
@@ -41,11 +42,12 @@ function ProviderCard({ id, name, description, icon, actions, children }: Provid
 const upcoming = [
   { id: 'anthropic', name: 'Anthropic', description: 'Claude models', icon: <SiAnthropic /> },
   { id: 'google', name: 'Google Gemini', description: 'Gemini models', icon: <SiGooglegemini /> },
-  { id: 'deepseek', name: 'DeepSeek', description: 'DeepSeek models', icon: <SiDeepseek /> },
 ]
 
 export function ProvidersSettingsPanel({ ai }: SettingsPageProps) {
   const [customOpen, setCustomOpen] = useState(false)
+  const [deepSeekOpen,setDeepSeekOpen]=useState(false)
+  const deepSeek=ai.state.customProviders?.find(provider=>provider.preset==='deepseek')
   const [editingProvider, setEditingProvider] = useState<CustomProvider>()
   const [removingProvider, setRemovingProvider] = useState<CustomProvider>()
   const active = ai.state.profiles.find(p => p.id === ai.state.activeId)
@@ -75,18 +77,24 @@ export function ProvidersSettingsPanel({ ai }: SettingsPageProps) {
         {ai.error && <p role="alert" className={styles.status}>{ai.error}</p>}
         {ai.signingIn && <p role="status" className={styles.status}>Complete sign-in and consent in your browser.</p>}
       </ProviderCard>
-      {ai.state.customProviders?.map(provider => <ProviderCard key={provider.id} id={provider.id} name={provider.name}
+      {ai.state.customProviders?.filter(provider=>!provider.preset).map(provider => <ProviderCard key={provider.id} id={provider.id} name={provider.name}
         description={provider.baseURL + ' · ' + provider.models.length + ' models'} icon={<Server />} actions={<>
           <Badge>Configured</Badge>
           <Button size="sm" variant="outline" disabled={ai.busy} onClick={() => { setEditingProvider(provider); setCustomOpen(true) }}>Edit</Button>
           <Button size="sm" variant="ghost" disabled={ai.busy} onClick={() => setRemovingProvider(provider)}>Remove</Button>
         </>} />)}
       {upcoming.map(provider => <ProviderCard key={provider.id} {...provider} actions={<Badge>Not available yet</Badge>} />)}
+      <ProviderCard id="deepseek" name="DeepSeek" description={deepSeek?deepSeek.models.length+' models':'DeepSeek models'} icon={<SiDeepseek />} actions={<>
+        <Badge tone={deepSeek?'success':'neutral'}>{deepSeek?'Connected':'Not connected'}</Badge>
+        <Button size="sm" variant={deepSeek?'outline':'primary'} disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>{deepSeek?'Edit':'Connect'}</Button>
+        {deepSeek&&<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>}
+      </>} />
     </div>
     {customOpen && <CustomProviderDialog existing={editingProvider} busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={() => setCustomOpen(false)} />}
-    {removingProvider && <Dialog open role="alertdialog" title="Remove custom provider?" description="The saved provider connection and its key will be removed. Existing chat history will not be deleted." size="sm" busy={ai.busy} onOpenChange={open => { if (!open && !ai.busy) setRemovingProvider(undefined) }} actions={<>
+    {deepSeekOpen&&<DeepSeekProviderDialog existing={deepSeek} busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={()=>setDeepSeekOpen(false)} />}
+    {removingProvider && <Dialog open role="alertdialog" title={removingProvider.preset==='deepseek'?'Disconnect DeepSeek?':'Remove custom provider?'} description="The saved provider connection and its key will be removed. Existing chat history will not be deleted." size="sm" busy={ai.busy} onOpenChange={open => { if (!open && !ai.busy) setRemovingProvider(undefined) }} actions={<>
       <Button size="sm" variant="ghost" disabled={ai.busy} onClick={() => setRemovingProvider(undefined)}>Cancel</Button>
-      <Button size="sm" variant="destructive" disabled={ai.busy} onClick={async () => { if (await ai.removeCustomProvider(removingProvider.id)) setRemovingProvider(undefined) }}>Remove provider</Button>
+      <Button size="sm" variant="destructive" disabled={ai.busy} onClick={async () => { if (await ai.removeCustomProvider(removingProvider.id)) setRemovingProvider(undefined) }}>{removingProvider.preset==='deepseek'?'Disconnect':'Remove provider'}</Button>
     </>} />}
     <Dialog open={ai.welcome} onOpenChange={open => { if (!open) ai.dismissWelcome() }} title="You're using your ChatGPT plan" description="Eligible AI requests in TideCode use your ChatGPT plan. You can review usage and set limits in ChatGPT settings." actions={<Button size="sm" variant="primary" onClick={ai.dismissWelcome}>Got it</Button>} />
   </SettingsPanel>

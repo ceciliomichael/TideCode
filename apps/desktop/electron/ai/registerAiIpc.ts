@@ -24,6 +24,7 @@ import { absoluteMentionText } from './absoluteMentionText'
 import { readStagedCommitDiff } from '../projects/projectGit'
 import { getOpenAiModelMetadata } from '../../src/shared/openAiModelCatalog'
 import { generateCommitMessage } from './tasks/commitMessage'
+import { deepSeekTaskOutputTokens } from './providers/deepseek/configuration'
 import { normalizeContextWindow, normalizeReasoning, publicModel, publicProvider, validateCustomInput, type CustomProfile } from './providers/custom/configuration'
 import { defaultCustomContextWindowTokens, defaultReasoningDraft, type CustomModel } from '../../src/shared/customProviders'
 
@@ -101,6 +102,19 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   const active = () => data?.profiles.find(p => p.id === data?.activeId)
   async function load() { if (!data) { data = await store.load(); restoreCatalog() }; return data }
   const custom = () => data?.customProviders ?? []
+  function reconcileCustomModels(discovered: Array<Pick<CustomModel,'id'|'name'> & Partial<CustomModel>>, previous?:CustomProfile, native=false):CustomModel[] {
+    const old = new Map(previous?.models.map(model => [model.id, model]) ?? [])
+    const current = new Map(discovered.map(model => [model.id, model]))
+    const ordered = previous ? [...previous.models.filter(model=>current.has(model.id)).map(model=>current.get(model.id)!), ...discovered.filter(model=>!old.has(model.id))] : discovered
+    return ordered.map(model=>native?{
+      ...model,enabled:old.get(model.id)?.enabled??true,reasoning:model.reasoning??defaultReasoningDraft,
+      contextWindowTokens:model.contextWindowTokens??defaultCustomContextWindowTokens,
+    }:{
+      id:model.id,name:model.name,enabled:old.get(model.id)?.enabled??false,
+      contextWindowTokens:old.get(model.id)?.contextWindowTokens??defaultCustomContextWindowTokens,
+      reasoning:old.get(model.id)?.reasoning??defaultReasoningDraft,
+    })
+  }
   const snapshot = (): AiProviderState => ({
     profiles: (data?.profiles ?? []).filter(p => p.subject || p.tokens).map(p => ({ id: p.id, label: p.label, email: p.email, connected: !!p.tokens, planEnabled: planEnabled(p.tokens) })),
     activeId: data?.activeId,
@@ -204,18 +218,20 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const previous = input.id ? custom().find(profile => profile.id === input.id) : undefined
     if (input.id && !previous) throw new Error('Unknown custom provider.')
     if (!previous && custom().length >= 32) throw new Error('Too many custom providers.')
+    if(previous&&previous.preset!==input.preset)throw new Error('A provider connection cannot change its type.')
+    if(input.preset==='deepseek'&&!previous&&custom().some(profile=>profile.preset==='deepseek'))throw new Error('DeepSeek is already connected.')
     if (previous && previous.baseURL !== input.baseURL) throw new Error('Add a new provider for a different endpoint so existing chats stay bound to their original connection.')
     const apiKey = input.apiKey || (previous?.baseURL === input.baseURL ? previous.apiKey : '')
+    if(input.preset==='deepseek'&&!apiKey)throw new Error('Enter your DeepSeek API key.')
 
     const old = new Map(previous?.models.map(model => [model.id, model]) ?? [])
     const discovered = input.discovery === 'automatic'
-      ? await (await import('./providers/custom/client')).discoverCustomModels(input.baseURL, apiKey)
+      ? await (await import('./providers/custom/client')).discoverCustomModels(input.baseURL,apiKey,fetch,undefined,input.preset)
       : input.models.map(id => ({ id, name: old.get(id)?.name ?? id }))
-    const current = new Map(discovered.map(model => [model.id, model]))
-    const ordered = previous && input.discovery === 'automatic' ? [...previous.models.filter(model => current.has(model.id)).map(model => current.get(model.id)!), ...discovered.filter(model => !old.has(model.id))] : discovered
-    const models: CustomModel[] = ordered.map(model => ({ ...model, enabled: old.get(model.id)?.enabled ?? false,
-      contextWindowTokens: old.get(model.id)?.contextWindowTokens ?? defaultCustomContextWindowTokens, reasoning: old.get(model.id)?.reasoning ?? defaultReasoningDraft }))
-    const profile: CustomProfile = { id: previous?.id ?? randomUUID(), name: input.name, baseURL: input.baseURL, apiKey, discovery: input.discovery, models }
+    // Keep user-selected order/settings for existing automatic catalogs.
+    const models=input.discovery==='automatic'?reconcileCustomModels(discovered,previous,input.preset==='deepseek'):
+      discovered.map(model=>({id:model.id,name:model.name,enabled:old.get(model.id)?.enabled??false,contextWindowTokens:old.get(model.id)?.contextWindowTokens??defaultCustomContextWindowTokens,reasoning:old.get(model.id)?.reasoning??defaultReasoningDraft}))
+    const profile: CustomProfile = { id: previous?.id ?? randomUUID(), ...(input.preset?{preset:input.preset}:{}), name: input.name, baseURL: input.baseURL, apiKey, discovery: input.discovery, models }
     await persistCustom(previous ? custom().map(item => item.id === previous.id ? profile : item) : [...custom(), profile])
     return snapshot()
   }))
@@ -231,20 +247,17 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         await load()
         const profile = custom().find(item => item.id === id)
         if (!profile || profile.discovery !== 'automatic') throw new Error('Automatic model discovery is not enabled.')
-        return { baseURL: profile.baseURL, apiKey: profile.apiKey }
+        return { baseURL: profile.baseURL, apiKey: profile.apiKey, preset:profile.preset }
       })
-      const discovered = await (await import('./providers/custom/client')).discoverCustomModels(source.baseURL, source.apiKey, fetch, controller.signal)
+      const discovered = await (await import('./providers/custom/client')).discoverCustomModels(source.baseURL, source.apiKey, fetch, controller.signal,source.preset)
       return exclusive(async () => {
         // Merge with the latest persisted settings; a concurrent edit, removal,
         // toggle, or reasoning configuration may have happened during discovery.
         const profile = custom().find(item => item.id === id)
         if (closing || controller.signal.aborted || !profile || profile.discovery !== 'automatic' ||
-            profile.baseURL !== source.baseURL || profile.apiKey !== source.apiKey) return snapshot()
-        const old = new Map(profile.models.map(model => [model.id, model]))
-        const current = new Map(discovered.map(model => [model.id, model]))
-        const ordered = [...profile.models.filter(model => current.has(model.id)).map(model => current.get(model.id)!), ...discovered.filter(model => !old.has(model.id))]
-        if (ordered.length === profile.models.length && ordered.every((model, index) => model.id === profile.models[index].id && model.name === profile.models[index].name)) return snapshot()
-        const models = ordered.map(model => ({ ...model, enabled: old.get(model.id)?.enabled ?? false, contextWindowTokens: old.get(model.id)?.contextWindowTokens ?? defaultCustomContextWindowTokens, reasoning: old.get(model.id)?.reasoning ?? defaultReasoningDraft }))
+            profile.baseURL !== source.baseURL || profile.apiKey !== source.apiKey || profile.preset!==source.preset) return snapshot()
+        const models=reconcileCustomModels(discovered,profile,profile.preset==='deepseek')
+        if(JSON.stringify(models)===JSON.stringify(profile.models))return snapshot()
         await persistCustom(custom().map(item => item.id === profile.id ? { ...item, models } : item))
         return snapshot()
       })
@@ -256,6 +269,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     await load()
     const profile = custom().find(item => item.id === profileId)
     if (!profile?.models.some(model => model.id === id)) throw new Error('Unknown custom model.')
+    if(profile.preset==='deepseek')throw new Error('DeepSeek model capabilities are supplied by its official catalog.')
     const normalized = normalizeReasoning(reasoning)
     const contextWindowTokens = normalizeContextWindow(contextWindow)
     await persistCustom(custom().map(item => item.id === profileId ? {
@@ -298,8 +312,9 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const published = await store.load()
     const customProfile = published.customProviders?.find(profile => profile.id === profileId)
     if (customProfile) {
+      if(customProfile.preset==='deepseek'&&!customProfile.apiKey)throw new Error('Connect DeepSeek first.')
       const model = customProfile.models.find(item => item.id === modelId && (!requireEnabled || item.enabled))
-      if (!model || (effort && !publicModel(customProfile, model).efforts.includes(effort))) throw new Error('Choose a supported custom model and reasoning setting.')
+      if (!model || (effort && !publicModel(customProfile, model).efforts.includes(effort))) throw new Error(customProfile.preset==='deepseek'?'Choose a supported DeepSeek model and reasoning setting.':'Choose a supported custom model and reasoning setting.')
       return { kind: 'custom' as const, profile: customProfile, model, context: model.contextWindowTokens ?? defaultCustomContextWindowTokens }
     }
     // ChatGPT access may refresh and rotate credentials. Re-read under the
@@ -334,7 +349,10 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const message = await generateCommitMessage(input, patch, connection.context, connection.kind === 'custom', signal,
         async (request, signal, emit) => connection.kind === 'custom'
           ? (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, request, signal, emit)
-          : (await import('./providers/chatgpt/client')).streamChat(connection.token, request, signal, emit))
+          : (await import('./providers/chatgpt/client')).streamChat(connection.token, request, signal, emit),
+        connection.kind==='custom'&&connection.profile.preset==='deepseek'
+          ? deepSeekTaskOutputTokens(connection.model,selection.effort)
+          : 1024)
       signal.throwIfAborted()
       return { message }
     })()
@@ -798,7 +816,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           async()=>history.prioritizeSteering(request.id,controller.signal),{
             saveImage:(bytes,mediaType,signal)=>history.saveReadImage(start.threadId,bytes,mediaType,signal),
             readImage:(id,signal)=>history.readReadImage(start.threadId,id,signal),
-          })
+          },connection.kind==='custom'&&connection.profile.preset==='deepseek'?{preserveEveryResponse:true,maxOutputTokens:connection.model.maxOutputTokens,multipartToolImages:true}:undefined)
         // If no tool boundary remained, the steering message still becomes
         // the next actual turn rather than being silently left behind.
         const steered=await history.prioritizeSteering(request.id,controller.signal)

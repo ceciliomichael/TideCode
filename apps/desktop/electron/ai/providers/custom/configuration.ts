@@ -1,5 +1,6 @@
 import { defaultCustomContextWindowTokens, defaultReasoningDraft, reasoningLevels, type CustomModel, type CustomProvider, type CustomProviderInput, type CustomReasoningDraft } from '../../../../src/shared/customProviders.ts'
 import type { AiModel } from '../../../../src/shared/ai'
+import { deepSeekBaseURL } from '../deepseek/configuration.ts'
 
 export interface CustomProfile extends Omit<CustomProvider,'hasApiKey'> { apiKey: string }
 
@@ -93,6 +94,11 @@ export function normalizeReasoning(input: unknown): CustomReasoningDraft {
 export function validateCustomInput(input: unknown): CustomProviderInput {
   if (!isRecord(input) || (input.discovery !== 'manual' && input.discovery !== 'automatic') || !Array.isArray(input.models) || input.models.length > 1000) throw new Error('Invalid custom provider configuration.')
   const id = input.id === undefined ? undefined : text(input.id, 80)
+  if(input.preset!==undefined&&input.preset!=='deepseek')throw new Error('Unknown provider preset.')
+  if(input.preset==='deepseek'){
+    if(input.baseURL!==deepSeekBaseURL||input.name!=='DeepSeek'||input.discovery!=='automatic'||input.models.length)throw new Error('DeepSeek uses its official endpoint and automatic model discovery.')
+    return {id,preset:'deepseek',name:'DeepSeek',baseURL:deepSeekBaseURL,apiKey:text(input.apiKey,8192),discovery:'automatic',models:[]}
+  }
   const name = text(input.name, 100)
   if (!name) throw new Error('Enter a provider name.')
   const models = input.models.map(modelId)
@@ -114,9 +120,9 @@ export function reasoningBody(draft: CustomReasoningDraft, effort: string | unde
 }
 
 export function publicProvider(profile: CustomProfile): CustomProvider {
-  return { id: profile.id, name: profile.name, baseURL: profile.baseURL, discovery: profile.discovery, models: profile.models.map(model => ({ ...model, contextWindowTokens: model.contextWindowTokens ?? defaultCustomContextWindowTokens })), hasApiKey: !!profile.apiKey }
+  return { id: profile.id, ...(profile.preset?{preset:profile.preset}:{}), name: profile.name, baseURL: profile.baseURL, discovery: profile.discovery, models: profile.models.map(model => ({ ...model, contextWindowTokens: model.contextWindowTokens ?? defaultCustomContextWindowTokens })), hasApiKey: !!profile.apiKey }
 }
 export function publicModel(profile: CustomProfile, model: CustomModel): AiModel {
-  return { id: model.id, name: model.name, enabled: model.enabled, profileId: profile.id, providerKind: 'custom', providerName: profile.name,
+  return { id: model.id, name: model.name, enabled: model.enabled, profileId: profile.id, providerKind: 'custom', providerPreset:profile.preset, providerName: profile.name,
     reasoningMode: model.reasoning.type, contextWindowTokens: model.contextWindowTokens ?? defaultCustomContextWindowTokens, ...modelEfforts(model.reasoning) }
 }

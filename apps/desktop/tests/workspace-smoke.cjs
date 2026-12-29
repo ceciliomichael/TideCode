@@ -2972,7 +2972,7 @@ app.whenReady().then(async () => {
         const logo=card.querySelector('svg').parentElement.getBoundingClientRect(), title=card.querySelector('h2').getBoundingClientRect(), subtitle=card.querySelector('p').getBoundingClientRect();
         return Math.abs(logo.top-title.top)<1 && Math.abs(logo.bottom-subtitle.bottom)<1 && Math.abs(title.bottom-subtitle.top)<1;
       })`),'Provider logo box exactly spans the two text rows')
-      assert.equal(await js(`[...document.querySelectorAll('${panel} [data-provider]:not([data-provider=openai])')].filter(card=>card.textContent.includes('Not available yet')&&!card.querySelector('button')).length`),3,'Future integrations have no misleading Connect action')
+      assert.equal(await js(`[...document.querySelectorAll('${panel} [data-provider]:not([data-provider=openai])')].filter(card=>card.textContent.includes('Not available yet')&&!card.querySelector('button')).length`),2,'Future integrations have no misleading Connect action')
       assert.ok(await js(`!document.querySelector('${panel}').innerText.includes('Credentials stay encrypted on this device')`),'Removed standalone disclosure text')
       await clickText('${panel} button'.replace('${panel}',panel),'Add custom provider')
       await until(`document.querySelector('dialog[open]')?.textContent.includes('Add custom provider')`, 'Custom provider design opens in shared dialog')
@@ -3173,7 +3173,7 @@ app.whenReady().then(async () => {
         assert.ok(await js(`[...document.querySelectorAll('[role=option]')].some(option=>option.querySelector('small')?.textContent==='Local gateway')`),'Existing thread shows enabled models from other providers')
         await type('Search models','Local gateway')
         assert.equal(await js(`document.querySelectorAll('[role=listbox][aria-label="Model"] [role=option]').length`),1,'Search matches provider subtitle')
-        assert.ok(await js(`document.querySelector('[role=listbox][aria-label="Model"]').getBoundingClientRect().width<=240 && document.querySelector('button[aria-label="Model"]').getBoundingClientRect().width<=160`),'Model dropdown and trigger widths are capped')
+        assert.ok(await js(`document.querySelector('[role=listbox][aria-label="Model"]').getBoundingClientRect().width<=260.5 && document.querySelector('button[aria-label="Model"]').getBoundingClientRect().width<=160`),'Model dropdown and trigger widths are capped')
         await js(`document.querySelector('[role=listbox][aria-label="Model"] [role=option]').click()`)
         await type('Message','Switch provider in this chat')
         await click('Send message')

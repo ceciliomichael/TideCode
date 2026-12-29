@@ -72,12 +72,13 @@ function summarizeEvidence(evidence:StagedCommitEvidence,contentBudget:number) {
 export async function generateCommitMessage(
   input: GitMessageRequest, evidence: StagedCommitEvidence, contextWindow: number, custom: boolean, signal: AbortSignal,
   stream: (request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void) => Promise<unknown>,
+  taskOutputTokens=1024,
 ) {
   signal.throwIfAborted()
   // Keep a bounded single model call. Large staged diffs are locally reduced,
   // not rejected or silently chopped at the first file.
   const budget=Math.min(contextWindow,gitTaskContextLimit)
-  const reserve=1152
+  const reserve=taskOutputTokens+128
   let content=evidence.fullDiff!==undefined?'Staged Git diff:\n'+evidence.fullDiff:undefined
   if(content===undefined||await estimateTokens(instructions+'\n'+content,custom)+reserve>budget){
     const contentBudget=budget-reserve-Buffer.byteLength(instructions)-1
@@ -88,7 +89,7 @@ export async function generateCommitMessage(
   signal.throwIfAborted()
   let text = ''
   const request: AiRunRequest = { id: input.id, profileId: input.selection.profileId, model: input.selection.modelId,
-    effort: input.selection.effort, messages: [{ role: 'user', content }], system: instructions, task: true }
+    effort: input.selection.effort, messages: [{ role: 'user', content }], system: instructions, task: true, ...(taskOutputTokens!==1024?{taskOutputTokens}:{}) }
   await stream(request, signal, event => {
     signal.throwIfAborted()
     if (event.type !== 'text') return

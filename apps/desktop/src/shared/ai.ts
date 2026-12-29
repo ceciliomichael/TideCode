@@ -1,4 +1,4 @@
-import type { CustomProvider, CustomProviderInput, CustomReasoningDraft, ReasoningType } from './customProviders'
+import type { CustomProvider, CustomProviderInput, CustomReasoningDraft, ReasoningType, ProviderPreset } from './customProviders'
 
 export function formatReasoningEffort(effort: string): string {
   return !effort ? 'Default' : effort === 'xhigh' ? 'Extra High' : /^\d+$/.test(effort) ? Number(effort).toLocaleString('en-US') + ' tokens' : effort.charAt(0).toUpperCase() + effort.slice(1)
@@ -17,14 +17,14 @@ export interface AiModel {
   id: string; name: string; efforts: string[]; enabled: boolean
   contextWindowTokens?: number
   supportsFastTier?: boolean
-  profileId?: string; providerKind?: 'custom'; providerName?: string; defaultEffort?: string; reasoningMode?: ReasoningType
+  profileId?: string; providerKind?: 'custom'; providerPreset?: ProviderPreset; providerName?: string; defaultEffort?: string; reasoningMode?: ReasoningType
 }
 export const aiModelKey = (model: Pick<AiModel,'id'|'profileId'|'providerKind'>) =>
   model.providerKind === 'custom' ? model.profileId + ':' + model.id : model.id
 export interface AiProfile { id: string; label: string; email?: string; connected: boolean; planEnabled: boolean }
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
-export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample; codeModePreflight?: import('ai').ModelMessage[] }
+export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; taskOutputTokens?:number; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample; codeModePreflight?: import('ai').ModelMessage[] }
 export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number }
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
