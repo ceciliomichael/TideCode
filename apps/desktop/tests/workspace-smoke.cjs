@@ -6145,16 +6145,16 @@ app.whenReady().then(async () => {
       assert.ok(await js("Array.from(document.querySelectorAll(" + JSON.stringify(commitButton) + ")).find(b => b.textContent.trim() === 'Commit').disabled"))
       await type('Commit message', 'Save staged fixture')
       const beforeCommit = git(repo,'rev-parse','HEAD')
-      async function beginOptimisticCommit(reject) {
+      async function beginPendingCommit(reject) {
         const previous = receivedCommitAction
         rejectCommitAction = reject
         let release
         commitActionHold = new Promise(resolve=>{release=resolve})
         await clickText(commitButton, 'Commit')
-        // IPC is held BEFORE the real Git command; this is genuine optimistic UI.
+        // Hold the IPC before Git runs; draft and staged rows must stay visible.
         for(let tries=0;receivedCommitAction===previous&&tries<40;tries++) await wait(25)
         assert.equal(receivedCommitAction,previous+1)
-        await until(`document.querySelector('textarea[aria-label="Commit message"]').value==='' && !document.querySelector('button[aria-label="Unstage src/main.ts"]')`,'Commit draft and staged rows clear before Git replies')
+        await until(`!!document.querySelector('[data-committing="true"]') && document.querySelector('textarea[aria-label="Commit message"]').value==='Save staged fixture' && !!document.querySelector('button[aria-label="Unstage src/main.ts"]') && !document.querySelector('dialog[open][data-commit-result]')`,'Commit draft and staged rows stay visible until Git replies')
         assert.equal(git(repo,'rev-parse','HEAD'), beforeCommit)
         assert.equal(git(repo,'show',':src/main.ts'),'staged change')
         assert.ok(await js(`Boolean(document.querySelector('button[aria-label="Discard src/main.ts"]'))`),'Unstaged edit stays visible during commit')
@@ -6162,12 +6162,13 @@ app.whenReady().then(async () => {
         release()
         commitActionHold=undefined
       }
-      await beginOptimisticCommit(true)
-      await until(`document.querySelector('textarea[aria-label="Commit message"]').value==='Save staged fixture' && !!document.querySelector('button[aria-label="Unstage src/main.ts"]')`,'Rejected commit restores draft and staged files')
+      await beginPendingCommit(true)
+      await until(`!document.querySelector('[data-committing="true"]') && document.querySelector('textarea[aria-label="Commit message"]').value==='Save staged fixture' && !!document.querySelector('button[aria-label="Unstage src/main.ts"]') && document.body.textContent.includes('Synthetic commit refusal')`,'Rejected commit preserves draft and staged files')
       assert.equal(git(repo,'rev-parse','HEAD'), beforeCommit)
-      await beginOptimisticCommit(false)
+      await beginPendingCommit(false)
       await until("document.querySelector('[data-source-commit][data-head]')?.textContent.includes('Save staged fixture')", 'Commit appears in real history')
       await verifyCommitResult('Commit successful','Save staged fixture',()=>git(repo,'rev-parse','HEAD').slice(0,12),'Staged files')
+      await until(`document.querySelector('textarea[aria-label="Commit message"]').value==='' && !document.querySelector('button[aria-label="Unstage src/main.ts"]')`,'Confirmed commit clears the draft and staged rows')
       assert.equal(git(repo, 'show', 'HEAD:src/main.ts'), 'staged change')
       assert.equal(readFileSync(file, 'utf8'), 'outside edit after review\n')
       for (const label of ['Discard src/main.ts']) {
