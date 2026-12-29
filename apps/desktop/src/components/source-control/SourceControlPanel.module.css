@@ -83,7 +83,10 @@
   min-width: calc(var(--commit-main-width) + var(--commit-menu-width));
   border-radius: var(--ss-control-radius);
 }
-.split[data-generating="true"] > button:hover {
+.commitActions .split[data-generating="true"] > button:disabled {
+  opacity: 1; background: var(--ss-red-bg); color: var(--ss-red);
+}
+.split[data-generating="true"] > button:hover:not(:disabled) {
   --button-background: color-mix(in srgb, var(--ss-red-bg), var(--ss-red) 8%);
 }
 .split > div button[aria-haspopup="menu"] {

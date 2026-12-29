@@ -69,7 +69,7 @@ export function CommitDialog({ fileCount, message, canPush, canOpenPullRequest, 
         </div>
       </fieldset>
       <p role="status" className={styles.notice}>{notice}</p>
-      {generating ? <Button type="button" variant="destructive" className={styles.submit} disabled={committing} onClick={onStop}>Stop</Button>
+      {generating ? <Button type="button" variant="destructive" className={styles.submit} data-git-stop disabled={committing} onClick={onStop}>Stop</Button>
         : <Button type="submit" variant="primary" className={styles.submit} disabled={!canSubmit}>{submit}</Button>}
     </form>
   </Dialog>

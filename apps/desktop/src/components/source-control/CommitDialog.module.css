@@ -55,3 +55,5 @@
 .receiptMessage { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--ss-line); border-radius: 10px; background: var(--ss-panel-2); font-size: 13px; }
 .receiptMessage strong { display: block; font-weight: 500; margin-bottom: 6px; }
 .receiptMessage pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: text; }
+
+.submit.submit[data-git-stop]:disabled { opacity: 1; background: var(--ss-red-bg); color: var(--ss-red); }

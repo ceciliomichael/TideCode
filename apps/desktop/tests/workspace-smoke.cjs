@@ -3554,7 +3554,7 @@ app.whenReady().then(async () => {
         commitActionHold=new Promise(resolve=>{releaseLargeCommit=resolve})
         await clickText(source+' button','Commit')
         for(let i=0;i<120&&receivedCommitAction===priorCommitActions;i++)await wait(40)
-        assert.equal(receivedCommitAction,priorCommitActions+1)
+        assert.equal(receivedCommitAction,priorCommitActions+1,JSON.stringify({requests:gitRequests.length-count,source:await js("document.querySelector('"+source+"')?.innerText"),task:gitRequests.at(-1)?.body?.messages?.at(-1)?.content?.slice(0,200)}))
         await until("Array.from(document.querySelectorAll('"+source+" button')).some(b=>b.textContent.trim()==='Stop'&&b.disabled) && !!document.querySelector('button[aria-label=\x22Unstage src/main.ts\x22]')",'Keep disabled Stop and staged rows during Git publication')
         let releaseLargeSnapshot
         sidebarSnapshotHold=new Promise(resolve=>{releaseLargeSnapshot=resolve})
@@ -3562,6 +3562,8 @@ app.whenReady().then(async () => {
         for(let i=0;i<120&&git(repo,'rev-parse','HEAD')===head;i++)await wait(40)
         assert.notEqual(git(repo,'rev-parse','HEAD'),head,'Git commit completed before held refresh')
         assert.ok(await js("Array.from(document.querySelectorAll('"+source+" button')).some(b=>b.textContent.trim()==='Stop'&&b.disabled)"),'Stop remains visible while refreshing committed state')
+        assert.ok(await js("(()=>{const b=Array.from(document.querySelectorAll('"+source+" button')).find(b=>b.textContent.trim()==='Stop');const probe=document.createElement('span');probe.style.background='var(--ss-red-bg)';probe.style.color='var(--ss-red)';b.parentNode.append(probe);const same=getComputedStyle(b).backgroundColor===getComputedStyle(probe).backgroundColor&&getComputedStyle(b).color===getComputedStyle(probe).color;probe.remove();return same})()"),'Disabled Stop retains destructive surface and text')
+
         releaseLargeSnapshot();sidebarSnapshotHold=undefined
         await verifyCommitResult('Commit successful','feat: update staged fixture','task-branch',()=>git(repo,'rev-parse','HEAD').slice(0,12))
         assert.equal(gitRequests.length,count+1,'Large staging uses one request')
@@ -3570,7 +3572,7 @@ app.whenReady().then(async () => {
         assert.match(compact,/important late change/)
         assert.ok(!compact.includes('x'.repeat(40000)))
         assert.notEqual(git(repo,'rev-parse','HEAD'),head)
-        assert.equal(Number(git(repo,'cat-file','-s','HEAD:src/main.ts')),1200000)
+        assert.equal(Number(git(repo,'cat-file','-s','HEAD:src/main.ts')),require('node:fs').statSync(path.join(repo,'src','main.ts')).size)
         assert.equal(git(repo,'show','HEAD:zz-late.txt'),'important late change')
         stage('CHAT_VIEW_STAGED_FIXTURE')
         await click('Settings');await nav('General');await clickText('button','Chat View');await click('Back to app')
