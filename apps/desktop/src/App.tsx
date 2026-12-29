@@ -397,10 +397,11 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
                 {...(selected ? editProps : {})}
                 onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
                 composerMenuOpen={selected && composerMenuOpen} scrollState={chat.editorTabs.scrollFor(id)} approvalState={chat.editorTabs.approvalFor(id)}
-                emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name ?? 'Chats'} />
+                compact emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name} />
             </Activity>
           })}
           {!editorView && <ChatMessages showDiscovery={settings.debugShowDiscovery} ref={activeMessages} threadId={chat.composerThreadId} projectId={chat.active?.projectId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
+            emptyStateFolderName={editorProject?.name}
             {...editProps}
             onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
             composerMenuOpen={composerMenuOpen} approvalState={chat.active ? chat.editorTabs.approvalFor(chat.active.id) : undefined} />}

@@ -89,6 +89,7 @@ interface ChatMessagesProps {
   showDiscovery?: boolean
   loading?: boolean
   emptyStateFolderName?: string
+  compact?: boolean
   onDecision: (id: string, decision: ApprovalDecision) => void
   onRealDecision?: (id:string,proposalId:string,decision:ApprovalDecision)=>void
   composerMenuOpen?: boolean
@@ -183,7 +184,7 @@ function MockAssistant({ message, demo, compact, lastInTurn }: {
 // App-authored provider prefix shown in the conversation. These bubbles
 // are rendered separately from real messages and have no edit/revert/actions.
 export function ChatMessages({ ref, messages, showDiscovery, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
-  visible = true, tabId, threadId, projectId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
+  visible = true, compact = false, tabId, threadId, projectId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
   const approvalDock = useRef<ChatApprovalHandle>(null)
   const collapseOnScroll = useCallback(() => approvalDock.current?.collapse(), [])
   const streaming = messages.some(message => message.live?.status === 'running' || (message.demo && mockRunEndAt(message.demo) > Date.now()))
@@ -202,7 +203,6 @@ export function ChatMessages({ ref, messages, showDiscovery, loading, emptyState
     else if (field.bottom > bounds.bottom - 8 && field.height < bounds.height - 16) area.scrollTop += field.bottom - bounds.bottom + 8
   }, [editingTurnId, hasEditComposer, visible, scrollArea])
 
-  const compact = emptyStateFolderName !== undefined
   const openDiff = useContext(ChatDiffTabHost)
   const revealFolder = useContext(ChatFolderRevealHost)
   const pending = messages.find(message => message.activity && message.demo && message.demo.mode !== 'Full access' && !message.demo.decision)
@@ -276,21 +276,13 @@ export function ChatMessages({ ref, messages, showDiscovery, loading, emptyState
     <div className={styles.viewport} data-chat-tab-content={tabId} data-revert-preview={revertPreview || undefined}>
     <section ref={scrollArea} className={styles.scrollArea} data-workspace-edge-fade data-chat-following={following} data-long-history={longHistory || undefined} aria-label={visible ? "Conversation" : undefined} onClick={navigateFragment}>
       {loading ? <div aria-busy="true" /> : messages.length === 0 ? (
-        emptyStateFolderName !== undefined ? (
-          <div className={styles.editorEmpty}>
-            <span className={styles.wordmark} role="img" aria-label="TideCode"
-              style={{ maskImage: `url("${import.meta.env.BASE_URL}assets/tidecode-word.svg")` }} />
-            <div className={styles.editorEmptyCopy}>
-              <h2>Start a conversation in {emptyStateFolderName}</h2>
-              <p>Send a message to begin chatting</p>
-            </div>
+        <div className={styles.empty} data-empty-thread>
+          <span className={styles.wordmark} role="img" aria-label="TideCode"
+            style={{ maskImage: `url("${import.meta.env.BASE_URL}assets/tidecode-word.svg")` }} />
+          <div className={styles.emptyCopy}>
+            <h2>{emptyStateFolderName ? 'Start a conversation in ' + emptyStateFolderName : 'Start a conversation'}</h2>
+            <p>Send a message to begin chatting</p>
           </div>
-        ) : <div className={styles.empty}>
-          <div className={styles.mark} aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16" /></svg>
-          </div>
-          <h1>What are we building?</h1>
-          <p>Start a conversation with your coding agent.</p>
         </div>
       ) : (
         <div ref={content} className={styles.messages} role="log" aria-label={visible ? "Messages" : undefined}>

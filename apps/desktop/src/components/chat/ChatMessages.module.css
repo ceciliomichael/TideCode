@@ -12,56 +12,12 @@
   overflow-anchor: none;
 }
 
-.empty,
-.messages {
-  margin-inline: auto;
-}
+.messages { margin-inline: auto; }
 
+/* The same centered V1 brand treatment in both layouts. Scale to the
+   conversation column rather than the window so narrow editor panels wrap
+   their copy and keep the wordmark inside the available space. */
 .empty {
-  width: min(calc(var(--chat-width) * 0.98), calc((100cqw - 32px) * 0.98));
-  display: flex;
-  min-height: 100%;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  text-align: center;
-}
-
-.mark {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 18px;
-  background: var(--ss-panel-2);
-  border: 1px solid var(--ss-line);
-  border-radius: var(--ss-card-radius);
-}
-
-.mark svg {
-  width: 26px;
-  height: 26px;
-  stroke: var(--ss-text);
-  stroke-width: 1.5;
-  fill: none;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.empty h1 {
-  margin: 0;
-  font-size: clamp(24px, 4vw, 30px);
-  font-weight: var(--ss-weight-strong);
-  letter-spacing: -0.04em;
-}
-
-.empty p {
-  margin: 6px 0 0;
-  color: var(--ss-muted);
-}
-
-.editorEmpty {
   display: flex;
   min-height: 100%;
   min-width: 0;
@@ -69,15 +25,14 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding-inline: 16px;
+  padding: 16px;
   text-align: center;
 }
 
 .wordmark {
   flex: none;
-  width: 244px;
-  max-width: 100%;
-  height: 89px;
+  width: min(100%, clamp(184px, 42cqw, 308px));
+  aspect-ratio: 330 / 120;
   background: var(--ss-accent);
   mask: center / contain no-repeat;
   forced-color-adjust: none;
@@ -87,33 +42,27 @@
   .wordmark { background: CanvasText; }
 }
 
-.editorEmptyCopy {
+.emptyCopy {
   width: 100%;
   max-width: 672px;
   min-width: 0;
 }
 
-.editorEmptyCopy h2 {
+.emptyCopy h2 {
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--ss-text);
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 30px;
+  font-size: clamp(17px, 4.2cqw, 30px);
+  font-weight: var(--ss-weight-strong);
+  line-height: 1.2;
   letter-spacing: -0.025em;
 }
 
-.editorEmptyCopy p {
+.emptyCopy p {
   margin: 8px 0 0;
   color: var(--ss-muted);
-  font-size: 15px;
-  line-height: 24px;
-}
-
-@media (min-width: 768px) {
-  .wordmark { width: 280px; height: 102px; }
-  .editorEmptyCopy h2 { font-size: 27px; line-height: 34px; }
-  .editorEmptyCopy p { font-size: 16px; line-height: 25px; }
+  font-size: clamp(14px, 2.5cqw, 18px);
+  line-height: 1.5;
 }
 
 .messages {
@@ -224,9 +173,6 @@
 .jump.jump svg { width: 12px; height: 12px; }
 .assistantMessage :is(h1, h2, h3) { font-size: 17px; line-height: 1.35; }
 .assistantMessage [role="note"] { font-size: var(--chat-message-font-size); }
-[data-editor-chat="true"] .wordmark { width: 184px; height: 64px; }
-[data-editor-chat="true"] .editorEmptyCopy h2 { font-size: 17px; line-height: 24px; }
-[data-editor-chat="true"] .editorEmptyCopy p { margin-top: 5px; font-size: var(--chat-message-font-size); line-height: 20px; }
 
 :is(.assistantMessage, .userMessage):has(> .responseActions) { padding-block-end: calc(24px + var(--chat-block-gap)); }
 .responseActions { position: absolute; inset-block-end: 0; inset-inline: calc(var(--chat-message-inset) - 4px); display: flex; justify-content: flex-end; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }

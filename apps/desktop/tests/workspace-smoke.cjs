@@ -6881,8 +6881,8 @@ app.whenReady().then(async () => {
       app.exit(0)
       return
     }
-    await until(`document.querySelector('[aria-label="Conversation"] :is(h1, h2)')?.innerText === 'What are we building?'`,
-      'The empty conversation should show What are we building?')
+    await until(`document.querySelector('[aria-label="Conversation"] :is(h1, h2)')?.innerText === 'Start a conversation'`,
+      'The empty conversation should show Start a conversation')
     assert.ok(await noMockComposerControls())
     assert.ok(!await composerHasHint())
     await click('Projects (All threads)')
@@ -7060,8 +7060,8 @@ app.whenReady().then(async () => {
     assert.ok(!await js(`document.querySelector('[data-command-id="choose-project"]')`))
     await clickText('[data-command-id]', 'New thread')
     assert.ok(await js("!document.querySelector('dialog[open]')"))
-    await until(`document.querySelector('[aria-label="Conversation"] :is(h1, h2)')?.innerText === 'Start a conversation in Chats'`,
-      'The empty conversation should show Start a conversation in Chats')
+    await until(`document.querySelector('[aria-label="Conversation"] :is(h1, h2)')?.innerText === 'Start a conversation'`,
+      'The empty conversation should show Start a conversation')
     assert.ok(await js("document.body.innerText.includes('No projects yet')"))
 
     await click('Projects')

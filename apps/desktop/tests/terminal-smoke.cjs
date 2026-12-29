@@ -448,10 +448,10 @@ async function run() {
   }, selector), 'Terminal header actions are compact, closely spaced and divider-free')
   const chatDensity = await js(() => {
     const prompt = document.querySelector('textarea[aria-label="Message"]')
-    const heading = document.querySelector('[aria-label="Conversation"] h1')
+    const heading = document.querySelector('[aria-label="Conversation"] h2')
     return { composer: prompt.form.getBoundingClientRect().height, heading: heading.textContent }
   })
-  assert.equal(chatDensity.heading, 'What are we building?')
+  assert.equal(chatDensity.heading, 'Start a conversation in TermOne')
   assert.equal(await js(pane => Math.round(document.querySelector(pane + ' [role="tablist"]').parentElement.getBoundingClientRect().height), selector), 40)
   if(nativeCmdOnly){
     await output('>')
