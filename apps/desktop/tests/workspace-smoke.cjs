@@ -766,6 +766,15 @@ app.whenReady().then(async () => {
     await wait(150)
     assert.ok(await js("!document.querySelector('dialog[open]')"))
   }
+  const verifyCommitResult = async (...parts) => {
+    const selector = 'dialog[open][data-commit-result]'
+    await until(`!!document.querySelector('${selector}')`, 'Commit receipt dialog opens')
+    const content = await js(`document.querySelector('${selector}').textContent`)
+    for (const expected of parts) { const part = typeof expected === 'function' ? expected() : expected; assert.ok(content.includes(part), 'Missing commit receipt detail: ' + part + ' in ' + content) }
+    assert.equal(await js("document.querySelectorAll('dialog[open]').length"),1,'Commit result replaces any Advanced dialog')
+    await clickText(selector+' button','Done')
+    await until("!document.querySelector('dialog[open]')",'Done dismisses receipt')
+  }
   const launcherRecent = () => js(`[...document.querySelectorAll('[data-command-id^="thread-"] [data-command-label]')]
     .map(row => row.textContent)`)
   const pressPaletteKey = async key => {
@@ -3336,7 +3345,7 @@ app.whenReady().then(async () => {
         await type('Commit message','Manual checkpoint')
         await waitCommit()
         await clickText(source+' button','Commit')
-        await until("document.querySelector('"+source+"').textContent.includes('Committed staged changes locally')",'Manual commit success')
+        await verifyCommitResult('Commit successful','Manual checkpoint','main',()=>git(repo,'rev-parse','HEAD').slice(0,12),'Staged files')
         assert.equal(git(repo,'log','-1','--format=%s'),'Manual checkpoint')
         assert.equal(gitRequests.length,0)
         // Stage one version and keep distinct unstaged and untracked data.
@@ -3346,7 +3355,7 @@ app.whenReady().then(async () => {
         await click('Refresh source control');await waitCommit()
         assert.ok(await js("document.querySelector('[aria-label=\\\"Commit message\\\"]').value===''"))
         await clickText(source+' button','Commit')
-        await until("document.querySelector('"+source+"').textContent.includes('Committed staged changes locally')",'Generated commit success')
+        await verifyCommitResult('Commit successful','feat: update staged fixture','main',()=>git(repo,'rev-parse','HEAD').slice(0,12))
         assert.equal(git(repo,'log','-1','--format=%s'),'feat: update staged fixture')
         assert.equal(git(repo,'show','HEAD:src/main.ts'),'STAGED_ONLY_FIXTURE')
         assert.equal(readFileSync(file,'utf8'),'UNSTAGED_ONLY_FIXTURE\n')
@@ -3357,10 +3366,29 @@ app.whenReady().then(async () => {
         // Failure, cancellation and a changed index all prevent a commit.
         stage('CANCEL_FIXTURE');await click('Refresh source control');await waitCommit()
         let head=git(repo,'rev-parse','HEAD')
+        const buttonBounds=await js(`(() => {
+          const group=document.querySelector('[data-generating="false"]'), a=group.getBoundingClientRect()
+          return {width:a.width,left:a.left}
+        })()`)
         gitTaskMode='hold'
         await clickText(source+' button','Commit')
         for(let i=0;i<100&&gitRequests.length<2;i++) await wait(40)
         assert.equal(gitRequests.length,2)
+        await until(`!!document.querySelector('[data-generating="true"]')`,'AI generation state visible')
+        const generatingSurface=await js(`(() => {
+          const group=document.querySelector('[data-generating="true"]')
+          const stop=group.querySelector('button'), advanced=group.parentElement.querySelector(':scope > button')
+          const style=getComputedStyle(stop), box=group.getBoundingClientRect()
+          const probe=document.createElement('span');probe.style.color='var(--ss-red)';probe.style.backgroundColor='var(--ss-panel-2)';group.append(probe)
+          const red=getComputedStyle(probe).color, neutral=getComputedStyle(probe).backgroundColor;probe.remove()
+          return {enabled:!stop.disabled,label:stop.textContent,split:!!group.querySelector('[aria-haspopup="menu"]'),advancedDisabled:advanced.disabled,
+            color:style.color,red,background:getComputedStyle(advanced).backgroundColor,neutral,opacity:getComputedStyle(advanced).opacity,
+            width:box.width,left:box.left,radius:style.borderTopLeftRadius,rightRadius:style.borderTopRightRadius}
+        })()`)
+        assert.ok(generatingSurface.enabled && generatingSurface.label==='Stop' && !generatingSurface.split && generatingSurface.advancedDisabled &&
+          generatingSurface.color===generatingSurface.red && generatingSurface.background===generatingSurface.neutral && generatingSurface.opacity==='1' &&
+          Math.abs(generatingSurface.width-buttonBounds.width)<1 && Math.abs(generatingSurface.left-buttonBounds.left)<1 &&
+          generatingSurface.radius===generatingSurface.rightRadius,'Stop surface: '+JSON.stringify({buttonBounds,generatingSurface}))
         await clickText(source+' button','Stop')
         await until("document.querySelector('"+source+"').textContent.includes('cancelled')",'Stop cancels task')
         assert.equal(git(repo,'rev-parse','HEAD'),head)
@@ -3410,13 +3438,26 @@ app.whenReady().then(async () => {
         // The radio buttons use labels rather than value attributes.
         await clickText('dialog[open] label','Commit and push')
         await clickText('dialog[open] button','Commit and push')
-        await until("!document.querySelector('dialog[open]') && document.querySelector('"+source+"').textContent.includes('Committed and pushed')",'Advanced generated commit and push')
+        await verifyCommitResult('Commit and push successful','origin/task-branch','task-branch','feat: update staged fixture',()=>git(repo,'rev-parse','HEAD').slice(0,12))
         assert.equal(git(repo,'branch','--show-current'),'task-branch')
         assert.equal(git(bare,'log','-1','--format=%s','refs/heads/task-branch'),'feat: update staged fixture')
         assert.equal(gitRequests.at(-1).provider,'custom')
         assert.ok(!JSON.stringify(gitRequests.at(-1).body).includes('UNTRACKED_ONLY_FIXTURE'))
+        // A failed push must still report the real local commit without restoring the draft.
+        const beforeFailedPush=git(repo,'rev-parse','HEAD')
+        git(repo,'remote','set-url','origin',path.join(temp,'missing-remote.git'))
+        stage('LOCAL_ONLY_AFTER_FAILED_PUSH')
+        await click('Refresh source control');await waitCommit()
+        await type('Commit message','Local saved fixture')
+        await click('Commit actions')
+        await clickText('[role=menuitem]','Commit and push')
+        await verifyCommitResult('Commit saved locally','Failed','Local saved fixture','task-branch')
+        assert.notEqual(git(repo,'rev-parse','HEAD'),beforeFailedPush)
+        assert.equal(git(repo,'show','HEAD:src/main.ts'),'LOCAL_ONLY_AFTER_FAILED_PUSH')
+        assert.equal(await js("document.querySelector('[aria-label=\\\"Commit message\\\"]').value"),'')
+        git(repo,'remote','set-url','origin',bare)
         const count=gitRequests.length
-        stage('x'.repeat(5000));await click('Refresh source control');await waitCommit()
+        stage('x'.repeat(40000));await click('Refresh source control');await waitCommit()
         head=git(repo,'rev-parse','HEAD')
         await clickText(source+' button','Commit')
         await until("document.querySelector('"+source+"').textContent.includes('too large for the Git task context')",'Task model budget enforced before inference')
@@ -3428,7 +3469,7 @@ app.whenReady().then(async () => {
         const chatSource='[aria-label="Source Control panel"] section[aria-label="Source Control"]'
         await until("Array.from(document.querySelectorAll('"+chatSource+" button')).some(b=>b.textContent.trim()==='Commit'&&!b.disabled)",'Chat View commit uses saved task configuration')
         await clickText(chatSource+' button','Commit')
-        await until("document.querySelector('"+chatSource+"').textContent.includes('Committed staged changes locally')",'Chat View generated commit success')
+        await verifyCommitResult('Commit successful','feat: update staged fixture','task-branch',()=>git(repo,'rev-parse','HEAD').slice(0,12))
         assert.equal(git(repo,'show','HEAD:src/main.ts'),'CHAT_VIEW_STAGED_FIXTURE')
         assert.equal(gitRequests.at(-1).provider,'custom')
         await click('Settings');await nav('General');await clickText('button','Editor View');await click('Back to app')
@@ -6126,6 +6167,7 @@ app.whenReady().then(async () => {
       assert.equal(git(repo,'rev-parse','HEAD'), beforeCommit)
       await beginOptimisticCommit(false)
       await until("document.querySelector('[data-source-commit][data-head]')?.textContent.includes('Save staged fixture')", 'Commit appears in real history')
+      await verifyCommitResult('Commit successful','Save staged fixture',()=>git(repo,'rev-parse','HEAD').slice(0,12),'Staged files')
       assert.equal(git(repo, 'show', 'HEAD:src/main.ts'), 'staged change')
       assert.equal(readFileSync(file, 'utf8'), 'outside edit after review\n')
       for (const label of ['Discard src/main.ts']) {
@@ -6200,6 +6242,7 @@ app.whenReady().then(async () => {
       })()`)
       await clickText('dialog[open] button', 'Commit')
       await until("document.querySelector('[data-source-commit][data-head]')?.textContent.includes('Advanced fixture')", 'Advanced creates a branch and commits')
+      await verifyCommitResult('Commit successful','feature/fixture','Advanced fixture',()=>git(repo,'rev-parse','HEAD').slice(0,12))
       assert.equal(git(repo, 'branch', '--show-current'), 'feature/fixture')
       await until("Boolean(document.querySelector('[aria-label=\"Editor status\"] [aria-label=\"Git branch: feature/fixture\"]'))", 'Branch name updates after Advanced Commit')
       assert.equal(git(repo, 'status', '--porcelain'), '')

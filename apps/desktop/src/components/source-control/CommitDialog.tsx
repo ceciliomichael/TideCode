@@ -3,7 +3,7 @@ import { GitBranch, GitCommitHorizontal, GitPullRequest, Upload } from 'lucide-r
 import { Button } from '../ui/components/button/Button'
 import { Dialog } from '../ui/components/dialog/Dialog'
 import { Input, Textarea } from '../ui/components/input/Input'
-import type { GitCommitStep } from '../../shared/projectGit'
+import type { GitActionResult, GitCommitStep } from '../../shared/projectGit'
 import styles from './CommitDialog.module.css'
 import compactField from '../../shared/CompactField.module.css'
 
@@ -68,8 +68,28 @@ export function CommitDialog({ fileCount, message, canPush, canOpenPullRequest, 
         </div>
       </fieldset>
       <p role="status" className={styles.notice}>{notice}</p>
-      {generating ? <Button type="button" variant="primary" className={styles.submit} onClick={onStop}>Stop</Button>
+      {generating ? <Button type="button" variant="destructive" className={styles.submit} onClick={onStop}>Stop</Button>
         : <Button type="submit" variant="primary" className={styles.submit} disabled={!canSubmit}>{submit}</Button>}
     </form>
+  </Dialog>
+}
+
+export function CommitResultDialog({ result, onClose }: { result: GitActionResult; onClose: () => void }) {
+  const details = result.commitDetails
+  const title = details?.pushStatus === 'failed' ? 'Commit saved locally'
+    : details?.pushStatus === 'pushed' ? 'Commit and push successful' : 'Commit successful'
+  return <Dialog open title={title} description={result.message} className={styles.resultDialog}
+    data-commit-result hideClose onOpenChange={open => { if (!open) onClose() }}
+    actions={<Button variant="primary" autoFocus onClick={onClose}>Done</Button>}>
+    {details && <>
+      <dl className={styles.receipt}>
+        <dt>Branch</dt><dd>{details.branch}</dd>
+        {details.id && <><dt>Commit</dt><dd className={styles.receiptId} title={details.id}>{details.id.slice(0, 12)}</dd></>}
+        <dt>Staged files</dt><dd>{details.stagedFiles}</dd>
+        {details.destination && <><dt>Pushed to</dt><dd>{details.destination}</dd></>}
+        {details.pushStatus === 'failed' && <><dt>Push</dt><dd className={styles.receiptWarning}>Failed</dd></>}
+      </dl>
+      <div className={styles.receiptMessage}><strong>Commit message</strong><pre>{details.message}</pre></div>
+    </>}
   </Dialog>
 }

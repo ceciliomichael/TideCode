@@ -65,19 +65,34 @@
 }
 .commitActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
 .commitActions button { font-size: 12px; }
-.commitActions[data-committing="true"] > button:disabled,
-.commitActions[data-committing="true"] .split button[aria-haspopup="menu"]:disabled { opacity: 1; }
+/* Disabled commit actions are neutral, not faded versions of an active accent. */
+.commitActions button:disabled {
+  opacity: 1;
+  background: var(--ss-panel-2);
+  color: color-mix(in srgb, var(--ss-muted) 80%, var(--ss-panel-2));
+}
+.commitActions .split button[aria-haspopup="menu"]:disabled { border-inline-start-color: var(--ss-line); }
 .commitActions > button,
 .commitActions .split > button,
 .commitActions .split button[aria-haspopup="menu"] { box-shadow: none; height: 28px; min-height: 28px; padding-block: 3px; padding-inline: 8px; }
-.split { display: flex; align-items: stretch; }
-.split > button:first-child { min-width: 58px; border-start-end-radius: 0; border-end-end-radius: 0; }
+.split { --commit-main-width: 64px; --commit-menu-width: 28px; display: flex; align-items: stretch; }
+.split > button:first-child { width: var(--commit-main-width); min-width: var(--commit-main-width); border-start-end-radius: 0; border-end-end-radius: 0; }
+/* Generation is cancellable; replace the useless split menu with one Stop
+   surface while preserving the combined width and the Advanced alignment. */
+.split[data-generating="true"] > button:first-child {
+  width: calc(var(--commit-main-width) + var(--commit-menu-width));
+  min-width: calc(var(--commit-main-width) + var(--commit-menu-width));
+  border-radius: var(--ss-control-radius);
+}
+.split[data-generating="true"] > button:hover {
+  --button-background: color-mix(in srgb, var(--ss-red-bg), var(--ss-red) 8%);
+}
 .split > div button[aria-haspopup="menu"] {
   border-start-start-radius: 0;
   border-end-start-radius: 0;
   border-inline-start: 1px solid var(--commit-divider);
-  min-width: 28px;
-  width: 28px;
+  min-width: var(--commit-menu-width);
+  width: var(--commit-menu-width);
   padding-inline: 0;
 }
 .commitMenu :global([role="menu"][data-ss-floating]) { min-width: 144px; --ss-menu-radius: 9px; }

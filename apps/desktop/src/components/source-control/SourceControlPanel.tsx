@@ -14,12 +14,12 @@ import emptyStyles from '../../shared/ScalableEmptyState.module.css'
 import { GitFileDiff } from './GitFileDiff'
 import { graphRows, laneWidth } from './sourceControlGraph'
 import type { AiTaskModelSelection } from '../../shared/ai'
-import type { GitAction, GitCommit, GitDiffRequest, GitDiscardReview, GitFile } from '../../shared/projectGit'
+import type { GitAction, GitActionResult, GitCommit, GitDiffRequest, GitDiscardReview, GitFile } from '../../shared/projectGit'
 import type { WorkspaceResult } from '../../shared/projectWorkspace'
 import type { ProjectGitReader } from './projectGitReader'
 import { useProjectGit } from './useProjectGit'
 import { SourceControlLaneContinuation, SourceControlSwimlanes } from './SourceControlSwimlanes'
-import { CommitDialog } from './CommitDialog'
+import { CommitDialog, CommitResultDialog } from './CommitDialog'
 import styles from './SourceControlPanel.module.css'
 import commitStyles from './CommitDialog.module.css'
 
@@ -137,6 +137,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     setNotice('Commit message generation cancelled.')
   }, [projectId])
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [commitResult, setCommitResult] = useState<GitActionResult>()
   const [preview, setPreview] = useState<GitDiffRequest>()
   const [discard, setDiscard] = useState<GitDiscardReview>()
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(viewState?.expanded ?? []))
@@ -205,13 +206,16 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     }
     try {
       const result = await run(action)
-      setNotice(result.ok ? result.value.message : result.message)
+      setNotice(result.ok ? (committingNow && result.value.committed ? "" : result.value.message) : result.message)
       if (committingNow && (!result.ok || !result.value.committed)) {
         setMessage(priorMessage)
         if (viewState) viewState.message = priorMessage
       }
       if (!result.ok) return
-      if (result.value.committed) setAdvancedOpen(false)
+      if (committingNow && result.value.committed) {
+        setAdvancedOpen(false)
+        setCommitResult(result.value)
+      }
       if (action.kind === 'pull' || action.kind === 'discard') onFilesChanged?.(affected)
     } catch {
       if (committingNow) {
@@ -365,15 +369,15 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
             <Textarea variant="outline" className={commitStyles.commitField} rows={3} aria-label="Commit message"
               placeholder={messagePlaceholder} disabled={busy} value={message} onValueChange={setMessage} />
             <div className={styles.commitActions} data-committing={committing}>
-              <div className={styles.split}>
-                <Button size="sm" variant="primary" disabled={!generating && (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
-                <DropdownMenu label="Commit actions" align="end" iconOnly className={styles.commitMenu} disabled={busy || !canCommit || (!message.trim() && !canGenerate)}
+              <div className={styles.split} data-generating={generating}>
+                <Button size="sm" variant={generating ? "destructive" : "primary"} disabled={!generating && (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
+                {!generating && <DropdownMenu label="Commit actions" align="end" iconOnly className={styles.commitMenu} disabled={busy || !canCommit || (!message.trim() && !canGenerate)}
                   triggerProps={{ size: 'sm', variant: 'primary' }}
                   triggerContent={<ChevronDown size={13} />}
                   items={[
                     { id: 'commit', label: 'Commit', onSelect: () => commit() },
                     ...(repo?.canPush ? [{ id: 'push', label: 'Commit and push', onSelect: () => commit('push') }] : []),
-                  ]} />
+                  ]} />}
               </div>
               <Button size="sm" variant="primary" disabled={busy || !canCommit} onClick={() => { setNotice(''); setAdvancedOpen(true) }}>Advanced</Button>
             </div>
@@ -454,6 +458,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       canGenerate={canGenerate} generating={generating} onStop={stopGeneration}
       canPush={!!repo?.hasRemote} canOpenPullRequest={!!repo?.canOpenPullRequest} notice={notice}
       onClose={() => { if (!busy) setAdvancedOpen(false) }} onCommit={commit} />}
+    {commitResult && <CommitResultDialog result={commitResult} onClose={() => setCommitResult(undefined)} />}
     <Dialog open={!!discard} onOpenChange={open => { if (!open) setDiscard(undefined) }} title="Discard working changes?" size="sm" role="alertdialog" hideClose
       description={discard ? 'This discards working changes in ' + discard.paths.length +
         (discard.paths.length === 1 ? ' file.' : ' files.') + ' Staged changes stay intact. Untracked files go to the Recycle Bin.' : undefined}

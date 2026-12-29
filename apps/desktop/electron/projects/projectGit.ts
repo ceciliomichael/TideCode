@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import type { GitActionResult, GitChanges, GitCommit, GitDiffRequest, GitFile, GitSnapshot } from '../../src/shared/projectGit'
+import type { GitActionResult, GitCommitDetails, GitChanges, GitCommit, GitDiffRequest, GitFile, GitSnapshot } from '../../src/shared/projectGit'
 import { decodeProjectText, inspectProjectTarget, parseProjectReference, readProjectBytes, WorkspaceAccessError } from './projectFilesystem'
 import { captureProjectFile, recycleProjectFile } from './projectTransfer'
 import { findGit, gitRunner } from './projectGitRunner'
@@ -413,13 +413,31 @@ export async function performGitAction(root: string, request: unknown, trash: (t
     await run(['switch', '-c', branch])
   }
   await run(['commit', '-m', message.trim()])
-  if (step === 'commit') return { message: 'Committed staged changes locally.', committed: true }
+  // Once Git has committed, a failed receipt lookup must never turn that
+  // successful mutation into a failure or cause the draft to be restored.
+  const details: GitCommitDetails = {
+    branch: branch || info.branch || 'Detached HEAD',
+    stagedFiles: current.staged.length,
+    message: message.trim(),
+    pushStatus: 'local',
+  }
+  try {
+    const { text } = await run(['log', '-1', '--format=%H%x00%B', 'HEAD', '--'], { readOnly: true })
+    const separator = text.indexOf('\0')
+    if (separator > 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(text.slice(0, separator))) {
+      details.id = text.slice(0, separator)
+      details.message = text.slice(separator + 1).trim()
+    }
+  } catch { /* Git already committed; retain the known details. */ }
+  if (step === 'commit') return { message: 'Committed staged changes locally.', committed: true, commitDetails: details }
   try {
     const updated = await push(run, Boolean(branch && branch !== info.branch))
     const pullRequest = step === 'pull-request' && updated.github
       ? updated.github + '/compare/' + encodeURIComponent(updated.target) + '?expand=1' : undefined
-    return { message: 'Committed and pushed to ' + updated.remote + '/' + updated.target + '.', committed: true, pullRequest }
+    return { message: 'Committed and pushed to ' + updated.remote + '/' + updated.target + '.', committed: true, pullRequest,
+      commitDetails: { ...details, pushStatus: 'pushed', destination: updated.remote + '/' + updated.target } }
   } catch (error) {
-    return { message: 'Commit saved locally. ' + (error instanceof WorkspaceAccessError ? error.message : 'Push failed.'), committed: true }
+    return { message: 'Commit saved locally. ' + (error instanceof WorkspaceAccessError ? error.message : 'Push failed.'), committed: true,
+      commitDetails: { ...details, pushStatus: 'failed' } }
   }
 }

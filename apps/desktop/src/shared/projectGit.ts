@@ -47,7 +47,17 @@ export type GitAction =
   | { kind: 'commit'; message: string; branch: string; step: GitCommitStep; version: string; expectedBranch?: string }
   | { kind: 'fetch' | 'pull' | 'push' }
 
+export interface GitCommitDetails {
+  id?: string
+  branch: string
+  stagedFiles: number
+  message: string
+  pushStatus: 'local' | 'pushed' | 'failed'
+  destination?: string
+}
+
 export interface GitActionResult {
+  commitDetails?: GitCommitDetails
   message: string
   committed?: boolean
   pullRequest?: string
