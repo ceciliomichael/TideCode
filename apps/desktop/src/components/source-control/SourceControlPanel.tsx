@@ -133,7 +133,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     generation.current = undefined
     void window.tidecodeAi?.cancelGitMessage(task.id).catch(() => undefined)
     setGenerating(false)
-    setNotice('Commit message generation cancelled.')
+    setNotice('')
   }, [projectId])
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [commitResult, setCommitResult] = useState<GitActionResult>()
@@ -199,7 +199,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     }
     try {
       const result = await run(action)
-      setNotice(result.ok ? (committingNow && result.value.committed ? "" : result.value.message) : result.message)
+      setNotice(result.ok ? '' : result.message)
       if (!result.ok) return
       if (committingNow && result.value.committed) {
         setMessage('')
@@ -289,7 +289,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     const task = generation.current
     if (!task || task.cancelled) return
     task.cancelled = true
-    setNotice('Cancelling generation.')
+    setNotice('')
     void window.tidecodeAi?.cancelGitMessage(task.id).catch(() => undefined)
   }
   const commit = async (step: import('../../shared/projectGit').GitCommitStep = 'commit', draft = message, branch = '') => {
@@ -305,13 +305,13 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     const task = { id: crypto.randomUUID(), cancelled: false }
     generation.current = task
     setGenerating(true)
-    setNotice('Generating commit message.')
+    setNotice('')
     try {
       const result = await bridge.generateGitMessage({ id: task.id, projectId, version: repo.version, branch: repo.branch, selection: gitTaskModel })
       if (generation.current !== task) return
       generation.current = undefined
       setGenerating(false)
-      if (task.cancelled) { setNotice('Commit message generation cancelled.'); return }
+      if (task.cancelled) { setNotice(''); return }
       if (!result.ok) { setNotice(result.message); void refresh(true); return }
       // The exact reviewed index and starting branch must still match. The Git
       // backend independently checks both again before the chosen write action.
@@ -320,7 +320,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       if (generation.current !== task) return
       generation.current = undefined
       setGenerating(false)
-      setNotice(task.cancelled ? 'Commit message generation cancelled.' : 'Could not generate the commit message.')
+      setNotice(task.cancelled ? '' : 'Could not generate the commit message.')
     }
   }
   const checking = Boolean(projectId && !snapshot && !error)

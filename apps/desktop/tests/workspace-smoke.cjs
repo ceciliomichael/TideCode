@@ -3390,7 +3390,8 @@ app.whenReady().then(async () => {
           Math.abs(generatingSurface.width-buttonBounds.width)<1 && Math.abs(generatingSurface.left-buttonBounds.left)<1 &&
           generatingSurface.radius===generatingSurface.rightRadius,'Stop surface: '+JSON.stringify({buttonBounds,generatingSurface}))
         await clickText(source+' button','Stop')
-        await until("document.querySelector('"+source+"').textContent.includes('cancelled')",'Stop cancels task')
+        await waitCommit()
+        assert.ok(await js(`!document.querySelector('${source}').textContent.includes('cancelled')`),'Cancellation needs no routine notice')
         assert.equal(git(repo,'rev-parse','HEAD'),head)
         gitTaskMode='fail'
         await waitCommit();await clickText(source+' button','Commit')
