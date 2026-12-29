@@ -310,7 +310,7 @@ app.whenReady().then(async () => {
         assert.equal(body.model,'fixture/model')
         assert.equal(body.stream,true)
         assert.ok(Array.isArray(body.messages))
-        if (gitCommitSmoke && JSON.stringify(body.messages).includes('Staged Git diff:')) {
+        if (gitCommitSmoke && /Staged Git (?:diff:|changes \()/u.test(JSON.stringify(body.messages))) {
           gitRequests.push({provider:'custom',body})
           const chunk = (delta,finish_reason=null) => ({id:'git-fixture',object:'chat.completion.chunk',created:1,model:body.model,choices:[{index:0,delta,finish_reason}]})
           return new Response([chunk({role:'assistant',content:'feat: update staged fixture\n\n- Record staged fixture changes'}),chunk({},'stop')].map(event=>'data: '+JSON.stringify(event)+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}})
@@ -554,7 +554,7 @@ app.whenReady().then(async () => {
           }
           return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
         }
-        if (gitCommitSmoke && JSON.stringify(body.input).includes('Staged Git diff:')) {
+        if (gitCommitSmoke && /Staged Git (?:diff:|changes \()/u.test(JSON.stringify(body.input))) {
           gitRequests.push({provider:'chatgpt',body})
           assert.equal(body.model,'gpt-6.1-sol'); assert.equal(body.reasoning.effort,'medium'); assert.ok(!body.reasoning.summary)
           assert.equal(body.store,false); assert.equal(body.stream,true)
@@ -3544,12 +3544,34 @@ app.whenReady().then(async () => {
         assert.equal(await js("document.querySelector('[aria-label=\\\"Commit message\\\"]').value"),'')
         git(repo,'remote','set-url','origin',bare)
         const count=gitRequests.length
-        stage('x'.repeat(40000));await click('Refresh source control');await waitCommit()
+        stage('x'.repeat(1200000))
+        writeFileSync(path.join(repo,'zz-late.txt'),'important late change')
+        git(repo,'add','--','zz-late.txt')
+        await click('Refresh source control');await waitCommit()
         head=git(repo,'rev-parse','HEAD')
+        const priorCommitActions=receivedCommitAction
+        let releaseLargeCommit
+        commitActionHold=new Promise(resolve=>{releaseLargeCommit=resolve})
         await clickText(source+' button','Commit')
-        await until("document.querySelector('"+source+"').textContent.includes('too large for the Git task context')",'Task model budget enforced before inference')
-        assert.equal(gitRequests.length,count)
-        assert.equal(git(repo,'rev-parse','HEAD'),head)
+        for(let i=0;i<120&&receivedCommitAction===priorCommitActions;i++)await wait(40)
+        assert.equal(receivedCommitAction,priorCommitActions+1)
+        await until("Array.from(document.querySelectorAll('"+source+" button')).some(b=>b.textContent.trim()==='Stop'&&b.disabled) && !!document.querySelector('button[aria-label=\x22Unstage src/main.ts\x22]')",'Keep disabled Stop and staged rows during Git publication')
+        let releaseLargeSnapshot
+        sidebarSnapshotHold=new Promise(resolve=>{releaseLargeSnapshot=resolve})
+        releaseLargeCommit();commitActionHold=undefined
+        for(let i=0;i<120&&git(repo,'rev-parse','HEAD')===head;i++)await wait(40)
+        assert.notEqual(git(repo,'rev-parse','HEAD'),head,'Git commit completed before held refresh')
+        assert.ok(await js("Array.from(document.querySelectorAll('"+source+" button')).some(b=>b.textContent.trim()==='Stop'&&b.disabled)"),'Stop remains visible while refreshing committed state')
+        releaseLargeSnapshot();sidebarSnapshotHold=undefined
+        await verifyCommitResult('Commit successful','feat: update staged fixture','task-branch',()=>git(repo,'rev-parse','HEAD').slice(0,12))
+        assert.equal(gitRequests.length,count+1,'Large staging uses one request')
+        const compact=JSON.stringify(gitRequests.at(-1).body)
+        assert.match(compact,/All reviewed staged files: 2/)
+        assert.match(compact,/important late change/)
+        assert.ok(!compact.includes('x'.repeat(40000)))
+        assert.notEqual(git(repo,'rev-parse','HEAD'),head)
+        assert.equal(Number(git(repo,'cat-file','-s','HEAD:src/main.ts')),1200000)
+        assert.equal(git(repo,'show','HEAD:zz-late.txt'),'important late change')
         stage('CHAT_VIEW_STAGED_FIXTURE')
         await click('Settings');await nav('General');await clickText('button','Chat View');await click('Back to app')
         await click('Open side panel')

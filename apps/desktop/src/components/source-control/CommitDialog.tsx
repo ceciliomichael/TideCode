@@ -20,6 +20,7 @@ interface Props {
   busy: boolean
   canGenerate: boolean
   generating: boolean
+  committing: boolean
   onStop: () => void
   notice: string
   message: string
@@ -27,7 +28,7 @@ interface Props {
   onCommit: (step: GitCommitStep, message: string, branch: string) => void
 }
 
-export function CommitDialog({ fileCount, message, canPush, canOpenPullRequest, busy, canGenerate, generating, onStop, notice, onClose, onCommit }: Props) {
+export function CommitDialog({ fileCount, message, canPush, canOpenPullRequest, busy, canGenerate, generating, committing, onStop, notice, onClose, onCommit }: Props) {
   const id = useId()
   const [branch, setBranch] = useState('')
   const [draft, setDraft] = useState(message)
@@ -68,7 +69,7 @@ export function CommitDialog({ fileCount, message, canPush, canOpenPullRequest, 
         </div>
       </fieldset>
       <p role="status" className={styles.notice}>{notice}</p>
-      {generating ? <Button type="button" variant="destructive" className={styles.submit} onClick={onStop}>Stop</Button>
+      {generating ? <Button type="button" variant="destructive" className={styles.submit} disabled={committing} onClick={onStop}>Stop</Button>
         : <Button type="submit" variant="primary" className={styles.submit} disabled={!canSubmit}>{submit}</Button>}
     </form>
   </Dialog>

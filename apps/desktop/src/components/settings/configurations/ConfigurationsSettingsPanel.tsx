@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, GitCommitHorizontal } from 'lucide-react'
-import { formatReasoningEffort, gitTaskContextLimit, type AiTaskModelSelection } from '../../../shared/ai'
+import { formatReasoningEffort, type AiTaskModelSelection } from '../../../shared/ai'
 import { ChatModelList, type ChatModelOption } from '../../chat/ChatModelPicker'
 import { Button } from '../../ui/components/button/Button'
 import { Dialog } from '../../ui/components/dialog/Dialog'
@@ -84,7 +84,7 @@ function TaskSetupDialog({ models, initial, onClose, onSave }: {
             : [{ value: 'unavailable', label: selected ? 'Not supported' : 'Not configured' }]}
           onValueChange={setEffort} />
       </label>
-      <p className={fields.note}>Blank commits send the staged diff. Context is capped at {gitTaskContextLimit / 1024}K tokens.</p>
+      <p className={fields.note}>Blank commits use staged changes only. Large diffs use balanced excerpts and Git statistics.</p>
     </fieldset>
   </Dialog>
 }

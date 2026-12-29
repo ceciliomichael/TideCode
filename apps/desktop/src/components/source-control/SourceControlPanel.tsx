@@ -310,12 +310,14 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       const result = await bridge.generateGitMessage({ id: task.id, projectId, version: repo.version, branch: repo.branch, selection: gitTaskModel })
       if (generation.current !== task) return
       generation.current = undefined
-      setGenerating(false)
-      if (task.cancelled) { setNotice(''); return }
-      if (!result.ok) { setNotice(result.message); void refresh(true); return }
+      if (task.cancelled) { setGenerating(false); setNotice(''); return }
+      if (!result.ok) { setGenerating(false); setNotice(result.message); void refresh(true); return }
       // The exact reviewed index and starting branch must still match. The Git
       // backend independently checks both again before the chosen write action.
-      await execute({ ...action, message: result.value.message, expectedBranch: repo.branch })
+      // Keep the Stop presentation until Git and its authoritative refresh finish.
+      // Actual commit publication is no longer cancellable, so disable Stop then.
+      try { await execute({ ...action, message: result.value.message, expectedBranch: repo.branch }) }
+      finally { setGenerating(false) }
     } catch {
       if (generation.current !== task) return
       generation.current = undefined
@@ -357,7 +359,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
               placeholder={messagePlaceholder} disabled={busy} value={message} onValueChange={setMessage} />
             <div className={styles.commitActions} data-committing={committing}>
               <div className={styles.split} data-generating={generating}>
-                <Button size="sm" variant={generating ? "destructive" : "primary"} disabled={!generating && (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
+                <Button size="sm" variant={generating ? "destructive" : "primary"} disabled={generating ? committing : (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
                 {!generating && <DropdownMenu label="Commit actions" align="end" iconOnly className={styles.commitMenu} disabled={busy || !canCommit || (!message.trim() && !canGenerate)}
                   triggerProps={{ size: 'sm', variant: 'primary' }}
                   triggerContent={<ChevronDown size={13} />}
@@ -442,7 +444,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       {preview && projectId && <GitFileDiff key={JSON.stringify(preview)} projectId={projectId} request={preview} />}
     </Dialog>
     {advancedOpen && <CommitDialog fileCount={canCommit ? stagedFiles.length : 0} message={message} busy={busy}
-      canGenerate={canGenerate} generating={generating} onStop={stopGeneration}
+      canGenerate={canGenerate} generating={generating} committing={committing} onStop={stopGeneration}
       canPush={!!repo?.hasRemote} canOpenPullRequest={!!repo?.canOpenPullRequest} notice={notice}
       onClose={() => { if (!busy) setAdvancedOpen(false) }} onCommit={commit} />}
     {commitResult && <CommitResultDialog result={commitResult} onClose={() => setCommitResult(undefined)} />}
