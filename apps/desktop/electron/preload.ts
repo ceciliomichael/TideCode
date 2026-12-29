@@ -155,7 +155,6 @@ const chatHistory: import('../src/shared/chatHistory').ChatHistoryBridge = {
   listAttachments: id => ipcRenderer.invoke('tidecode:chat:list-attachments',id),
   attachmentPreview: (id,alias) => ipcRenderer.invoke('tidecode:chat:attachment-preview',id,alias),
   list: () => ipcRenderer.invoke('tidecode:chat:list'),
-  projectExample: id => ipcRenderer.invoke('tidecode:chat:project-example',id),
   read: (id,defer) => ipcRenderer.invoke('tidecode:chat:read',id,defer),
   readActivity: (id,runId) => ipcRenderer.invoke('tidecode:chat:read-activity',id,runId),
   branch: (id,turnId) => ipcRenderer.invoke('tidecode:chat:branch',id,turnId),

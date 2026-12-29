@@ -52,6 +52,13 @@
   width: 16px;
   height: 16px;
 }
+/* A two-line chat result gets a larger leading glyph, while normal items stay compact. */
+.palette :global([data-command-id]:has([data-command-description]) > [aria-hidden="true"]:first-child:has(svg)),
+.palette :global([data-command-id]:has([data-command-description]) > [aria-hidden="true"]:first-child > svg) {
+  width: 20px;
+  height: 20px;
+}
+
 .palette :global([data-command-trailing] > svg) { width: 16px; height: 16px; }
 
 .palette :global([role="group"] + [role="group"]) {

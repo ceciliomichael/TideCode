@@ -1,5 +1,5 @@
-import { Check, Folder, FolderPlus } from 'lucide-react'
-import type { ChatProject } from '../../hooks/useConversations'
+import { Archive, Check, Folder, FolderPlus, Layers } from 'lucide-react'
+import { ALL_PROJECTS, ARCHIVED_PROJECT, type ChatProject } from '../../hooks/useConversations'
 import { projectLocationHint } from '../../shared/projectWorkspace'
 import { CommandPalette, type CommandItem } from '../ui/components/command-palette/CommandPalette'
 import styles from './ChatDialogs.module.css'
@@ -7,13 +7,14 @@ import styles from './ChatDialogs.module.css'
 interface ProjectPickerDialogProps {
   projects: ChatProject[]
   selectedId: string | null
+  includeThreadFilters?: boolean
   onAddProject: () => void
   onSelect: (id: string) => void
   onClose: () => void
 }
 
 export function ProjectPickerDialog({
-  projects, selectedId, onSelect, onClose, onAddProject,
+  projects, selectedId, includeThreadFilters = false, onSelect, onClose, onAddProject,
 }: ProjectPickerDialogProps) {
   const items: CommandItem[] = projects.map(project => {
     const location = projectLocationHint(project, projects)
@@ -29,6 +30,19 @@ export function ProjectPickerDialog({
       onSelect: () => onSelect(project.id),
     }
   })
+  if (includeThreadFilters) {
+    const filters = [
+      { id: ALL_PROJECTS, label: 'All projects', icon: <Layers /> },
+      { id: ARCHIVED_PROJECT, label: 'Archived', icon: <Archive /> },
+    ]
+    items.unshift(...filters.map(filter => ({
+      ...filter,
+      current: selectedId === filter.id,
+      icon: selectedId === filter.id ? <Check /> : filter.icon,
+      group: 'Show',
+      onSelect: () => onSelect(filter.id),
+    })))
+  }
   items.push({
     id: 'add-project',
     label: 'Add project',

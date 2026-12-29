@@ -9,8 +9,7 @@ import type { AiRunEvent, AiTextMessage, AiContextEstimate, WorkspaceToolReceipt
 import type { FollowUpEntry, ChatStartRequest, ChatThreadMetadata, ChatThreadPatch, StoredChatMessage } from '../../src/shared/chatHistory'
 import { ChatAttachments, ChatAttachmentError, isAttachmentAlias } from './chatAttachments.ts'
 import { validateChatDraft } from './chatDraft.ts'
-import { codeModeExample, createCodeModeExample, projectInstructionNames, type CodeModeExample } from '../../src/shared/codeModePrompt.ts'
-import { detectProjectExample } from './projectExample.ts'
+import { codeModeExample, type CodeModeExample } from '../../src/shared/codeModePrompt.ts'
 import { spliceDraft, type ComposerDraft } from '../../src/shared/composerMentions.ts'
 import type { Snapshot, RollbackOperation, RollbackChange, RollbackSession } from '../ai/codeMode/rollback.ts'
 
@@ -31,26 +30,7 @@ function rollbackDraft(raw: unknown): ComposerDraft | undefined {
   try { return raw ? validateChatDraft(JSON.parse(String(raw))) : undefined }
   catch { return undefined /* Optional draft damage never invalidates the actual journal. */ }
 }
-function storedExample(raw: string | null | undefined): CodeModeExample {
-  if (raw && raw.length <= 20_000) {
-    try {
-      const pair = JSON.parse(raw)
-      if (Array.isArray(pair) && pair.length === 2 && pair[0]?.role === 'user' && pair[1]?.role === 'assistant' &&
-          pair.every(item => typeof item.content === 'string' && item.content.trim())) {
-        // One protocol upgrade: old app-owned examples that advertise the
-        // retired describe tool must not re-teach it. Reuse only the actual
-        // filenames recorded in the saved example, not today's root contents.
-        if (pair[1].content.includes('First result wraps result and runtime.approvalMode') || (!pair[1].content.includes('I use built-ins directly, never invent names, and batch independent reads.') && (pair[0].content.startsWith('Before performing a workspace task') || pair[1].content.includes('Use the returned example.code in exec, adapting parameters.') || pair[1].content.includes('I find needed functions with list;') || /\bdescribe\b|tools\.(read|dir|search|edit|write|delete)\b|For project instructions: list/i.test(pair[1].content)))) {
-          const names=(pair[0].content.match(/(?:AGENTS|CLAUDE|INSTRUCTIONS)\.md/gi)??[]).filter((name:string,index:number,all:string[])=>all.findIndex(other=>other.toLowerCase()===name.toLowerCase())===index)
-          return createCodeModeExample(names.filter((name:string)=>projectInstructionNames.some(candidate=>candidate.toLowerCase()===name.toLowerCase())))
-        }
-        return [{role:'user',content:pair[0].content},{role:'assistant',content:pair[1].content}]
-      }
-    } catch { /* Never reconstruct a project-specific instruction from unknown history. */ }
-  }
-  return codeModeExample
-}
-const metadata = (row: ThreadRow): ChatThreadMetadata => ({ id: row.id, title: row.title, projectId: row.project_id, updatedAt: row.updated_at, providerProfileId: row.profile_id, pinned: !!row.pinned, archived: !!row.archived, codeModeExample: storedExample(row.example_json) })
+const metadata = (row: ThreadRow): ChatThreadMetadata => ({ id: row.id, title: row.title, projectId: row.project_id, updatedAt: row.updated_at, providerProfileId: row.profile_id, pinned: !!row.pinned, archived: !!row.archived, codeModeExample })
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH' } }
 export class ChatStore {
   private database?: Promise<DatabaseSync>
@@ -71,7 +51,7 @@ export class ChatStore {
       db.exec('PRAGMA busy_timeout=1500; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;')
       db.exec('BEGIN IMMEDIATE')
       const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-      if (version > 7) throw new Error('Chat database belongs to a newer TideCode version.')
+      if (version > 8) throw new Error('Chat database belongs to a newer TideCode version.')
       db.exec(`
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,title TEXT NOT NULL,project_id TEXT NOT NULL,profile_id TEXT NOT NULL,updated_at INTEGER NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS threads_project_history ON threads(project_id,archived,pinned,updated_at DESC);
@@ -96,13 +76,21 @@ export class ChatStore {
       }
       if (!db.prepare('PRAGMA table_info(code_mutations)').all().some(info=>info.name==='owned')) db.exec('ALTER TABLE code_mutations ADD COLUMN owned INTEGER NOT NULL DEFAULT 1')
       db.exec(`CREATE TABLE IF NOT EXISTS code_reverts(
-        id TEXT PRIMARY KEY,thread_id TEXT NOT NULL UNIQUE,project_id TEXT NOT NULL UNIQUE,target_id TEXT NOT NULL,tail_id TEXT NOT NULL,
+        id TEXT PRIMARY KEY,thread_id TEXT NOT NULL UNIQUE,project_id TEXT NOT NULL,target_id TEXT NOT NULL,tail_id TEXT NOT NULL,
         root TEXT,changes_json TEXT NOT NULL,state TEXT NOT NULL,inflight TEXT,owner_pid INTEGER NOT NULL DEFAULT 0,draft_json TEXT
-      ); PRAGMA user_version=7;`)
+      );`)
       if(!db.prepare('PRAGMA table_info(code_reverts)').all().some(info=>info.name==='owner_pid'))db.exec('ALTER TABLE code_reverts ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0')
 
       if(!db.prepare('PRAGMA table_info(code_reverts)').all().some(info=>info.name==='draft_json'))db.exec('ALTER TABLE code_reverts ADD COLUMN draft_json TEXT')
 
+      if(version < 8) db.exec(`CREATE TABLE code_reverts_v8(
+        id TEXT PRIMARY KEY,thread_id TEXT NOT NULL UNIQUE,project_id TEXT NOT NULL,target_id TEXT NOT NULL,tail_id TEXT NOT NULL,
+        root TEXT,changes_json TEXT NOT NULL,state TEXT NOT NULL,inflight TEXT,owner_pid INTEGER NOT NULL DEFAULT 0,draft_json TEXT
+      );
+      INSERT INTO code_reverts_v8 SELECT id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid,draft_json FROM code_reverts;
+      DROP TABLE code_reverts;
+      ALTER TABLE code_reverts_v8 RENAME TO code_reverts;`)
+      db.exec('CREATE INDEX IF NOT EXISTS code_reverts_project ON code_reverts(project_id); PRAGMA user_version=8;')
       db.exec(`CREATE TABLE IF NOT EXISTS chat_followups(
         id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         run_id TEXT NOT NULL, position INTEGER NOT NULL, behavior TEXT NOT NULL CHECK(behavior IN ('queue','steer')),
@@ -183,16 +171,11 @@ export class ChatStore {
   async saveReadImage(threadId:string,bytes:Buffer,mediaType:string,signal?:AbortSignal){return this.attachments.saveRead(threadId,bytes,mediaType,signal)}
   async readReadImage(threadId:string,id:string,signal?:AbortSignal){return this.attachments.readSaved(threadId,id,signal)}
   async list() { const db = await this.db(); return (db.prepare('SELECT * FROM threads ORDER BY updated_at DESC').all() as ThreadRow[]).map(metadata) }
-  async projectExample(projectId: string): Promise<CodeModeExample> {
-    if (!this.rootForProject || projectId === 'chats') return codeModeExample
-    try { return await detectProjectExample(await this.rootForProject(projectId)) }
-    catch { return codeModeExample }
-  }
   async threadExample(threadId: string): Promise<CodeModeExample> {
     const db = await this.db()
-    const row = db.prepare('SELECT example_json FROM threads WHERE id=?').get(threadId)
+    const row = db.prepare('SELECT 1 FROM threads WHERE id=?').get(threadId)
     if (!row) throw new Error('Thread not found.')
-    return storedExample(row.example_json as string | null | undefined)
+    return codeModeExample
   }
   async read(id: string, deferActivity = false): Promise<StoredChatMessage[]> {
     const db = await this.db()
@@ -297,7 +280,7 @@ export class ChatStore {
     const replace = request.replace
     if (replace !== undefined && (!replace || typeof replace !== 'object' || typeof replace.turnId !== 'string' || !replace.turnId || replace.turnId.length > 200 || typeof replace.expectedTailId !== 'string' || !replace.expectedTailId || replace.expectedTailId.length > 200 || (replace.revertId !== undefined && (typeof replace.revertId !== 'string' || !replace.revertId || replace.revertId.length > 200)))) throw new Error('Invalid chat edit.')
     const db = await this.db(); const now = Date.now()
-    const newExample = db.prepare('SELECT 1 FROM threads WHERE id=?').get(request.threadId) ? codeModeExample : await this.projectExample(request.projectId)
+    const newExample = codeModeExample
     signal?.throwIfAborted()
     return this.attachments.commit(request.threadId,this.attachmentAliases(draft),()=>{
     signal?.throwIfAborted()
@@ -307,11 +290,11 @@ export class ChatStore {
       const existing = db.prepare('SELECT * FROM threads WHERE id=?').get(request.threadId) as ThreadRow | undefined
       const interrupted = db.prepare("SELECT run_id,owner_pid FROM turns WHERE thread_id=? AND status='running'").get(request.threadId) as {run_id:string;owner_pid:number} | undefined
       if (interrupted && !alive(interrupted.owner_pid)) db.prepare("UPDATE turns SET status='cancelled',finished_at=? WHERE run_id=? AND status='running'").run(now,interrupted.run_id)
-      const pendingRevert=db.prepare('SELECT id,thread_id,target_id,tail_id,state,inflight,owner_pid FROM code_reverts WHERE project_id=?').get(request.projectId)
+      const pendingRevert=db.prepare('SELECT id,thread_id,target_id,tail_id,state,inflight,owner_pid FROM code_reverts WHERE project_id=? AND thread_id=?').get(request.projectId,request.threadId)
       const finalizing=!!(pendingRevert&&replace&&pendingRevert.id===replace.revertId&&pendingRevert.thread_id===request.threadId&&pendingRevert.target_id===replace.turnId&&pendingRevert.tail_id===replace.expectedTailId)
       if(replace?.revertId && !finalizing)throw new Error('The revert preview is no longer active.')
-      if(pendingRevert && (pendingRevert.state!=='preview'||pendingRevert.inflight!==null||pendingRevert.owner_pid!==process.pid||
-          (!finalizing&&pendingRevert.thread_id===request.threadId))) throw new Error('Resolve the pending workspace revert before sending another message.')
+      if((pendingRevert&&!finalizing)||db.prepare("SELECT 1 FROM code_reverts WHERE project_id=? AND (state<>'preview' OR inflight IS NOT NULL OR owner_pid<>?)").get(request.projectId,process.pid))
+        throw new Error('Resolve the pending workspace revert before sending another message.')
       if (existing && (existing.archived || existing.project_id !== request.projectId)) throw new Error('Thread is archived or belongs to another account or project.')
       if (request.switchFromProfileId !== undefined && (!existing || existing.profile_id !== request.switchFromProfileId || existing.profile_id === request.profileId)) throw new Error('Conversation provider changed. Review the provider switch again.')
       if (existing && existing.profile_id !== request.profileId && request.switchFromProfileId !== existing.profile_id) throw new Error('Confirm switching this conversation to another provider.')
@@ -327,7 +310,7 @@ export class ChatStore {
         if(finalizing&&pendingRevert) db.prepare('DELETE FROM code_reverts WHERE id=?').run(pendingRevert.id)
       }
       if (!existing) db.prepare('INSERT INTO threads(id,title,project_id,profile_id,updated_at,example_json) VALUES(?,?,?,?,?,?)').run(request.threadId, request.title, request.projectId, request.profileId, now, JSON.stringify(newExample))
-      else db.prepare('UPDATE threads SET updated_at=?,profile_id=?,example_json=? WHERE id=?').run(now,request.profileId,JSON.stringify(storedExample(existing.example_json)),request.threadId)
+      else db.prepare('UPDATE threads SET updated_at=?,profile_id=?,example_json=? WHERE id=?').run(now,request.profileId,JSON.stringify(codeModeExample),request.threadId)
       if(request.followUpId){
         const row=db.prepare('SELECT entry_json,id FROM chat_followups WHERE thread_id=? ORDER BY position LIMIT 1').get(request.threadId)
         if(row?.id!==request.followUpId)throw new Error('The pending message order changed. Review the queue before resuming.')
@@ -484,7 +467,7 @@ export class ChatStore {
     const target=db.prepare('SELECT seq FROM turns WHERE thread_id=? AND run_id=?').get(threadId,turnId)
     if(!thread||!target||tail?.run_id!==tailId||db.prepare("SELECT 1 FROM turns WHERE thread_id=? AND status='running'").get(threadId))
       throw new Error('Conversation changed or is still running. Reopen the message.')
-    if(db.prepare('SELECT 1 FROM code_reverts WHERE project_id=?').get(thread.project_id))throw new Error('Resolve the pending workspace revert first.')
+    if(db.prepare("SELECT 1 FROM code_reverts WHERE project_id=? AND (thread_id=? OR state<>'preview' OR inflight IS NOT NULL OR owner_pid<>?)").get(thread.project_id,threadId,process.pid))throw new Error('Resolve the pending workspace revert first.')
     const rows=db.prepare("SELECT m.rowid AS operation_order,m.* FROM code_mutations m JOIN turns u ON u.run_id=m.run_id WHERE u.thread_id=? AND u.seq>=? AND m.state IN ('started','applied','uncertain') ORDER BY m.rowid").all(threadId,target.seq)
     const operations:RollbackOperation[]=rows.map(row=>{
       const preview=JSON.parse(String(row.preview_json)) as MutationPreview
@@ -516,6 +499,10 @@ export class ChatStore {
     const row = (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ' FROM code_reverts WHERE project_id=?').get(projectId)
     return row ? rollbackHeader(row) : undefined
   }
+  async projectRevertStatuses(projectId: string) {
+    return (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ' FROM code_reverts WHERE project_id=?').all(projectId).map(rollbackHeader)
+  }
+
   async revertStatus(id: string) {
     const row = (await this.db()).prepare('SELECT ' + rollbackHeaderColumns + ' FROM code_reverts WHERE id=?').get(id)
     return row ? rollbackHeader(row) : undefined
@@ -556,7 +543,8 @@ export class ChatStore {
     db.exec('BEGIN IMMEDIATE')
     try{
       if(db.prepare("SELECT 1 FROM code_mutations m JOIN turns t ON t.run_id=m.run_id JOIN threads h ON h.id=t.thread_id WHERE h.project_id=? AND m.state='started'").get(session.projectId))throw new Error('Another project change is running.')
-      if(!db.prepare("UPDATE code_reverts SET changes_json=?,state='redoing',inflight=NULL WHERE id=? AND project_id=? AND owner_pid=? AND state='preview' AND inflight IS NULL")
+      if(db.prepare("SELECT 1 FROM code_reverts WHERE project_id=? AND id<>? AND (state<>'preview' OR inflight IS NOT NULL OR owner_pid<>?)").get(session.projectId,session.id,process.pid))throw new Error('Another project revert needs recovery.')
+      if(!db.prepare("UPDATE code_reverts SET changes_json=?,state='redoing',inflight=NULL WHERE id=? AND project_id=? AND owner_pid=? AND state='preview' AND inflight IS NULL AND EXISTS(SELECT 1 FROM threads WHERE id=code_reverts.thread_id AND archived=0)")
         .run(JSON.stringify(changes),session.id,session.projectId,process.pid).changes)throw new Error('The revert preview changed.')
       db.exec('COMMIT')
     }catch(error){db.exec('ROLLBACK');throw error}
@@ -599,9 +587,13 @@ export class ChatStore {
   }
   async update(id: string, patch: ChatThreadPatch) {
     const db = await this.db()
-    if ('archived' in patch && db.prepare('SELECT 1 FROM code_reverts WHERE thread_id=?').get(id)) throw new Error('Resolve the pending workspace revert first.')
+    // Archiving parks a stable preview; it is not a workspace operation. The
+    // conditional update is atomic with any competing redo reservation.
     if ('title' in patch) db.prepare('UPDATE threads SET title=? WHERE id=?').run(patch.title,id)
-    else if ('archived' in patch) db.prepare('UPDATE threads SET archived=?,pinned=CASE WHEN ? THEN 0 ELSE pinned END WHERE id=?').run(+patch.archived,+patch.archived,id)
+    else if ('archived' in patch) {
+      if (!db.prepare("UPDATE threads SET archived=?,pinned=CASE WHEN ? THEN 0 ELSE pinned END WHERE id=? AND NOT EXISTS(SELECT 1 FROM code_reverts WHERE thread_id=threads.id AND (state<>'preview' OR inflight IS NOT NULL OR owner_pid<>?))").run(+patch.archived,+patch.archived,id,process.pid).changes)
+        throw new Error('Resolve the pending workspace revert first.')
+    }
     else db.prepare('UPDATE threads SET pinned=? WHERE id=? AND archived=0').run(+patch.pinned,id)
     const row = db.prepare('SELECT * FROM threads WHERE id=?').get(id) as ThreadRow | undefined
     if (!row) throw new Error('Thread not found.')
@@ -653,7 +645,7 @@ export class ChatStore {
       const prefix = db.prepare('SELECT run_id,status FROM turns WHERE thread_id=? AND seq<=? ORDER BY seq').all(threadId,target.seq) as Pick<TurnRow,'run_id'|'status'>[]
       if (prefix.some(turn => turn.status === 'running')) throw new Error('Cannot branch an incomplete response.')
       const now = Date.now(), title = 'Branch · ' + source.title.slice(0,491)
-      const example = storedExample(source.example_json)
+      const example = codeModeExample
       db.prepare('INSERT INTO threads(id,title,project_id,profile_id,updated_at,example_json) VALUES(?,?,?,?,?,?)').run(id,title,source.project_id,source.profile_id,now,JSON.stringify(example))
       const copy = db.prepare(`INSERT INTO turns(run_id,thread_id,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,replacement,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option)
         SELECT ?,?,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,0,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option FROM turns WHERE run_id=? AND thread_id=?`)
@@ -667,8 +659,13 @@ export class ChatStore {
     const db = await this.db()
     db.exec('BEGIN IMMEDIATE')
     try{
+      // The journal deliberately has no cascade: retire only the deleted
+      // thread's settled preview, together with its history and cleanup job.
+      if(db.prepare("SELECT 1 FROM code_reverts WHERE thread_id=? AND (state<>'preview' OR inflight IS NOT NULL OR owner_pid<>?)").get(id,process.pid))
+        throw new Error('Resolve the pending workspace revert first.')
       const result = db.prepare("DELETE FROM threads WHERE id=? AND archived=1 AND NOT EXISTS(SELECT 1 FROM turns WHERE thread_id=? AND status='running')").run(id,id)
       if (!result.changes) throw new Error('Only inactive archived threads may be deleted.')
+      db.prepare('DELETE FROM code_reverts WHERE thread_id=?').run(id)
       db.prepare('INSERT INTO attachment_deletions(thread_id) VALUES(?)').run(id)
       db.exec('COMMIT')
     }catch(error){db.exec('ROLLBACK');throw error}

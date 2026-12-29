@@ -19,7 +19,6 @@ export function registerChatIpc(rendererUrl: string, store: ChatStore, stopThrea
   handle('list-attachments',id=>{if(!validId(id))throw new Error('Invalid conversation.');return store.listAttachments(id)})
   handle('attachment-preview',(id,alias)=>{if(!validId(id)||typeof alias!=='string')throw new Error('Invalid attachment.');return store.attachmentPreview(id,alias)})
   handle('list', () => store.list())
-  handle('project-example', id => { if (!validId(id)) throw new Error('Invalid project.'); return store.projectExample(id) })
   handle('read', (id,defer) => { if (!validId(id) || (defer !== undefined && typeof defer !== 'boolean')) throw new Error('Invalid thread.'); return store.read(id,defer === true) })
   handle('read-activity',(id,runId)=>{if(!validId(id)||!validId(runId))throw new Error('Invalid activity.');return store.readActivity(id,runId)})
   handle('branch', (id, turnId) => { if (!validId(id) || !validId(turnId)) throw new Error('Invalid branch.'); return store.branch(id,turnId) })

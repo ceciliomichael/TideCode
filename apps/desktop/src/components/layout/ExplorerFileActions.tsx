@@ -74,7 +74,6 @@ export function ExplorerFileActions({
   const [menu, setMenu] = useState<ContextMenu>()
   const [dropTarget, setDropTarget] = useState<string>()
   const [pending, setPending] = useState<{ source: BatchSource; target: FileTarget }>()
-  const [pendingDelete, setPendingDelete] = useState<BatchSource>()
   const [error, setError] = useState<string>()
   const [errorTitle, setErrorTitle] = useState('File transfer unavailable')
   const [creation, setCreation] = useState<{ parent: string; folder: boolean; anchor: HTMLElement; pendingRelative?: string }>()
@@ -187,7 +186,7 @@ export function ExplorerFileActions({
     const entries=checkBatch(nodes)
     if(!entries) return
     if(entries.length===1 && entries[0].children===undefined){beginMutation(entries[0],'delete');return}
-    setPendingDelete({entries,move:true,ticket:bridge.captureEntries(projectId,batchEntries(entries),'mutation').catch(()=>({ok:false,message:'The selection could not be captured.'}))})
+    void deleteBatch({entries,move:true,ticket:bridge.captureEntries(projectId,batchEntries(entries),'mutation').catch(()=>({ok:false,message:'The selection could not be captured.'}))})
   }
   async function deleteBatch(source:BatchSource) {
     if(!bridge||!projectId||busy.current) return
@@ -401,7 +400,7 @@ export function ExplorerFileActions({
 
   function undoDelete(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
-        event.key.toLowerCase() !== 'z' || !bridge || !projectId || busy.current || menu || mutation || pending || pendingDelete || creation || error) return false
+        event.key.toLowerCase() !== 'z' || !bridge || !projectId || busy.current || menu || mutation || pending || creation || error) return false
     event.preventDefault()
     busy.current = true
     void (async()=>{
@@ -419,7 +418,7 @@ export function ExplorerFileActions({
 
   function keyboard(event: KeyboardEvent<HTMLElement>, node?: FileExplorerNode) {
     if (undoDelete(event) || event.defaultPrevented) return
-    if (busy.current || mutation || creation || menu || pending || pendingDelete || error) return
+    if (busy.current || mutation || creation || menu || pending || error) return
     if (event.key === 'Escape' && clipboard?.move) {capture.current++;setClipboard(undefined);return}
     if (node && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
       event.preventDefault()
@@ -778,9 +777,6 @@ export function ExplorerFileActions({
       onOpenChange={open => { if (!open) setPending(undefined) }}
       actions={<><Button autoFocus onClick={() => setPending(undefined)}>Cancel</Button>
         <Button variant="primary" onClick={() => { setPending(undefined); void transferBatch(pending.source, pending.target) }}>Move</Button></>} />}
-    {pendingDelete && <Dialog open title={pendingDelete.entries.length===1?'Delete folder?':'Delete selected items?'} role="alertdialog" size="sm" hideClose
-      description={`Move ${batchLabel(pendingDelete.entries)} to the Windows Recycle Bin? Selected folders include their contents. Recent small files can be undone in TideCode; use the Recycle Bin for folders and larger selections.`}
-      onOpenChange={open=>{if(!open)setPendingDelete(undefined)}} actions={<><Button autoFocus onClick={()=>setPendingDelete(undefined)}>Cancel</Button><Button variant="destructive" onClick={()=>{setPendingDelete(undefined);void deleteBatch(pendingDelete)}}>Delete</Button></>} />}
     {error && <Dialog open title={errorTitle} role="alertdialog" size="sm" hideClose description={error}
       onOpenChange={open => { if (!open) setError(undefined) }}
       actions={<Button autoFocus onClick={() => setError(undefined)}>OK</Button>} />}

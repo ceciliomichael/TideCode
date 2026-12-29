@@ -43,7 +43,7 @@
   overflow: clip;
   --workspace-panel-header-height: 40px;
   --workspace-toolbar-control-height: 32px;
-  --workspace-sidebar-max: max(var(--minimum-sidebar-width), min(calc(var(--minimum-sidebar-width) + 12vw), calc(100vw - 360px)));
+  --workspace-sidebar-max: max(var(--minimum-sidebar-width), min(calc(var(--sidebar-max-base, var(--minimum-sidebar-width)) + 12vw), calc(100vw - 360px)));
   --workspace-sidebar-width: clamp(var(--minimum-sidebar-width), var(--workspace-sidebar-preview-width, var(--preferred-sidebar-width)), var(--workspace-sidebar-max));
 }
 

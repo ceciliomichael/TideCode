@@ -1,6 +1,6 @@
 import { Activity, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Code, FileDiff, Eye, Files, FolderOpen, GitBranch, History, Layers, PanelRight, Search, Settings, SquarePen, Terminal } from 'lucide-react'
+import { ChevronRight, Code, FileDiff, Eye, Files, FolderOpen, GitBranch, History, Layers, PanelRight, Plus, Search, Settings, SquarePen, Terminal } from 'lucide-react'
 import { useEditorProjectFiles } from '../../hooks/useEditorProjectFiles'
 import { useOpenFileReconciliation, type OpenFileProbe } from '../../hooks/useOpenFileReconciliation'
 import { useExplorerSelection } from '../../hooks/useExplorerSelection'
@@ -25,6 +25,7 @@ import { loadEditorEngine } from '../ui/components/code-editor/editorEngine'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { EmptyState } from '../ui/components/empty-state/EmptyState'
 import { Dialog } from '../ui/components/dialog/Dialog'
+import { DropdownMenu } from '../ui/components/dropdown-menu/DropdownMenu'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
 import { SidebarResizeHandle } from './SidebarResizeHandle'
 import { ExplorerFileActions } from './ExplorerFileActions'
@@ -157,6 +158,7 @@ function insertCreationRow(nodes: FileExplorerNode[], draft?: { parent: string; 
 }
 
 interface EditorWorkspaceProps {
+  revertedDiffs?: import('../../hooks/useMessageEdit').RevertedDiffNotice
   project?: WorkspaceProject
   gitTaskModel: AiTaskModelSelection | null
   hasProjects: boolean
@@ -173,6 +175,7 @@ interface EditorWorkspaceProps {
   chatViewActions: ReactNode
   chatTool: ChatWorkspaceTool | null
   chatSourceOpen: boolean
+  onSelectChatTool: (tool: ChatWorkspaceTool | null) => void
   onOpenChatSourcePanel: () => void
   onCloseChatSourceTab: (hasDiff: boolean) => void
   onOpenChatDiffPanel: () => void
@@ -213,11 +216,12 @@ function EditorDocumentStatus({ filename, editor, retained }: {
 
 export function EditorWorkspace({
   project, gitTaskModel, hasProjects, onProjects, onAddProject, enabled, wordWrap, covered, onNewChat, onSettings, onHistory,
-  children, renderHeader, chatViewActions, chatTool, chatSourceOpen, onOpenChatSourcePanel, onCloseChatSourceTab, onOpenChatDiffPanel, onCloseChatDiffPanel,
-  layout, onLayoutChange, projectTabs, onChangeProjectTabs,
+  children, renderHeader, chatViewActions, chatTool, chatSourceOpen, onSelectChatTool, onOpenChatSourcePanel, onCloseChatSourceTab, onOpenChatDiffPanel, onCloseChatDiffPanel,
+  layout, onLayoutChange, projectTabs, onChangeProjectTabs, revertedDiffs,
 }: EditorWorkspaceProps) {
   const chatDiffOpen = chatTool === 'diff'
   const chatSideOpen = !enabled && chatTool !== null
+  const fileSurfaceVisible = enabled || chatSideOpen && chatTool === 'file'
   const sourceKey = project?.id ?? 'none'
   const retainedSource = useTabRetention(!enabled && chatTool === 'source' && chatSourceOpen ? { key: sourceKey, value: sourceKey, bytes: 256 * 1024 } : undefined,
     chatSourceOpen ? new Set([sourceKey]) : new Set<string>())
@@ -225,7 +229,14 @@ export function EditorWorkspace({
   let sourceState = sourceStates.current.get(sourceKey)
   if (!sourceState) { sourceState = {}; sourceStates.current.set(sourceKey, sourceState) }
 
-  const { editorSection: section, editorChatOpen: chatOpen } = layout
+  const { editorSection, editorChatOpen: chatOpen } = layout
+  const section = enabled ? editorSection : chatTool === 'explorer' || chatTool === 'search' ? chatTool : null
+  const [chatNavigationTabs, setChatNavigationTabs] = useState<('explorer' | 'search')[]>([])
+  function openChatNavigation(tool: 'explorer' | 'search') {
+    setChatNavigationTabs(previous => previous.includes(tool) ? previous : [...previous, tool])
+    onSelectChatTool(tool)
+  }
+  const openExplorer = () => enabled ? onLayoutChange({ editorSection: 'explorer' }) : openChatNavigation('explorer')
   const sidebar = useRef<HTMLDivElement>(null)
   const sidebarId = useId()
 
@@ -251,7 +262,7 @@ export function EditorWorkspace({
   const workspaceLayout = useRef<HTMLDivElement>(null)
   const [renameLock, setRenameLock] = useState<{ projectId: string; paths: ReadonlySet<string>; descendants: boolean; targets?: {projectId:string;paths:string[]}[] }>()
   const renameLockRef = useRef(renameLock)
-  const selectedFile = enabled && project ? projectTabs.find(tab => tab.projectId === project.id)?.active : null
+  const selectedFile = fileSurfaceVisible && project ? projectTabs.find(tab => tab.projectId === project.id)?.active : null
   const editorModels = useWorkspaceEditorModels(projectTabs, selectedFile && project ? documentKey(project.id, selectedFile) : undefined)
   const terminals = useTerminalDecks(project)
   const terminalVisible = terminals.visible
@@ -259,6 +270,7 @@ export function EditorWorkspace({
   const [maximizedFor, setMaximizedFor] = useState<string>()
   if (maximizedFor && (maximizedFor !== terminalProject || !terminalVisible)) setMaximizedFor(undefined)
   const maximized = maximizedFor !== undefined && maximizedFor === terminalProject && terminalVisible
+
   const [terminalHeight, setTerminalHeight] = useState(260)
   const [terminalBounds, setTerminalBounds] = useState({ minimum: 180, maximum: 620 })
 
@@ -287,7 +299,7 @@ export function EditorWorkspace({
   const resize = { ...terminalBounds, height: Math.min(terminalBounds.maximum, Math.max(terminalBounds.minimum, terminalHeight)),
     onHeight: setTerminalHeight }
   const toggleMaximize = () => setMaximizedFor(maximized ? undefined : terminalProject)
-  const openProjectId = enabled ? project?.id ?? null : null
+  const openProjectId = enabled || chatSideOpen ? project?.id ?? null : null
   const diffProjectId = project?.id ?? null
   const gitReaderProjectId = diffProjectId
   const gitReader = useMemo(() => gitReaderProjectId ? new ProjectGitReader(gitReaderProjectId) : undefined, [gitReaderProjectId])
@@ -299,7 +311,7 @@ export function EditorWorkspace({
   const acceptBranch = useCallback((id: string, name: string | null) => {
     setBranchInfo(previous => previous?.id === id && previous.name === name ? previous : { id, name })
   }, [])
-  const branchFromPanel = section === 'source-control'
+  const branchFromPanel = section === 'source-control' || !enabled && chatTool === 'source'
   useEffect(() => {
     const bridge = window.tidecodeProjects
     if (!openProjectId || !bridge || !gitReader || branchFromPanel || covered) return
@@ -377,16 +389,16 @@ export function EditorWorkspace({
   const [activeDiagramId, setActiveDiagram] = useState<string>()
   const diagramTabs = allDiagramTabs.filter(tab => tab.projectId === openProjectId)
   const activeDiagram = diagramTabs.some(tab => tab.id === activeDiagramId) ? activeDiagramId : undefined
-  const selectedDiagram = enabled && !maximized ? diagramTabs.find(tab => tab.id === activeDiagram) : undefined
+  const selectedDiagram = fileSurfaceVisible && !maximized ? diagramTabs.find(tab => tab.id === activeDiagram) : undefined
   const retainedDiagrams = useTabRetention(selectedDiagram ? { key: selectedDiagram.id, value: selectedDiagram, bytes: selectedDiagram.bytes } : undefined,
     new Set(allDiagramTabs.map(tab => tab.id)))
   const [diffTabs, setDiffTabs] = useState<({ id: string; hideUnchanged?: boolean } & (
     { kind: 'git'; projectId: string; request: GitDiffRequest; historyLabel?: HistoryDiffLabel } |
-    { kind: 'chat'; projectId: string | null; file: ChatDiffSnapshot | PreviewFileDiff; proposed?: boolean }
+    { kind: 'chat'; projectId: string | null; callId: string; file: ChatDiffSnapshot | PreviewFileDiff; proposed?: boolean }
   ))[]>([])
   const [activeDiff, setActiveDiff] = useState<string>()
   const visibleDiffTabs = diffTabs.filter(tab => tab.projectId === diffProjectId)
-  const activeDiffTab = visibleDiffTabs.find(tab => tab.id === activeDiff) ?? (!enabled && chatDiffOpen ? visibleDiffTabs.at(-1) : undefined)
+  const activeDiffTab = enabled || chatDiffOpen ? visibleDiffTabs.find(tab => tab.id === activeDiff) ?? (!enabled ? visibleDiffTabs.at(-1) : undefined) : undefined
   const selectedDiff = (enabled && !maximized || !enabled && chatDiffOpen) ? activeDiffTab : undefined
   useEffect(() => {
     // Compact descriptors even when an oversized warm viewer was evicted
@@ -414,7 +426,7 @@ export function EditorWorkspace({
   const watchProjectId = openProjectId ?? (openWatchPaths.length ? diffProjectId : null)
   const { directories, expanded, loadMore, tabs, active, content, image, openFile, closeFile, toggleFolder, expandFolder, expandToEntry, root, treeReady, revealPath, retry, fileMoved,
     entryCreated, fileRecycled, fileRestored, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories, invalidateEntryPaths, beginExplorerBatch, finishExplorerBatch } = useEditorProjectFiles(
-    openProjectId, section === 'explorer', projectTabs, onChangeProjectTabs, refreshExplorerGit, !activeDiagram && !activeDiffTab && !maximized,
+    openProjectId, section === 'explorer', projectTabs, onChangeProjectTabs, refreshExplorerGit, fileSurfaceVisible && !activeDiagram && !activeDiffTab && !maximized,
     watchProjectId, openWatchPaths, id => checkMissingFiles.current(id),
   )
   useExplorerGrammarWarmup(directories)
@@ -446,7 +458,7 @@ export function EditorWorkspace({
   }
   function openChatDiff(callId: string, file: PreviewFileDiff, proposed = false) {
     const id = 'chat-diff:' + JSON.stringify([diffProjectId, callId])
-    setDiffTabs(previous => previous.some(tab => tab.id === id) ? previous : [...previous, { kind: 'chat', id, projectId: diffProjectId, file: proposed ? file : new ChatDiffSnapshot(file), proposed }])
+    setDiffTabs(previous => previous.some(tab => tab.id === id) ? previous : [...previous, { kind: 'chat', id, projectId: diffProjectId, callId, file: proposed ? file : new ChatDiffSnapshot(file), proposed }])
     setActiveDiagram(undefined)
     previews.deselect()
     activateDiff(id)
@@ -464,7 +476,8 @@ export function EditorWorkspace({
     }])
     setActiveDiagram(id)
     setActiveDiff(undefined)
-  }, [openProjectId])
+    if (!enabled) onSelectChatTool('file')
+  }, [openProjectId, enabled, onSelectChatTool])
   const diagramHost = useMemo(() => ({ detached: true, target: null, open: openDiagram, close: closeDiagram }), [closeDiagram, openDiagram])
   const explorerNavigation = useRef<FileExplorerHandle>(null)
   const [editorFocusRequest, setEditorFocusRequest] = useState<{ projectId: string; path: string }>()
@@ -519,7 +532,7 @@ export function EditorWorkspace({
   const [approvalFolderReveal, setApprovalFolderReveal] = useState<{ projectId: string; path: string }>()
   function revealApprovalFolder(path: string) {
     if (!openProjectId) return
-    if (section !== 'explorer') onLayoutChange({ editorSection: 'explorer' })
+    if (section !== 'explorer') openExplorer()
     if (expandToEntry(path, true)) setApprovalFolderReveal({ projectId: openProjectId, path })
   }
   useLayoutEffect(() => {
@@ -535,7 +548,7 @@ export function EditorWorkspace({
   }, [approvalFolderReveal, openProjectId, section, tree, expanded])
   function revealBreadcrumb(path: string, folder: boolean) {
     if (!openProjectId || !breadcrumbFile) return
-    if (section !== 'explorer') onLayoutChange({ editorSection: 'explorer' })
+    if (section !== 'explorer') openExplorer()
     if (!expandToEntry(path, folder)) return
     selection.select(path)
     setBreadcrumbReveal({ projectId: openProjectId, file: breadcrumbFile, path })
@@ -557,6 +570,7 @@ export function EditorWorkspace({
     previews.deselect()
     selection.select(id)
     openFile(id)
+    if (!enabled) onSelectChatTool('file')
   }
   function selectFolder(id: string) {
     selection.select(id)
@@ -659,7 +673,19 @@ export function EditorWorkspace({
   }
   const renamingActive = Boolean(active && fileLocked(active))
   const isRaster = Boolean(active && rasterMediaType(active))
-  const sourceVisible = !previews.active && !activeDiagram && !activeDiffTab && !maximized
+  const sourceVisible = fileSurfaceVisible && !previews.active && !activeDiagram && !activeDiffTab && !maximized
+  const visibleWordWrap = useRef(wordWrap)
+  useLayoutEffect(() => {
+    if (covered) return
+    const changed = visibleWordWrap.current !== wordWrap
+    visibleWordWrap.current = wordWrap
+    if (changed && sourceVisible && searchEditor?.projectId === openProjectId && searchEditor.path === active) {
+      // Monaco accepts option changes while Settings covers the workspace, but
+      // the virtual lines can stay stale until the next explicit layout/paint.
+      searchEditor.editor.layout()
+      searchEditor.editor.render(true)
+    }
+  }, [covered, wordWrap, sourceVisible, searchEditor, openProjectId, active])
   useLayoutEffect(() => {
     if (!editorFocusRequest) return
     if (editorFocusRequest.projectId !== openProjectId || editorFocusRequest.path !== active || !sourceVisible || isRaster) {
@@ -687,7 +713,7 @@ export function EditorWorkspace({
   const [anchors, setAnchors] = useState<Record<string, { anchor: string; request: number }>>({})
   const previewError = previews.active && content && !content.ok ? content.message : undefined
   if (previewError && previews.active) previewKeys.delete(previewKey(previews.active.projectId, previews.active.kind, previews.active.source))
-  const activePreview = enabled && !maximized && !activeDiagram && !activeDiffTab && !largePreview && !previewError && openProjectId && active
+  const activePreview = fileSurfaceVisible && !maximized && !activeDiagram && !activeDiffTab && !largePreview && !previewError && openProjectId && active
     ? previews.active ? { projectId: openProjectId, source: previews.active.source, path: previews.active.path, kind: previews.active.kind, text: file.text } as PreviewSurface
       : isRaster ? { projectId: openProjectId, source: active, path: rasterPath(active), kind: 'raster', image: root && !root.ok ? root : image } as PreviewSurface : undefined
     : undefined
@@ -751,6 +777,7 @@ export function EditorWorkspace({
       setActiveDiagram(undefined); previews.deselect(); activateDiff(id); if (!enabled) onOpenChatDiffPanel(); return
     }
     setActiveDiff(undefined)
+    if (!enabled) onSelectChatTool('file')
     if (id.startsWith('diagram-preview:')) {
       setTabHighlight(undefined); pendingTabReveal.current = undefined
       setActiveDiagram(id.slice('diagram-preview:'.length)); return
@@ -780,7 +807,7 @@ export function EditorWorkspace({
                 labelClassName: tab.kind === 'git' && tab.request.kind !== 'commit' ? gitLabelClass(path) : undefined,
                 tooltip: fullComparison ?? (tab.kind === 'git' ? projectAbsolutePath(project, path) : path) + ' (' + labelKind + ' diff)', icon: <FileDiff size={14} aria-hidden="true" /> }
             })
-  const selectedEditorTab = !enabled && chatTool === 'source' ? 'chat-source-control' : activeDiffTab?.id ?? (activeDiagram ? 'diagram-preview:' + activeDiagram : previews.active ? filePreviewTabId(previews.active) : active)
+  const selectedEditorTab = !enabled && chatTool === 'source' ? 'chat-source-control' : !enabled && (chatTool === 'explorer' || chatTool === 'search') ? 'chat-' + chatTool : !enabled && !fileSurfaceVisible && !chatDiffOpen ? undefined : activeDiffTab?.id ?? (activeDiagram ? 'diagram-preview:' + activeDiagram : previews.active ? filePreviewTabId(previews.active) : active)
   function selectNextAfterClose(closed: string[]) {
     if (!selectedEditorTab || !closed.includes(selectedEditorTab)) return
     const order = [...tabs.flatMap(id => {
@@ -790,6 +817,7 @@ export function EditorWorkspace({
     const index = order.indexOf(selectedEditorTab)
     const next = order.slice(index + 1).find(id => !closed.includes(id)) ?? order.slice(0, index).reverse().find(id => !closed.includes(id))
     if (next) selectEditorTab(next)
+    else if (!enabled) onSelectChatTool(chatNavigationTabs.at(-1) ?? (chatSourceOpen ? 'source' : null))
   }
   function closeEditorTab(id: string) {
     if ((id.startsWith('git-diff:') || id.startsWith('chat-diff:'))) {
@@ -798,7 +826,7 @@ export function EditorWorkspace({
       setDiffBytes(current => { const next = { ...current }; delete next[id]; return next })
       setActiveDiff(current => current === id ? undefined : current)
       selectNextAfterClose([id])
-      if (!enabled && chatDiffOpen && visibleDiffTabs.length === 1) onCloseChatDiffPanel()
+      if (!enabled && chatDiffOpen && visibleDiffTabs.length === 1 && tabs.length === 0) onCloseChatDiffPanel()
       return
     }
     if (id.startsWith('diagram-preview:')) { closeDiagram(id.slice('diagram-preview:'.length)); selectNextAfterClose([id]); return }
@@ -806,6 +834,26 @@ export function EditorWorkspace({
     if (preview) { previews.close(preview.source); selectNextAfterClose([id]) }
     else void file.close(id)
   }
+  const handledRevert = useRef<string|undefined>(undefined)
+  useLayoutEffect(()=>{
+    if(!revertedDiffs||handledRevert.current===revertedDiffs.id)return
+    handledRevert.current=revertedDiffs.id
+    const removed=new Set(diffTabs.filter(tab=>tab.kind==='chat'&&!tab.proposed&&
+      revertedDiffs.runIds.some(runId=>tab.callId.startsWith(runId+':'))).map(tab=>tab.id))
+    if(!removed.size)return
+    setDiffTabs(previous=>previous.filter(tab=>!removed.has(tab.id)))
+    for(const id of removed)diffStates.current.delete(id)
+    setDiffBytes(previous=>{
+      const next={...previous}
+      for(const id of removed)delete next[id]
+      return next
+    })
+    setActiveDiff(previous=>previous&&removed.has(previous)?undefined:previous)
+    if(visibleDiffTabs.some(tab=>removed.has(tab.id))){
+      selectNextAfterClose([...removed])
+      if(!enabled&&chatDiffOpen&&tabs.length===0&&visibleDiffTabs.every(tab=>removed.has(tab.id)))onCloseChatDiffPanel()
+    }
+  },[revertedDiffs])
   // File tabs are checked even when retained in another view/project; historical
   // Git/AI diff tabs deliberately opened after a deletion remain inspectable.
   const probeEntries: OpenFileProbe[] = [
@@ -858,7 +906,7 @@ export function EditorWorkspace({
         setActiveDiff(previous => previous && removedDiffs.has(previous) ? undefined : previous)
         if (diffProjectId === id) {
           if (!removedFiles.size || openProjectId !== id) selectNextAfterClose([...removedDiffs])
-          if (!enabled && chatDiffOpen && visibleDiffTabs.every(tab => removedDiffs.has(tab.id))) onCloseChatDiffPanel()
+          if (!enabled && chatDiffOpen && tabs.every(path => removedFiles.has(path)) && visibleDiffTabs.every(tab => removedDiffs.has(tab.id))) onCloseChatDiffPanel()
         }
       }
     },
@@ -867,40 +915,8 @@ export function EditorWorkspace({
   // A lock's release can unblock a probe invalidated by an in-flight rename.
   useEffect(() => { if (!renameLock && diffProjectId) reconcileMissingFiles(diffProjectId) }, [renameLock, diffProjectId, reconcileMissingFiles])
 
-  const terminalLabel = terminalVisible ? 'Hide terminal' : 'Open terminal'
-  const terminalToggle = <Tooltip content={terminalLabel} side="bottom">
-    <IconButton label="Terminal" size="sm" variant="ghost" aria-pressed={terminalVisible}
-      onClick={terminals.toggle}><Terminal size={17} /></IconButton>
-  </Tooltip>
-  const reopenChat = !chatOpen && <div className={hasOpenFiles ? styles.collapsedChatActions : styles.emptyEditorChatAction}>
-    {terminalToggle}
-    <IconButton label="Open AI chat" title="Open AI chat" size="sm" variant="ghost"
-      onClick={() => onLayoutChange({ editorChatOpen: true })}><PanelRight size={17} /></IconButton>
-  </div>
-
-  const editorActions = <>
-    <IconButton label="New chat" title="New chat" size="sm" variant="ghost" onClick={onNewChat}><SquarePen size={17} /></IconButton>
-    <IconButton label="Chat history" title="Chat history" size="sm" variant="ghost" aria-haspopup="dialog" onClick={onHistory}><History size={17} /></IconButton>
-    {terminalToggle}
-    <IconButton label="Collapse AI chat" title="Collapse AI chat" size="sm" variant="ghost" onClick={() => onLayoutChange({ editorChatOpen: false })}><PanelRight size={17} /></IconButton>
-  </>
-
-  return (<div className={enabled ? styles.editorFrame : styles.chatFrame}>
-    <div ref={workspaceLayout} className={enabled ? styles.editorLayout : styles.chatLayout}
-      data-chat-open={chatOpen} data-navigation-open={Boolean(section)}
-      data-terminal-open={terminalVisible} data-terminal-maximized={maximized} data-chat-side-open={chatSideOpen}
-      style={{ '--editor-sidebar-width': sidebarWidth + 'px', '--editor-chat-width': chatWidth === null ? '36%' : chatWidth + 'px',
-        '--terminal-height': resize.height + 'px', '--chat-side-width': chatSideWidth === undefined ? 'min(37%, 340px)' : chatSideWidth + 'px' } as CSSProperties}>
-      {enabled && <>
-        <ActivityBar aria-label="Workspace activity" items={sections} value={section} onValueChange={next => {
-          if (next === null || next === 'explorer' || next === 'search' || next === 'source-control') onLayoutChange({ editorSection: next })
-        }}
-          actions={[
-            { id: 'projects', label: 'Projects', icon: <Layers size={20} />, onClick: onProjects },
-            { id: 'settings', label: 'Settings', icon: <Settings size={20} />, onClick: onSettings },
-          ]} />
-        <div key={openProjectId} ref={sidebar} id={sidebarId} className={styles.navigation} hidden={!section}>
-          <SidebarTab active={section === 'explorer'}>
+  const navigationPanels = (enabled || chatSideOpen) && <>
+          {(enabled || chatNavigationTabs.includes('explorer')) && <SidebarTab key="explorer" active={section === 'explorer'}>
             <ExplorerFileActions key={project?.id} projectId={root?.ok ? project?.id : undefined} projectName={project?.name} projectRoot={project?.rootPath}
               gitStatus={gitLabels}
               expandFolder={expandFolder} onOpen={selectFile} onSelect={selection.select} onClearSelection={selection.clear} selectedNodes={selection.selectedNodes} selectionCleared={selection.selectionCleared}
@@ -922,6 +938,7 @@ export function EditorWorkspace({
                 selection.select(id)
                 if (!folder && openProjectId && !rasterMediaType(id)) setEditorFocusRequest({ projectId: openProjectId, path: id })
                 entryCreated(id, folder)
+                if (!folder && !enabled) onSelectChatTool('file')
                 if (openProjectId) {
                   const parent = id.slice(0, Math.max(0, id.lastIndexOf('/')))
                   setRecentEntries(previous => [{ projectId: openProjectId, parent, relative: id, folder },
@@ -967,33 +984,12 @@ export function EditorWorkspace({
               )}
             />}
             </ExplorerFileActions>
-          </SidebarTab>
-          <SidebarTab active={section === 'search'}>
+          </SidebarTab>}
+          {(enabled || chatNavigationTabs.includes('search')) && <SidebarTab key="search" active={section === 'search'}>
             <WorkspaceSearchPanel projectId={openProjectId} onOpen={openSearchMatch} onReplace={applyProjectReplace} />
-          </SidebarTab>
-          <SidebarTab active={section === 'source-control'}>
-            <SourceControlPanel projectId={openProjectId ?? undefined} gitTaskModel={gitTaskModel} reader={gitReader} quietInitialRead
-              hasDraft={hasGitDraft} onFilesChanged={refreshAfterGit} onOpenDiff={openGitDiff}
-              onBranchRead={acceptBranch} />
-          </SidebarTab>
-        </div>
-        <SidebarResizeHandle panel={sidebar} controlsId={sidebarId} minWidth={180} disabled={!section}
-          previewTarget={workspaceLayout} previewProperty="--editor-sidebar-preview-width"
-          onResize={width => onLayoutChange({ editorSidebarWidth: Math.round(width) })} />
-        <main className={styles.editor} data-workspace-editor data-empty={!hasOpenFiles} hidden={maximized}
-          onKeyDownCapture={toggleFilePreview} onFocusCapture={event => {
-            if (active && sourceVisible && event.target instanceof Element && event.target.closest('[data-code-editor] .monaco-editor')) {
-              highlightTabFile(active)
-            }
-          }} onBlurCapture={event => {
-            if (event.target instanceof Element && event.target.closest('[data-code-editor] .monaco-editor') &&
-                (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('[data-code-editor] .monaco-editor'))) {
-              pendingTabReveal.current = undefined
-              setTabHighlight(undefined)
-            }
-          }}>
-          {hasOpenFiles ? <header className={styles.editorHeader}>
-            <EditorTabs tabs={[...tabs.flatMap(id => {
+          </SidebarTab>}
+  </>
+  const documentTabItems = [...tabs.flatMap(id => {
               const shown = rasterMediaType(id) ? rasterPath(id) : id
               const label = shown.split('/').at(-1)!
               const sourceTab = { id, label, labelClassName: gitLabelClass(shown), tooltip: projectAbsolutePath(project, shown), icon: <WorkspaceFileIcon filename={label} /> }
@@ -1008,11 +1004,8 @@ export function EditorWorkspace({
             }), ...diagramTabs.map(({ id, label }) => ({
               id: 'diagram-preview:' + id, label, accessibleLabel: label + ' (Diagram preview)',
               icon: <Eye size={14} className={styles.svgPreviewTabIcon} aria-hidden="true" />,
-            })), ...diffTabItems]}
-              value={selectedEditorTab}
-              onValueChange={selectEditorTab} onClose={closeEditorTab} />
-            {reopenChat}
-          </header> : reopenChat}
+            })), ...diffTabItems]
+  const documentContent = fileSurfaceVisible && <>
           {breadcrumbPath && !activeDiagram && <div className={styles.filePath} data-editor-breadcrumb>
               <div className={styles.breadcrumbs} aria-label="Current file path">
                 {breadcrumbPath.split('/').map((part, index, parts) => {
@@ -1058,6 +1051,98 @@ export function EditorWorkspace({
           </div> : !activeDiagram && !activeDiffTab && <div className={styles.editorEmpty}><EmptyState title="No file open" description="Select a file from Explorer to view it." icon={<Code size={28} />} /></div>}
           {previews.active && largePreview && !activeDiagram && !activeDiffTab && !maximized && <div className={styles.editorEmpty}>Large files are available in the source tab as plain text.</div>}
           {previewError && !activeDiagram && !activeDiffTab && <div className={styles.editorEmpty} role="alert">{previewError}</div>}
+  </>
+
+  const chatNavigationTabItems = chatNavigationTabs.map(tool => ({
+    id: 'chat-' + tool, label: tool === 'explorer' ? 'Explorer' : 'Search',
+    accessibleLabel: tool === 'explorer' ? 'Explorer tab' : 'Search tab',
+    tooltip: tool === 'explorer' ? 'Explorer' : 'Search',
+    icon: tool === 'explorer' ? <Files size={14} /> : <Search size={14} />,
+  }))
+  function selectChatPanelTab(id: string) {
+    if (id === 'chat-source-control') onOpenChatSourcePanel()
+    else if (id === 'chat-explorer' || id === 'chat-search') openChatNavigation(id === 'chat-explorer' ? 'explorer' : 'search')
+    else selectEditorTab(id)
+  }
+  function closeChatPanelTab(id: string) {
+    if (id === 'chat-source-control') {
+      sourceStates.current.delete(sourceKey)
+      onCloseChatSourceTab(visibleDiffTabs.length > 0)
+      if (chatTool === 'source' && chatNavigationTabs.length) onSelectChatTool(chatNavigationTabs.at(-1)!)
+      else if (chatTool === 'source' && !visibleDiffTabs.length && tabs.length) onSelectChatTool('file')
+      return
+    }
+    if (id === 'chat-explorer' || id === 'chat-search') {
+      const tool = id === 'chat-explorer' ? 'explorer' : 'search'
+      const remaining = chatNavigationTabs.filter(tab => tab !== tool)
+      setChatNavigationTabs(remaining)
+      if (chatTool === tool) onSelectChatTool(remaining.at(-1) ?? (chatSourceOpen ? 'source' : visibleDiffTabs.length ? 'diff' : tabs.length ? 'file' : null))
+      return
+    }
+    closeEditorTab(id)
+  }
+  const terminalLabel = terminalVisible ? 'Hide terminal' : 'Open terminal'
+  const terminalToggle = <Tooltip content={terminalLabel} side="bottom">
+    <IconButton label="Terminal" size="sm" variant="ghost" aria-pressed={terminalVisible}
+      onClick={terminals.toggle}><Terminal size={17} /></IconButton>
+  </Tooltip>
+  const reopenChat = !chatOpen && <div className={hasOpenFiles ? styles.collapsedChatActions : styles.emptyEditorChatAction}>
+    {terminalToggle}
+    <IconButton label="Open AI chat" title="Open AI chat" size="sm" variant="ghost"
+      onClick={() => onLayoutChange({ editorChatOpen: true })}><PanelRight size={17} /></IconButton>
+  </div>
+
+  const editorActions = <>
+    <IconButton label="New chat" title="New chat" size="sm" variant="ghost" onClick={onNewChat}><SquarePen size={17} /></IconButton>
+    <IconButton label="Chat history" title="Chat history" size="sm" variant="ghost" aria-haspopup="dialog" onClick={onHistory}><History size={17} /></IconButton>
+    {terminalToggle}
+    <IconButton label="Collapse AI chat" title="Collapse AI chat" size="sm" variant="ghost" onClick={() => onLayoutChange({ editorChatOpen: false })}><PanelRight size={17} /></IconButton>
+  </>
+
+  return (<div className={enabled ? styles.editorFrame : styles.chatFrame}>
+    <div ref={workspaceLayout} className={enabled ? styles.editorLayout : styles.chatLayout}
+      data-chat-open={chatOpen} data-navigation-open={Boolean(section)}
+      data-terminal-open={terminalVisible} data-terminal-maximized={maximized} data-chat-side-open={chatSideOpen}
+      style={{ '--editor-sidebar-width': sidebarWidth + 'px', '--editor-chat-width': chatWidth === null ? '36%' : chatWidth + 'px',
+        '--terminal-height': resize.height + 'px', '--chat-side-width': chatSideWidth === undefined ? 'min(37%, 340px)' : chatSideWidth + 'px' } as CSSProperties}>
+      {enabled && <>
+        <ActivityBar aria-label="Workspace activity" items={sections} value={section} onValueChange={next => {
+          if (next === null || next === 'explorer' || next === 'search' || next === 'source-control') onLayoutChange({ editorSection: next })
+        }}
+          actions={[
+            { id: 'projects', label: 'Projects', icon: <Layers size={20} />, onClick: onProjects },
+            { id: 'settings', label: 'Settings', icon: <Settings size={20} />, onClick: onSettings },
+          ]} />
+        <div key={openProjectId} ref={sidebar} id={sidebarId} className={styles.navigation} hidden={!section}>
+          {navigationPanels}
+          <SidebarTab active={section === 'source-control'}>
+            <SourceControlPanel projectId={openProjectId ?? undefined} gitTaskModel={gitTaskModel} reader={gitReader} quietInitialRead
+              hasDraft={hasGitDraft} onFilesChanged={refreshAfterGit} onOpenDiff={openGitDiff}
+              onBranchRead={acceptBranch} />
+          </SidebarTab>
+        </div>
+        <SidebarResizeHandle panel={sidebar} controlsId={sidebarId} minWidth={180} disabled={!section}
+          previewTarget={workspaceLayout} previewProperty="--editor-sidebar-preview-width"
+          onResize={width => onLayoutChange({ editorSidebarWidth: Math.round(width) })} />
+        <main className={styles.editor} data-workspace-editor data-empty={!hasOpenFiles} hidden={maximized}
+          onKeyDownCapture={toggleFilePreview} onFocusCapture={event => {
+            if (active && sourceVisible && event.target instanceof Element && event.target.closest('[data-code-editor] .monaco-editor')) {
+              highlightTabFile(active)
+            }
+          }} onBlurCapture={event => {
+            if (event.target instanceof Element && event.target.closest('[data-code-editor] .monaco-editor') &&
+                (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('[data-code-editor] .monaco-editor'))) {
+              pendingTabReveal.current = undefined
+              setTabHighlight(undefined)
+            }
+          }}>
+          {hasOpenFiles ? <header className={styles.editorHeader}>
+            <EditorTabs tabs={documentTabItems}
+              value={selectedEditorTab}
+              onValueChange={selectEditorTab} onClose={closeEditorTab} />
+            {reopenChat}
+          </header> : reopenChat}
+          {documentContent}
           <div ref={editorVisualSlot} className={styles.visualDeckSlot} hidden={!selectedDiff && !activePreviewKey && !selectedDiagram} />
         </main>
         <SidebarResizeHandle panel={chatPanel} controlsId={chatId} minWidth={280} disabled={!chatOpen} reverse label="Resize AI chat"
@@ -1070,7 +1155,7 @@ export function EditorWorkspace({
         {enabled && renderHeader(editorActions)}
         <DiagramTabHost.Provider value={enabled ? diagramHost : null}>
           <ChatDiffTabHost.Provider value={openChatDiff}>
-            <ChatFolderRevealHost.Provider value={enabled ? revealApprovalFolder : null}>{children}</ChatFolderRevealHost.Provider>
+            <ChatFolderRevealHost.Provider value={enabled || chatSideOpen ? revealApprovalFolder : null}>{children}</ChatFolderRevealHost.Provider>
           </ChatDiffTabHost.Provider>
         </DiagramTabHost.Provider>
       </section>
@@ -1082,13 +1167,27 @@ export function EditorWorkspace({
           <ChatWorkspacePanel gitTaskModel={gitTaskModel} tool={!enabled ? chatTool : null} sourceOpen={retainedSource.some(entry => entry.key === sourceKey)} sourceState={sourceState} projectId={diffProjectId ?? undefined}
             hasDraft={hasGitDraft} onFilesChanged={refreshAfterGit} onOpenDiff={openGitDiff} reader={gitReader}
             tabs={!enabled && chatSideOpen && <div className={styles.editorHeader + ' ' + styles.chatDiffTabs}>
-              <EditorTabs tabs={[...(chatSourceOpen ? [{ id: 'chat-source-control', label: 'Source Control', accessibleLabel: 'Source Control tab', tooltip: 'Source Control', icon: <GitBranch size={14} aria-hidden="true" /> }] : []), ...diffTabItems]}
-                value={chatTool === 'source' ? 'chat-source-control' : activeDiffTab?.id}
-                onValueChange={id => id === 'chat-source-control' ? onOpenChatSourcePanel() : selectEditorTab(id)}
-                onClose={id => { if (id === 'chat-source-control') { sourceStates.current.delete(sourceKey); onCloseChatSourceTab(visibleDiffTabs.length > 0) } else closeEditorTab(id) }} />
-              <div className={styles.chatSideActions} data-compact-hover>{terminalToggle}{chatViewActions}</div>
+              <EditorTabs tabs={[...(chatSourceOpen ? [{ id: 'chat-source-control', label: 'Source Control', accessibleLabel: 'Source Control tab', tooltip: 'Source Control', icon: <GitBranch size={14} aria-hidden="true" /> }] : []), ...chatNavigationTabItems, ...documentTabItems]}
+                value={selectedEditorTab}
+                onValueChange={selectChatPanelTab}
+                onClose={closeChatPanelTab} />
+              <div className={styles.chatSideActions}>
+                <DropdownMenu label="Open panels" className={styles.chatPanelMenu} align="end" iconOnly triggerContent={<Plus size={17} />}
+                  triggerProps={{ size: 'sm', variant: 'ghost' }} items={[
+                    { id: 'explorer', label: 'Explorer', icon: <Files size={16} />, onSelect: () => openChatNavigation('explorer') },
+                    { id: 'search', label: 'Search', icon: <Search size={16} />, onSelect: () => openChatNavigation('search') },
+                    { id: 'source', label: 'Source Control', icon: <GitBranch size={16} />, onSelect: onOpenChatSourcePanel },
+                    { id: 'terminal', label: terminalVisible ? 'Hide terminal' : 'Terminal', icon: <Terminal size={16} />, onSelect: terminals.toggle },
+                  ]} />
+                <div className={styles.chatSideCollapse} data-compact-hover>{chatViewActions}</div>
+              </div>
             </div>}
-            diffContent={retainedDiffs.length > 0 ? <>
+            navigationContent={!enabled && chatSideOpen && <div key={openProjectId} className={styles.chatNavigation} hidden={section !== 'explorer' && section !== 'search'}>{navigationPanels}</div>}
+            fileContent={!enabled && fileSurfaceVisible && <div className={styles.chatFileContent} data-workspace-editor onKeyDownCapture={toggleFilePreview}>
+              {documentContent}
+              <div ref={chatVisualSlot} className={styles.visualDeckSlot} hidden={!activePreviewKey && !selectedDiagram} />
+            </div>}
+            diffContent={(!fileSurfaceVisible || enabled) && retainedDiffs.length > 0 ? <>
         {chatDiffOpen && activeDiffTab && <div className={styles.chatDiffPath}>
           <span title={diffPath}>{diffPath}</span>
           <button type="button" className={styles.gitFoldToggle} onClick={() => setDiffTabs(tabs => tabs.map(tab =>
@@ -1096,7 +1195,7 @@ export function EditorWorkspace({
             {foldDiffContext ? 'Show unchanged lines' : 'Hide unchanged lines'}
           </button>
         </div>}
-        <div ref={chatVisualSlot} className={styles.visualDeckSlot} hidden={!selectedDiff || enabled} />
+        <div ref={chatVisualSlot} className={styles.visualDeckSlot} hidden={enabled || !selectedDiff} />
       </> : undefined} />
         </div>
       </>}

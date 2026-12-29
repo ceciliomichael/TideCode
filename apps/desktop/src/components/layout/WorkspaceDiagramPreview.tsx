@@ -16,7 +16,7 @@ export interface DiagramTabViewState { selected: string; zoom: ZoomMode; camera:
 export function WorkspaceDiagramPreview({ entries, state, active }: { entries: GalleryDiagram[]; state: DiagramTabViewState; active: boolean }) {
   const [selected, setSelected] = useState(state.selected)
   const [zoom, setZoom] = useState<ZoomMode>(state.zoom)
-  const [resolved, setResolved] = useState(1)
+  const [resolved, setResolved] = useState<number>()
   const [reset, setReset] = useState(0)
   const [save, setSave] = useState<string | null>(null)
   const svg = useRef<SVGSVGElement>(null)
@@ -24,7 +24,7 @@ export function WorkspaceDiagramPreview({ entries, state, active }: { entries: G
   if (!entry) return null
   function changeZoom(next: ZoomMode) { state.zoom = next; setZoom(next) }
   function fit() { state.camera.current = undefined; changeZoom('fit'); setReset(value => value + 1) }
-  function navigate(id: string) { state.selected = id; setSelected(id); fit() }
+  function navigate(id: string) { state.selected = id; setSelected(id); setResolved(undefined); fit() }
   function step(direction: -1 | 1) {
     const next = entries[entries.indexOf(entry) + direction]
     if (next) navigate(next.id)

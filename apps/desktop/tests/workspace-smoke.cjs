@@ -1,3 +1,4 @@
+const {wrap,addSection,updateSection,addPatch,updatePatch,patchCall}=require('./patch-fixtures.cjs')
 const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, nativeImage } = require('electron')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
@@ -5,6 +6,10 @@ const { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 const { tmpdir } = require('node:os')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+// Provider-visible output is Markdown; inspect metadata without relying on the
+// storage / sandbox JSON representation.
+const markdownValues=(text,name)=>text.split('\n').filter(line=>line.startsWith('- '+name+': ')).map(line=>JSON.parse(line.slice(name.length+4)))
+const markdownValue=(text,name)=>markdownValues(text,name)[0]
 delete process.env.VITE_DEV_SERVER_URL
 const tempRoot = realpathSync(tmpdir())
 const temp = mkdtempSync(path.join(tempRoot, 'tidecode-workspace-'))
@@ -346,7 +351,7 @@ app.whenReady().then(async () => {
         if(terminalSmoke){
           terminalRequests.push(body)
           assert.equal(body.tools[0].name,'exec')
-          assert.match(JSON.stringify({instructions:body.instructions,input:body.input.filter(item=>item.role==='system'||item.role==='developer')}),/tools\.terminal/)
+          assert.match(JSON.stringify(body.input.filter(item=>item.type==='function_call_output'&&item.call_id.startsWith('call_tidecode_preflight_'))),/tools\.terminal/)
           const userIndex=body.input.findLastIndex(item=>item.role==='user')
           const latest=JSON.stringify(body.input[userIndex])
           const outputs=body.input.slice(userIndex+1).filter(item=>item.type==='function_call_output')
@@ -364,39 +369,36 @@ app.whenReady().then(async () => {
           if(check){
             if(!outputs.length)events=call('return await tools.monitor({id:'+JSON.stringify(persistentTerminalId)+',waitMs:0})',0)
             else{
-              assert.equal(JSON.parse(outputs[0].output).status,reloaded?'stopped':'running',reloaded?'Actual reload must stop the managed process':'External link must preserve the managed process')
+              assert.equal(markdownValue(outputs[0].output,'status'),reloaded?'stopped':'running',reloaded?'Actual reload must stop the managed process':'External link must preserve the managed process')
               events=reply(reloaded?'Reload stopped terminal.':'Persistent terminal still running.')
             }
           }else if(natural&&outputs.length){
-            assert.equal(JSON.parse(outputs[0].output).status,'running')
+            assert.equal(markdownValue(outputs[0].output,'status'),'running')
             events=reply('Natural terminal started.')
           }else if(keep&&outputs.length){
-            const result=JSON.parse(outputs[0].output)
-            assert.equal(result.status,'running')
-            persistentTerminalId=result.id
+            assert.equal(markdownValue(outputs[0].output,'status'),'running')
+            persistentTerminalId=markdownValue(outputs[0].output,'id')
             events=reply(keepSecond?'Second persistent terminal started.':'Persistent terminal started. [Open local fixture](http://127.0.0.1:48571/)')
           }else if(!outputs.length){
             const command=natural?'node -e "setTimeout(()=>process.exit(7),6000)"':denied?'node -e "require(\'fs\').writeFileSync(\'denied-terminal.txt\',\'NOT ALLOWED\')"':'node -e "console.log(process.cwd()+\' TERMINAL_OK\');setInterval(()=>{},1000)"'
             events=call('return await tools.terminal({command:'+JSON.stringify(command)+',cwd:"@workspace/src",waitMs:800}'+(!denied?',{requireApproval:true}':'')+')',0)
           }else if(denied){
-            assert.equal(JSON.parse(outputs[0].output).result.status,'denied')
+            assert.equal(markdownValue(outputs[0].output,'status'),'denied')
             events=reply('Terminal denied.')
           }else if(outputs.length===1){
-            const first=JSON.parse(outputs[0].output)
-            assert.equal(!!first.scriptInterrupted,optional,'Only requested approval creates a deferred terminal result')
-            const value=optional?first.result:first
-            assert.equal(value.status,'running',JSON.stringify(value))
-            assert.equal(value.cwd,path.join(realpathSync(alpha),'src'))
-            events=call('return await tools.monitor({id:'+JSON.stringify(value.id)+',cursor:'+JSON.stringify(value.nextCursor)+',waitMs:3000})',1)
+            const value=outputs[0].output
+            assert.equal(!!markdownValue(value,'scriptInterrupted'),optional,'Only requested approval creates a deferred terminal result')
+            assert.equal(markdownValue(value,'status'),'running',value)
+            assert.equal(markdownValue(value,'cwd'),path.join(realpathSync(alpha),'src'))
+            events=call('return await tools.monitor({id:'+JSON.stringify(markdownValue(value,'id'))+',cursor:'+JSON.stringify(markdownValue(value,'nextCursor'))+',waitMs:3000})',1)
           }else if(outputs.length===2){
-            const value=JSON.parse(outputs[1].output)
-            assert.equal(value.status,'running')
-            const initial=JSON.parse(outputs[0].output),first=optional?initial.result:initial
-            const combined=[...first.output,...value.output].map(item=>item.text).join('')
+            const value=outputs[1].output
+            assert.equal(markdownValue(value,'status'),'running')
+            const combined=outputs[0].output+'\n'+value
             assert.equal((combined.match(/TERMINAL_OK/g)||[]).length,1,combined)
-            events=call('return await tools.terminate({id:'+JSON.stringify(value.id)+',cursor:'+JSON.stringify(value.nextCursor)+'})',2)
+            events=call('return await tools.terminate({id:'+JSON.stringify(markdownValue(value,'id'))+',cursor:'+JSON.stringify(markdownValue(value,'nextCursor'))+'})',2)
           }else{
-            assert.equal(JSON.parse(outputs[2].output).status,'stopped')
+            assert.equal(markdownValue(outputs[2].output,'status'),'stopped')
             events=reply(optional?'Terminal optional complete.':'Terminal run complete.')
           }
           return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
@@ -412,7 +414,7 @@ app.whenReady().then(async () => {
           let events
           const instructions=latest.match(/(Patch fixture|Deny fixture|Write fixture|Delete fixture|Stale fixture|Dirty fixture|Stop fixture|Read restored fixture|Other chat write fixture|Snapshot A fixture|Snapshot B fixture|Tier tool fixture|External access fixture|Main composer ordinary fixture|Main composer redo fixture)/)?.[1]
           const call=(code,index,name='exec')=>{
-            const args=JSON.stringify(name==='exec'?{code}:code),id='call_'+instructions.replaceAll(' ','_')+'_'+index,itemId='fc_'+id
+            const args=JSON.stringify(name==='exec'&&typeof code==='string'?{code}:code),id='call_'+instructions.replaceAll(' ','_')+'_'+index,itemId='fc_'+id
             return [begin,{type:'response.output_item.added',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name,arguments:'',status:'in_progress'}},{type:'response.function_call_arguments.delta',item_id:itemId,output_index:0,delta:args},{type:'response.function_call_arguments.done',item_id:itemId,output_index:0,arguments:args},{type:'response.output_item.done',output_index:0,item:{type:'function_call',id:itemId,call_id:id,name,arguments:args,status:'completed'}},end]
           }
           const reply=text=>[begin,{type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_mutation',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_mutation',output_index:0,delta:text},{type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_mutation',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}},end]
@@ -432,28 +434,28 @@ app.whenReady().then(async () => {
           else if(!instructions)events=reply('Hello.')
           else if(outputs.length===0)events=call('return await tools.dir({path:"src"})',0)
           else if(outputs.length===1){
-            assert.equal(JSON.parse(outputs[0].output).runtime,undefined)
+            assert.equal(markdownValue(outputs[0].output,'runtime'),undefined)
             if(instructions==='Write fixture')assert.match(latest,/<tool_options>.*requireApproval:true/)
             const code={
-              'Patch fixture':'return await tools.edit({path:"src/main.ts",edits:[{oldText:"const answer = 42;",newText:"const answer = 43;"}]})',
-              'Deny fixture':'return await tools.write({path:"src/denied.txt",content:"denied",revision:null})',
-              'Write fixture':'return await tools.write({path:"src/ai-created.txt",content:"created",revision:null},{requireApproval:true})',
+              'Patch fixture':{code:'return await '+patchCall(updatePatch('src/main.ts','const answer = 42;','const answer = 43;'))},
+              'Deny fixture':{code:'return await '+patchCall(addPatch('src/denied.txt','denied'))},
+              'Write fixture':{code:'return await '+patchCall(addPatch('src/ai-created.txt','created'),true)},
               'Delete fixture':'return await tools.delete({path:"src/ai-created.txt"})',
-              'Stale fixture':'return await tools.edit({path:"src/main.ts",edits:[{oldText:"const answer = 43;",newText:"const answer = 44;"}]})',
-              'Dirty fixture':'return await tools.edit({path:"src/guard.txt",edits:[{oldText:"original",newText:"AI edit"}]})',
-              'Stop fixture':'return await tools.write({path:"src/stopped.txt",content:"stopped",revision:null})',
-              'Other chat write fixture':'return await tools.write({path:"src/other-chat.txt",content:"other chat"})',
-              'Snapshot A fixture':'return await Promise.all(["snapshot-a.txt","snapshot-b.txt","snapshot-c.txt"].map(name=>tools.write({path:"src/"+name,content:"A "+name})))',
-              'External access fixture':'return await Promise.all([tools.write({path:"src/external-smoke.txt",content:"workspace"}),tools.write({path:'+JSON.stringify(path.join(beta,'external-smoke.txt'))+',content:"outside"},{requireApproval:true})])',
-              'Snapshot B fixture':'return await Promise.all(["snapshot-a.txt","snapshot-b.txt","snapshot-c.txt"].map(name=>tools.write({path:"src/"+name,content:"B "+name})))',
+              'Stale fixture':{code:'return await '+patchCall(updatePatch('src/main.ts','const answer = 43;','const answer = 44;'))},
+              'Dirty fixture':{code:'return await '+patchCall(updatePatch('src/guard.txt','original','AI edit'))},
+              'Stop fixture':{code:'return await '+patchCall(addPatch('src/stopped.txt','stopped'))},
+              'Other chat write fixture':{code:'return await '+patchCall(addPatch('src/other-chat.txt','other chat'))},
+              'Snapshot A fixture':{code:'return await '+patchCall(wrap(...['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt'].map(name=>addSection('src/'+name,'A '+name))))},
+              'External access fixture':{code:'return await '+patchCall(wrap(addSection('src/external-smoke.txt','workspace'),addSection(path.join(beta,'external-smoke.txt'),'outside'),updateSection('src/main.ts','const answer = 42;','const answer = 43;')),true)},
+              'Snapshot B fixture':{code:'return await '+patchCall(wrap(...['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt'].map(name=>addSection('src/'+name,'B '+name))))},
             }[instructions]
             assert.ok(code);events=call(code,1)
           }else{
-            const value=JSON.parse(outputs.at(-1).output)
-            const result=value.scriptInterrupted?value.result:value
-            if(instructions==='External access fixture')assert.deepEqual(result.map(item=>item.status),['applied','applied'])
-            else if(instructions.startsWith('Snapshot '))assert.deepEqual(result.map(item=>item.status),['applied','applied','applied'])
-            else assert.equal(result.status,instructions==='Deny fixture'?'denied':(instructions==='Stale fixture'||instructions==='Dirty fixture')?'error':'applied',JSON.stringify(value))
+            const value=outputs.at(-1).output
+            const statuses=markdownValues(value,'status')
+            if(instructions==='External access fixture')assert.deepEqual(statuses,['applied','applied','applied'])
+            else if(instructions.startsWith('Snapshot '))assert.deepEqual(statuses,['applied','applied','applied'])
+            else assert.equal(statuses[0],instructions==='Deny fixture'?'denied':(instructions==='Stale fixture'||instructions==='Dirty fixture')?'error':'applied',value)
             events=reply(instructions+' complete.')
           }
           return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
@@ -487,11 +489,14 @@ app.whenReady().then(async () => {
         }
         if (codeModeSmoke) {
           codeModeRequests.push(body)
-          assert.match(body.input[1].content[0].text,/Please also read AGENTS.md for my project instructions/)
-          assert.match(body.input[2].content,/I will read AGENTS.md first/)
-          if(codeModeRequests.length===1)assert.doesNotMatch(JSON.stringify(body),/PRIVATE PROJECT RULE/)
-          assert.doesNotMatch(body.input[1].content[0].text,/CLAUDE.md|INSTRUCTIONS.md/)
-          assert.equal(body.store,false); assert.equal(body.stream,true); assert.deepEqual(body.tools.map(tool=>tool.name),['exec'])
+          assert.match(body.input[1].content[0].text,/<instructions>/)
+          assert.doesNotMatch(body.input[1].content[0].text,/PRIVATE PROJECT RULE|<workspace_functions>/)
+          const startup=body.input.filter(item=>item.type==='function_call_output'&&item.call_id.startsWith('call_tidecode_preflight_'))
+          assert.equal(startup.length,10)
+          assert.ok(startup.some(item=>/tools.create_file/.test(item.output)))
+          assert.match(startup.at(-1).output,/AGENTS.md[\s\S]*PRIVATE PROJECT RULE/)
+          assert.deepEqual(body.input.filter(item=>item.type==='function_call'&&item.call_id.startsWith('call_tidecode_preflight_')).map(item=>item.call_id),startup.map(item=>item.call_id))
+          assert.equal(body.store,false); assert.equal(body.stream,true); assert.deepEqual(body.tools.map(tool=>tool.name),['exec','list','describe'])
           const round=codeModeRequests.length
           const inFlight=round<=3
           assert.equal(body.model,inFlight?'gpt-6.1-sol':'gpt-6.2-astra','Model stays pinned until next turn')
@@ -507,7 +512,7 @@ app.whenReady().then(async () => {
               {type:'response.output_item.done',output_index:0,item:{type:'reasoning',id,summary:[{type:'summary_text',text}]}}]
           }
           const call=(code,call_id,name='exec',index=1)=>{
-            const args=JSON.stringify(name==='exec'?{code}:code),id='fc_'+call_id
+            const args=JSON.stringify(name==='exec'&&typeof code==='string'?{code}:code),id='fc_'+call_id
             return [{type:'response.output_item.added',output_index:index,item:{type:'function_call',id,call_id,name,arguments:'',status:'in_progress'}},
               {type:'response.function_call_arguments.delta',item_id:id,output_index:index,delta:args},
               {type:'response.function_call_arguments.done',item_id:id,output_index:index,arguments:args},
@@ -519,18 +524,18 @@ app.whenReady().then(async () => {
           }
           let events
           if(round===1) {
-            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return await tools.read({path:"@workspace/AGENTS.md"})','code_mode_discovery','exec',2),...call('return await tools.dir({path:"@workspace"})','code_mode_read_contract','exec',3),end]
+            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return await tools.dir({path:"@workspace"})','code_mode_read_contract','exec',2),end]
           } else if(round===2) {
-            const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_discovery')
-            assert.match(output.output,/PRIVATE PROJECT RULE/)
-            assert.equal(JSON.parse(output.output).runtime,undefined,'No approval mode metadata in results')
-            events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call('return await tools.read({path:"@workspace/src/main.ts"})','code_mode_read', 'exec',2),end]
+            const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read_contract')
+            assert.match(output.output,/Directory listing/)
+            assert.equal(markdownValue(output.output,'runtime'),undefined,'No approval mode metadata in results')
+            events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call({code:'return await tools.read({path:"@workspace/src/main.ts"})'},'code_mode_read', 'exec',2),end]
           } else if(round===4) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
             events=[begin,...thought('Checking current tools'),...call('return await tools.dir({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
           } else {
-            if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(JSON.parse(next.output).runtime,undefined,'No approval mode metadata in results')}
+            if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(markdownValue(next.output,'runtime'),undefined,'No approval mode metadata in results')}
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
             if(round===3) await new Promise(resolve=>setTimeout(resolve,1500))
@@ -747,7 +752,7 @@ app.whenReady().then(async () => {
     })()`)
     await wait(80)
   }
-  const projectRows = '[data-command-id]:not([data-command-id="add-project"])'
+  const projectRows = '[data-command-id]:not([data-command-id="add-project"]):not([data-command-id="all"]):not([data-command-id="archived"])'
   const projectNames = () => js(`[...document.querySelectorAll('${projectRows} [data-command-label]')]
     .map(label => label.textContent)`)
   const currentProject = async () => js(`[...document.querySelectorAll('${projectRows}')].find(row =>
@@ -1139,6 +1144,14 @@ app.whenReady().then(async () => {
     for (let attempt = 0; folderPicks.length && attempt < 30; attempt++) await wait(100)
     assert.equal(folderPicks.length, 0, 'The Add Project action must call the native picker')
   }
+  const chooseNewThreadProject = async () => {
+    if (!await js(`!!document.querySelector('dialog[open] [data-command-id="choose-project"]')`)) return
+    await clickText('[data-command-id]', 'New thread in...')
+    const names=await projectNames()
+    if(names.length) await clickText('[data-command-id]', names.includes('Alpha') ? 'Alpha' : names[0])
+    else await pick(alpha)
+    await until("!document.querySelector('dialog[open]')", 'Real project selected for new Chat View thread')
+  }
   const verifyFirstSyntaxPaint = async (open, probe, description) => {
     await js(`(() => {
       const frames = window.firstTidecodeSyntaxFrames = [];
@@ -1220,14 +1233,23 @@ app.whenReady().then(async () => {
         const local=path.join(alpha,'src','external-smoke.txt'),outside=path.join(beta,'external-smoke.txt')
         assert.equal(readFileSync(local,'utf8'),'workspace')
         assert.equal(readFileSync(outside,'utf8'),'outside')
+        assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;')
         assert.ok(!await js("!!document.querySelector('[data-approval-dock]')"))
+        await js("document.querySelector('[aria-label=\\x22Agent activity\\x22] button')?.click()")
+        await until("[...document.querySelectorAll('[data-activity-kind=change]')].filter(el=>el.getClientRects().length).length===3",'One mixed patch renders three applied file receipts')
+        assert.ok(await js("Array.from(document.querySelectorAll('[data-activity-kind=change]')).some(el=>el.textContent.includes('Edited src/main.ts'))"))
+        assert.ok(await js("Array.from(document.querySelectorAll('[data-activity-kind=change]')).some(el=>el.textContent.includes('Created src/external-smoke.txt'))"))
+        await js("Array.from(document.querySelectorAll('[data-chat-diff-action]')).find(el=>el.textContent.includes('Edited src/main.ts')).click()")
+        await until("!!document.querySelector('button[aria-label=\x22main.ts (chat diff)\x22]')",'Edited receipt opens a diff tab')
         const turn=await js("[...document.querySelectorAll('[aria-label=You]')].at(-1).dataset.turnId")
         await js('document.querySelector('+JSON.stringify('button[data-revert-turn="'+turn+'"]')+').click()')
         await until("!!document.querySelector('[data-revert-preview=true]')",'Mixed-scope revert preview')
-        assert.equal(require('node:fs').existsSync(local),false);assert.equal(require('node:fs').existsSync(outside),false)
+        assert.equal(require('node:fs').existsSync(local),false);assert.equal(require('node:fs').existsSync(outside),false);assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 42;')
+        await until("!document.querySelector('button[aria-label=\x22main.ts (chat diff)\x22]')",'Reverting edit closes its diff even though main.ts still exists')
+
         await js("document.querySelector('textarea[aria-label=\\x22Edit message\\x22]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
         await until("!document.querySelector('[data-revert-preview=true]')",'Mixed-scope redo')
-        assert.equal(readFileSync(local,'utf8'),'workspace');assert.equal(readFileSync(outside,'utf8'),'outside')
+        assert.equal(readFileSync(local,'utf8'),'workspace');assert.equal(readFileSync(outside,'utf8'),'outside');assert.equal(readFileSync(path.join(alpha,'src','main.ts'),'utf8'),'const answer = 43;')
         // Ordinary inline editing must not swallow a new main-composer send.
         await js('document.querySelector('+JSON.stringify('[aria-label=You][data-turn-id="'+turn+'"] [data-user-surface]')+').click()')
         await until("!!document.querySelector('textarea[aria-label=\\x22Edit message\\x22]')",'Ordinary edit open')
@@ -1237,8 +1259,14 @@ app.whenReady().then(async () => {
         await selectView('Chat View','chat')
         const visible="([...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1))"
         await until(visible+"?.textContent.includes('Main composer ordinary fixture complete.')",'Chat shares existing thread')
+        await js(visible+".querySelector('[data-activity-kind=work] > button').click()")
+        await until(visible+".querySelector('[data-chat-diff-action]')!==null",'Restored historical receipt can be reopened')
+        await js("Array.from("+visible+".querySelectorAll('[data-chat-diff-action]')).find(el=>el.textContent.includes('Edited src/main.ts')).click()")
+        await until("!!document.querySelector('button[aria-label=\x22main.ts (chat diff)\x22]')",'Chat View edit diff opens')
         await js(visible+'.querySelector('+JSON.stringify('button[data-revert-turn="'+turn+'"]')+').click()')
         await until("!!document.querySelector('[data-revert-preview=true]')",'Revert in Chat View')
+        await until("!document.querySelector('button[aria-label=\x22main.ts (chat diff)\x22]')",'Chat View reverted diff closes')
+
         assert.equal(require('node:fs').existsSync(local),false);assert.equal(require('node:fs').existsSync(outside),false)
         rejectNextRedo=true
         await send('Main composer redo fixture')
@@ -1880,8 +1908,7 @@ app.whenReady().then(async () => {
       await js("([...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('clipboard.png'))).click()")
       await waitAlias('clipboard.png')
       await selectView('Chat View','chat')
-      await click('New chat');await until(`!!document.querySelector('[data-command-id="new-thread"]')`,'New thread command visible')
-      await js(`document.querySelector('[data-command-id="new-thread"]').click()`)
+      await click('New chat');await chooseNewThreadProject()
       await until(`![...document.querySelectorAll('[aria-label="Assistant"]')].some(el=>el.getClientRects().length) && !!document.querySelector('button[aria-label="Attach images"]')`,'Paperclip exists in a new Chat View thread')
       const chatComposerRect=await composerRect()
       const pickedImage=path.join(temp,'second.png')
@@ -1942,10 +1969,10 @@ app.whenReady().then(async () => {
       assert.ok(await js("Number(document.querySelector('[data-context-indicator]').dataset.contextUsed)>100"))
       const thread=(await js('window.tidecodeChatHistory.list()')).value[0]
       const saved=(await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value
-      assert.deepEqual(saved[1].live.toolReceipts.map(receipt=>receipt.kind),['read','list','read'])
-      assert.deepEqual(await js('window.receiptBatchSizes'),[1,1,1],'Independent exec receipts publish in order')
-      assert.equal(saved[1].live.toolReceipts[2].text,'const answer = 42;')
-      assert.deepEqual(saved[1].live.reasoningSegments.map(block=>block.receiptIndex),[0,2,3])
+      assert.deepEqual(saved[1].live.toolReceipts.map(receipt=>receipt.kind),['list','read'],'Hidden preflight does not become visible activity')
+      assert.deepEqual(await js('window.receiptBatchSizes'),[1,1],'Preflight receipt precedes provider; two subsequent exec receipts publish in order')
+      assert.equal(saved[1].live.toolReceipts[1].text,'const answer = 42;')
+      assert.deepEqual(saved[1].live.reasoningSegments.map(block=>block.receiptIndex),[0,1,2])
       assert.deepEqual(saved[1].live.reasoningSegments.map(block=>saved[1].live.reasoning.slice(block.start,block.end)),['Finding the tools','Reading the project file','Preparing the answer'])
       assert.ok(saved[1].live.contextEstimate.systemTokens>0)
       const inkGaps=async(expanded)=>{
@@ -1977,7 +2004,7 @@ app.whenReady().then(async () => {
       await js("document.querySelector('[aria-label=\x22Agent activity\x22] button').click()")
       await until("[...document.querySelectorAll('[aria-label=\x22Agent activity\x22] button')].some(button=>button.textContent.includes('Read src/main.ts'))",'Read row rendered')
       const timeline=await js(`[...document.querySelector('[data-activity-kind="work"] [data-worked-steps]').children].map(row=>row.dataset.activityKind??'read')`)
-      assert.deepEqual(timeline,['reasoning','message','read','read','reasoning','message','read','reasoning'],'Text, reasoning and discovery rows are chronological')
+      assert.deepEqual(timeline,['reasoning','message','read','reasoning','message','read','reasoning'],'Only ordinary model tool results are visible in chronological timeline')
       // Compare the actual painted capital-letter and chevron centers, not just
       // the flex boxes (the full font line box is not the visible glyph box).
       async function activityChevronInk() {
@@ -1988,7 +2015,7 @@ app.whenReady().then(async () => {
           for(const zoom of [1,1.2]){
             win.webContents.setZoomFactor(zoom)
             await wait(150)
-            for(const text of ['Worked for ','Thought for ','Read AGENTS.md','Read src/main.ts']){
+            for(const text of ['Worked for ','Thought for ','Read src/main.ts']){
               const target=`[...document.querySelectorAll('${activity}')].find(b=>b.textContent.startsWith(${JSON.stringify(text)}))`
               if(!await js(`!!(${target})`))continue
               await js(`(${target}).scrollIntoView({block:'center',inline:'nearest'})`)
@@ -2030,7 +2057,9 @@ app.whenReady().then(async () => {
       const inside=expandedGaps.slice(0,-1).sort((a,b)=>a-b)
       const median=inside[Math.floor(inside.length/2)]
       console.log('Painted final-answer clearance: collapsed',collapsedGap,'expanded',expandedGaps.at(-1),'internal median',median)
-      assert.ok(Math.abs(collapsedGap-median)<=3 && Math.abs(expandedGaps.at(-1)-median)<=3,'Final answer spacing matches the internal activity spacing')
+      // The collapsed header is a different painted row from the expanded median.
+      // Its measured clearance remains the existing 16.8px, even when hidden preflight removes visible rows.
+      assert.ok(Math.abs(collapsedGap-16.8)<=3 && Math.abs(expandedGaps.at(-1)-median)<=3,'Final answer spacing retains collapsed clearance and matches expanded activity spacing')
       await js("[...document.querySelectorAll('[aria-label=\x22Agent activity\x22] button')].find(button=>button.textContent.includes('Read src/main.ts')).click()")
       await until("document.querySelector('[aria-label=\x22Agent activity\x22] pre')?.textContent.includes('const answer = 42;')",'Actual read content visible')
       await win.webContents.reload()
@@ -2041,12 +2070,16 @@ app.whenReady().then(async () => {
       await type('Message','Follow up without reading again.')
       await click('Send message')
       const currentThought="[...document.querySelectorAll('article[aria-label=Assistant]')].at(-1)?.querySelector('[data-activity-kind=reasoning] > button')"
-      await until(`!!(${currentThought}) && (${currentThought}).textContent.startsWith('Thought for ') && (${currentThought}).getAttribute('aria-expanded')==='false' && !!document.querySelector('[aria-label="Assistant is working"]')`,'Reasoning closes at tool input start before arguments finish',100)
+      await until(`!!(${currentThought}) && (${currentThought}).textContent.trim()==='Thinking' && (${currentThought}).getAttribute('aria-expanded')==='true' && !document.querySelector('[aria-label="Assistant is working"]')`,'Open Thinking replaces waiting indicator while tool arguments are pending',100)
       assert.ok(releaseCodeModeTool)
+      await js(`(${currentThought}).click()`)
+      await until(`(${currentThought}).getAttribute('aria-expanded')==='false'&&!!document.querySelector('[aria-label="Assistant is working"]')`,'Collapsed Thinking shows pending indicator',100)
+      await js(`(${currentThought}).click()`)
+      await until(`(${currentThought}).getAttribute('aria-expanded')==='true'&&!document.querySelector('[aria-label="Assistant is working"]')`,'Expanded Thinking hides pending indicator',100)
       assert.deepEqual(await js('window.receiptBatchSizes'),[],'No tool receipt before completed call')
       const duration=await js(`(${currentThought}).textContent`)
       await wait(1250)
-      assert.equal(await js(`(${currentThought}).textContent`),duration,'Reasoning timer has stopped')
+      assert.equal(await js(`(${currentThought}).textContent`),duration,'Pending reasoning label stays stable without a receipt')
       releaseCodeModeTool()
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('The saved result is 42.') && !!document.querySelector('button[aria-label=\x22Send message\x22]')",'Prior tool result available in next turn',100)
       assert.equal(codeModeRequests.length,5)
@@ -2056,6 +2089,42 @@ app.whenReady().then(async () => {
       await until("document.querySelector('[aria-label=Conversation]')?.innerText.includes('Directory is empty.')",'Empty directory has visible verification text')
       assert.deepEqual(errors,[])
       console.log('PASS: Code Mode real Windows UI, chronological reasoning/Dir/Read receipts, serialized provider loop, context accounting and restored tool history')
+      app.exit(0);return
+    }
+    if (process.argv.includes('--editor-wrap-default-only')) {
+      const stored=()=>js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1'))")
+      assert.equal((await stored()).editorWordWrap,true,'Fresh launch wraps by default before any file opens')
+      // Simulate an older auto-persisted Off default. The migration runs once.
+      await js("(()=>{const s=JSON.parse(localStorage.getItem('tidecode.app-settings.v1'));s.editorWordWrap=false;delete s.editorWordWrapPreferenceVersion;localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(s))})()")
+      await win.webContents.reload()
+      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===true",'Old default migrates to On before opening a file')
+      await until("!!Array.from(document.querySelectorAll('button[aria-label=\x22Settings\x22]')).find(el=>el.getClientRects().length)",'Workspace ready after migration')
+      await selectView('Editor View','editor')
+      writeFileSync(path.join(alpha,'wrap-fixture.ts'),'const value = "'+'wrap text '.repeat(180)+'end";')
+      await click('Projects');await pick(alpha)
+      const row='[data-ss-explorer-row="wrap-fixture.ts"]'
+      await until("!!document.querySelector("+JSON.stringify(row)+")",'Wrap fixture visible')
+      assert.equal((await stored()).editorWordWrap,true)
+      await js("document.querySelector("+JSON.stringify(row)+").click()")
+      const rendered='main[data-workspace-editor] [data-code-editor][data-ready=true] .monaco-editor .view-lines > .view-line'
+      await until("document.querySelectorAll("+JSON.stringify(rendered)+").length>1",'First mounted code editor wraps the long logical line')
+      await click('Settings')
+      await clickText('[aria-label="Word wrap"] button','Off')
+      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===false",'Explicit Off saved')
+      await clickText('button','Back to app')
+      await until("document.querySelectorAll("+JSON.stringify(rendered)+").length===1",'Turning Off unwraps the open editor')
+      await win.webContents.reload()
+      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===false",'Explicit Off persists after restart')
+      await until("!!Array.from(document.querySelectorAll('button[aria-label=\x22Settings\x22]')).find(el=>el.getClientRects().length)",'Workspace ready after restart')
+      await until("!!document.querySelector("+JSON.stringify(row)+")",'Project after reload')
+      if(!await js("!!document.querySelector("+JSON.stringify(rendered)+")"))await js("document.querySelector("+JSON.stringify(row)+").click()")
+      await until("document.querySelectorAll("+JSON.stringify(rendered)+").length===1",'Reopened editor initially honors saved Off')
+      await click('Settings')
+      await clickText('[aria-label="Word wrap"] button','On')
+      await clickText('button','Back to app')
+      await until("document.querySelectorAll("+JSON.stringify(rendered)+").length>1",'Turning On wraps again')
+      assert.deepEqual(errors,[])
+      console.log('PASS: default word wrap before first file, legacy migration, and explicit Off persistence')
       app.exit(0);return
     }
     if (process.argv.includes('--chat-launch-only')) {
@@ -2135,7 +2204,7 @@ app.whenReady().then(async () => {
       await js(`(() => { const now=Date.now.bind(Date), later=window.setTimeout.bind(window); let offset=0; Date.now=()=>now()+offset; window.advanceRetentionClock=()=>{offset+=300100}; window.setTimeout=(callback,delay,...args)=>later(callback,delay>=290000&&delay<=300000?80:delay,...args) })()`)
       await selectView('Editor View','editor'); await click('Projects'); await pick(alpha)
       await selectView('Chat View','chat')
-      const headerActionCoordinates = panelLabel => js(`(()=>{const labels=['Terminal',${JSON.stringify(panelLabel)}];return labels.map(label=>{const el=document.querySelector('button[aria-label='+JSON.stringify(label)+']');const box=el.getBoundingClientRect(), glyph=el.querySelector('svg').getBoundingClientRect();return {x:box.x,y:box.y,w:box.width,h:box.height,gx:glyph.x,gy:glyph.y,gw:glyph.width,gh:glyph.height}})})()`)
+      const headerActionCoordinates = panelLabel => js(`(()=>{const labels=[${JSON.stringify(panelLabel)}==='Open side panel'?'Terminal':'Open panels',${JSON.stringify(panelLabel)}];return labels.map(label=>{const el=document.querySelector('button[aria-label='+JSON.stringify(label)+']');const box=el.getBoundingClientRect(), glyph=el.querySelector('svg').getBoundingClientRect();return {x:box.x,y:box.y,w:box.width,h:box.height,gx:glyph.x,gy:glyph.y,gw:glyph.width,gh:glyph.height}})})()`)
       assert.ok(await js(`!document.querySelector('button[aria-label="Open Source Control"]')`),'No separate Source Control shortcut in the Chat header')
       const closedSideActions=await headerActionCoordinates('Open side panel')
 
@@ -2156,7 +2225,8 @@ app.whenReady().then(async () => {
       await until(`!!document.querySelector('[aria-label="Diff panel"] .monaco-diff-editor')`,'Chat diff opens')
       assert.ok(await js(`!document.querySelector('button[aria-label="Open Source Control"]')`),'No separate Source Control shortcut in the open panel header')
       const openSideActions=await headerActionCoordinates('Collapse side panel')
-      const sameHeaderPositions=(before,after)=>before.every((button,index)=>Object.keys(button).every(key=>Math.abs(button[key]-after[index][key])<.06))
+      // A fractional device-pixel header border can differ by 0.1 CSS px; neither icon moves a visible pixel.
+      const sameHeaderPositions=(before,after)=>before.every((button,index)=>Object.keys(button).every(key=>Math.abs(button[key]-after[index][key])<.5))
       assert.ok(sameHeaderPositions(closedSideActions,openSideActions),'Open and closed toolbar controls and glyphs remain at the same coordinates: '+JSON.stringify({closedSideActions,openSideActions}))
       const sideDivider=await dividerGeometry('Resize Chat side panel')
       await dragMouse(sideDivider.x,sideDivider.y,48,0)
@@ -2710,11 +2780,26 @@ app.whenReady().then(async () => {
       await click('Filter threads')
       await click('Projects (All threads)')
       await checkPalette('[data-command-id="add-project"]')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="all"][aria-current="true"]') && !!document.querySelector('[data-command-id="archived"]')`),'Chat project picker includes All projects and Archived')
+      await clickText('[data-command-id]','Archived')
+      await click('Projects (Archived)')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="archived"][aria-current="true"]')`),'Archived filter is visibly current')
+      await clickText('[data-command-id]','All projects')
+      await click('New chat')
+      await checkPalette('[data-command-id="choose-project"]')
+      assert.ok(await js(`!document.querySelector('[data-command-id="new-thread"]')`),'No unassigned new-thread command even without projects')
+      await clickText('[data-command-id]','New thread in...')
+      assert.deepEqual(await projectNames(),[])
+      assert.ok(await js(`!!document.querySelector('[data-command-id="add-project"]')`),'Empty project picker offers folder creation')
       await pick(alpha)
       await closeDialog()
       await click('New chat')
-      await checkPalette('[data-command-id="new-thread"]')
-      await closeDialog()
+      assert.ok(await js(`!document.querySelector('[data-command-id="new-thread"]')`),'No direct new-thread command when a project exists either')
+      await clickText('[data-command-id]','New thread in...')
+      assert.deepEqual(await projectNames(),['Alpha'])
+      assert.ok(await js(`!document.querySelector('[data-command-id="all"],[data-command-id="archived"]')`),'Thread destination list contains real projects only')
+      await clickText('[data-command-id]','Alpha')
+      await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && !document.querySelector('dialog[open]') && !!document.querySelector('textarea[aria-label="Message"]')`,'New thread has its selected project path')
       await selectView('Editor View','editor')
       await click('Explorer')
       const railHover = []
@@ -2730,6 +2815,7 @@ app.whenReady().then(async () => {
       await click('Explorer')
       await click('Projects')
       await checkPalette('[data-command-id="add-project"]')
+      assert.ok(await js(`!document.querySelector('[data-command-id="all"],[data-command-id="archived"]')`),'Editor project picker has no chat-only filters')
       await closeDialog()
       await win.webContents.sendInputEvent({type:'keyDown', keyCode:'P', modifiers:['control','alt']})
       await until(`!!document.querySelector('dialog[open] [aria-label="Search projects"]')`, 'Project search shortcut opens command menu')
@@ -3174,7 +3260,7 @@ app.whenReady().then(async () => {
           console.log('Jump state:',await js(`(()=>{const area=${scroll};return {top:area.scrollTop,client:area.clientHeight,height:area.scrollHeight,follow:area.dataset.chatFollowing,jump:${hasJump}}})()`)); throw error
         }
 
-        await click('New chat'); await clickText('[data-command-id]','New thread')
+        await click('New chat'); await chooseNewThreadProject()
         await until(`!document.querySelector('[aria-label="Assistant"]')`,'New thread not bound to original provider')
         await click('Model'); await js(`[...document.querySelectorAll('[role=option]')].find(option=>option.textContent.includes('Local gateway')).click()`)
         await click('Reasoning effort'); await js(`[...document.querySelectorAll('[role=option]')].find(option=>option.textContent.trim().startsWith('High')).click()`)
@@ -3818,7 +3904,7 @@ app.whenReady().then(async () => {
           const header = document.querySelector('[class*=chatWorkspaceHeader] header').getBoundingClientRect()
           const side = document.querySelector('[aria-label="${panel} panel"]').getBoundingClientRect()
           const layout = document.querySelector('[aria-label="${panel} panel"]').closest('[data-chat-side-open]').getBoundingClientRect()
-          const controls = ['Terminal', 'Collapse side panel'].map(label => document.querySelector('button[aria-label="' + label + '"]').getBoundingClientRect())
+          const controls = ['Open panels', 'Collapse side panel'].map(label => document.querySelector('button[aria-label="' + label + '"]').getBoundingClientRect())
           return Math.abs(header.top - side.top) < 1 && Math.abs(header.right - side.left) < 1 &&
             Math.abs(side.bottom - layout.bottom) < 1 && controls.every(box => box.left >= side.left && box.right <= side.right && box.top >= side.top && box.bottom <= side.top + 40)
         })()`), 'The side panel fills the workspace vertically and controls move into its tab header')
@@ -4647,6 +4733,34 @@ app.whenReady().then(async () => {
       const press=(id,key,opts={})=>js(`(()=>{const e=${row(id)};e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},...${JSON.stringify(opts)},bubbles:true,cancelable:true}))})()`)
       const choose=(id,opts={})=>js(`(()=>{const e=${row(id)};e.focus();e.dispatchEvent(new MouseEvent('click',{...${JSON.stringify(opts)},bubbles:true,cancelable:true}))})()`)
       const selected=()=>js(`[...document.querySelectorAll('[data-explorer-entry][aria-pressed=true]')].map(e=>e.dataset.explorerEntry)`)
+      if(process.argv.includes('--recycle-immediate-only')){
+        await choose('src/multi-a.txt');await choose('src/multi-b.txt',{ctrlKey:true})
+        const before=simulatedRecycles.length
+        await press('src/multi-b.txt','Delete')
+        assert.equal(await js("Boolean(document.querySelector('dialog[open]'))"),false)
+        await until(`!${row('src/multi-a.txt')} && !${row('src/multi-b.txt')}`,'Two recycled files disappear without confirmation')
+        assert.equal(simulatedRecycles.length-before,2)
+        assert.ok(!existsSync(path.join(src,'multi-a.txt'))&&!existsSync(path.join(src,'multi-b.txt')))
+        await wait(150)
+        await js(`(()=>{const e=document.querySelector('[aria-label="Explorer background"]');e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))})()`)
+        await untilDisk(path.join(src,'multi-a.txt'),'A','First undo')
+        await untilDisk(path.join(src,'multi-b.txt'),'B','Second undo')
+        await until(`!!${row('src/multi-a.txt')} && !!${row('src/multi-b.txt')}`,'Undo restores selected files')
+        await wait(150)
+        await choose('src/multi-folder')
+        await until(`!!${row('src/multi-folder/child.txt')}`,'Folder expands')
+        await choose('src/multi-folder/child.txt');await choose('src/multi-folder',{ctrlKey:true})
+        const folderStart=simulatedRecycles.length
+        await press('src/multi-folder','Delete')
+        assert.equal(await js("Boolean(document.querySelector('dialog[open]'))"),false)
+        await until(`!${row('src/multi-folder')}`,'Selected folder disappears without confirmation')
+        assert.equal(simulatedRecycles.length-folderStart,1)
+        assert.ok(!existsSync(path.join(src,'multi-folder')))
+        assert.equal(readFileSync(path.join(simulatedBin,'multi-folder','child.txt'),'utf8'),'C')
+        assert.deepEqual(errors,[])
+        console.log('PASS: immediate guarded batch and folder recycle; no confirmation; grouped Ctrl+Z; descendant deduplication and nested bytes')
+        app.exit(0);return
+      }
       await choose('src/multi-a.txt');await choose('src/multi-b.txt',{ctrlKey:true})
       assert.deepEqual(await selected(),['src/multi-a.txt','src/multi-b.txt'])
       assert.ok(!(await js(`!!document.querySelector('[data-editor-breadcrumb]')?.textContent.includes('multi-b.txt')`)),'Ctrl-click does not open the toggled file')
@@ -4707,14 +4821,14 @@ app.whenReady().then(async () => {
       await choose('src/multi-a.txt');await choose('src/multi-b.txt',{ctrlKey:true})
       assert.deepEqual(await selected(),['src/multi-a.txt','src/multi-b.txt'])
 
-      await press('src/multi-b.txt','Delete');await until("document.querySelector('dialog[open]')?.textContent.includes('Delete selected items?')",'Bulk deletion confirmation')
-      await clickText('dialog[open] button','Cancel');assert.ok(existsSync(path.join(src,'multi-a.txt'))&&existsSync(path.join(src,'multi-b.txt')))
-      await press('src/multi-b.txt','Delete');await clickText('dialog[open] button','Delete')
+      await press('src/multi-b.txt','Delete')
+      assert.equal(await js("Boolean(document.querySelector('dialog[open]'))"),false,'Bulk recycle does not open a confirmation')
       await until('!('+hasExplorerText('multi-a.txt')+') && !('+hasExplorerText('multi-b.txt')+')','Both deleted rows removed')
       assert.ok(!existsSync(path.join(src,'multi-a.txt'))&&!existsSync(path.join(src,'multi-b.txt')))
       await js(`(()=>{const e=document.querySelector('[aria-label="Explorer background"]');e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}))})()`)
       await untilDisk(path.join(src,'multi-a.txt'),'A','First undo');await untilDisk(path.join(src,'multi-b.txt'),'B','Second undo')
       await until(hasExplorerText('multi-b.txt'),'Undo rows restored')
+      await wait(100) // Wait for the undo's renderer path lock to release.
       await choose('src/multi-folder',{ctrlKey:true});await choose('src/multi-a.txt',{ctrlKey:true})
       // Select folder plus file cleanly before move to an unused directory.
       await press('src/multi-a.txt','Escape');await choose('src/multi-folder');await choose('src/multi-a.txt',{ctrlKey:true})
@@ -4723,7 +4837,7 @@ app.whenReady().then(async () => {
       await clickText('dialog[open] button','Move');await untilDisk(path.join(alpha,'multi-destination','multi-a.txt'),'A','File moved');await untilDisk(path.join(alpha,'multi-destination','multi-folder','child.txt'),'C','Folder moved')
       assert.ok(!existsSync(path.join(src,'multi-a.txt'))&&!existsSync(path.join(src,'multi-folder')))
       await until(`!${row('src/multi-folder')} && !${row('src/multi-a.txt')}`,'Moved source rows removed before recreating folder')
-      // Confirm folder deletion with an expanded, selected child. The parent
+      // Immediately recycle a folder with an expanded, selected child. The parent
       // subsumes the child: exactly one native recycle operation is requested.
       mkdirSync(path.join(src,'multi-folder'),{recursive:true});writeFileSync(path.join(src,'multi-folder','child.txt'),'folder deletion')
       await until(`!!${row('src/multi-folder')}`,'Folder recreated')
@@ -4732,7 +4846,8 @@ app.whenReady().then(async () => {
       await choose('src/multi-folder/child.txt');await choose('src/multi-folder',{ctrlKey:true})
       assert.ok(await js(`${row('src/multi-folder')}.getAttribute('aria-expanded')==='true'`),'Ctrl-click does not toggle folder')
       const beforeRecycle=simulatedRecycles.length
-      await press('src/multi-folder','Delete');await until("document.querySelector('dialog[open]')?.textContent.includes('Delete folder?')",'Parent and child normalized to one folder');await clickText('dialog[open] button','Delete')
+      await press('src/multi-folder','Delete')
+      assert.equal(await js("Boolean(document.querySelector('dialog[open]'))"),false,'Folder recycle does not open a confirmation')
       await until(`!${row('src/multi-folder')}`,'Folder deletion updates tree')
       assert.equal(simulatedRecycles.length-beforeRecycle,1);assert.ok(!existsSync(path.join(src,'multi-folder')))
       // Exercise capture/revision guard directly through the real preload.
@@ -4756,7 +4871,7 @@ app.whenReady().then(async () => {
       const undo=await js(`window.tidecodeProjects.undoRecycleEntries(${JSON.stringify(projectId)},${JSON.stringify(undoPaths.value)})`);assert.ok(undo.ok && !undo.value.error)
       assert.equal(readFileSync(path.join(src,'multi-partial.txt'),'utf8'),'success')
       assert.deepEqual(errors,[])
-      console.log('PASS: Ctrl/Shift click, Ctrl+A, Shift arrows, Escape, batch Copy, confirmed Delete, grouped Undo and mixed folder/file Cut on Windows')
+      console.log('PASS: Ctrl/Shift click, Ctrl+A, Shift arrows, Escape, batch Copy, immediate Delete, grouped Undo and mixed folder/file Cut on Windows')
       app.exit(0);return
     }
     if (process.argv.includes('--explorer-undo-only')) {
@@ -5379,7 +5494,10 @@ app.whenReady().then(async () => {
       await js(`(() => { const now=Date.now.bind(Date), later=window.setTimeout.bind(window); let offset=0; Date.now=()=>now()+offset; window.advanceRetentionClock=()=>{offset+=300100}; window.setTimeout=(callback,delay,...args)=>later(callback,delay>=290000&&delay<=300000?80:delay,...args) })()`)
       const photos = path.join(alpha, 'photos')
       mkdirSync(path.join(photos, 'nested'), { recursive: true })
-      writeFileSync(path.join(photos, 'a.png'), imageFixture)
+      // The first image must fit below 100%; a tiny fixture hides the
+      // initial readout regression.
+      const largePhoto = nativeImage.createFromBitmap(Buffer.alloc(1600 * 1200 * 4, 255), { width: 1600, height: 1200 }).toPNG()
+      writeFileSync(path.join(photos, 'a.png'), largePhoto)
       writeFileSync(path.join(photos, 'b.apng'), imageFixture)
       writeFileSync(path.join(photos, 'ignore.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
       writeFileSync(path.join(photos, 'notes.txt'), 'not an image')
@@ -5391,6 +5509,20 @@ app.whenReady().then(async () => {
       await until(hasExplorerText('photos'), 'Project lists the photo folder')
       await clickText('[aria-label="Project files"] button', 'photos')
       await until(hasExplorerText('a.png'), 'Photos are visible in Explorer')
+      const zoomReadout = '[aria-label="Image preview"] [data-diagram-zoom]'
+      await js(`(() => {
+        window.initialImageZoomFrames = []
+        let active = true
+        window.stopInitialImageZoom = () => { active = false }
+        function sample() {
+          if (!active) return
+          const readout = document.querySelector('${zoomReadout}')
+          if (readout) window.initialImageZoomFrames.push(readout.textContent)
+          requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })()`)
+      let pendingZoomWidth
       let releaseImage
       holdImage = new Promise(resolve => { releaseImage = resolve })
       try {
@@ -5398,6 +5530,8 @@ app.whenReady().then(async () => {
         await until(`Boolean(document.querySelector('[aria-label="Image preview"] [aria-busy="true"]'))`, 'Image is still loading')
         assert.ok(await js(`!document.querySelector('[aria-label="Image preview"]').textContent.includes('Loading image') &&
           !document.querySelector('[aria-label="Image preview"] img')`), 'Pending raster preview stays quiet')
+        assert.equal(await js(`document.querySelector('${zoomReadout}').textContent`), '', 'Pending image zoom is blank until measured')
+        pendingZoomWidth = await js(`document.querySelector('${zoomReadout}').getBoundingClientRect().width`)
       } finally {
         holdImage = undefined
         releaseImage()
@@ -5407,6 +5541,13 @@ app.whenReady().then(async () => {
       await until(checkImage('a.png'), 'Raster opens in its existing preview tab')
       const imageWidth = () => js(`parseFloat(document.querySelector('[aria-label="Image preview"] img').style.width)`)
       const fitWidth = await imageWidth()
+      await until(`document.querySelector('${zoomReadout}').textContent === Math.round(parseFloat(document.querySelector('[aria-label="Image preview"] img').style.width) / 1600 * 100) + '%'`, 'Readout matches the fitted image')
+      assert.equal(await js(`document.querySelector('${zoomReadout}').getBoundingClientRect().width`), pendingZoomWidth, 'Zoom readout stays the same width')
+      assert.ok(fitWidth < 1600, 'Large image fits below 100%')
+      await wait(80)
+      const initialImageZoomFrames = await js('window.stopInitialImageZoom(); window.initialImageZoomFrames')
+      assert.ok(initialImageZoomFrames.some(value => /%$/.test(value)), 'Painted frame samples include the real percentage')
+      assert.ok(!initialImageZoomFrames.includes('100%'), 'Large image never paints a false 100% zoom')
       await click('Zoom in')
       await until(`parseFloat(document.querySelector('[aria-label="Image preview"] img').style.width) > ${fitWidth}`, 'Raster reuses zoom controls')
       const viewport = '[aria-label="image canvas; scroll to pan"]'
@@ -5486,7 +5627,7 @@ app.whenReady().then(async () => {
           Math.abs((a.top + a.bottom) - (b.top + b.bottom)) <= 1
       })()`)
       await click('New chat')
-      await clickText('[data-command-id]', 'New thread')
+      await chooseNewThreadProject()
       await type('Message', 'Diagram preview corners')
       await click('Send message')
       const expand = 'button[aria-label="Expand diagram"]'
@@ -5645,7 +5786,7 @@ app.whenReady().then(async () => {
     }
     if (process.argv.includes('--code-wrap-only')) {
       await click('New chat')
-      await clickText('[data-command-id]', 'New thread')
+      await chooseNewThreadProject()
       await type('Message', 'Code wrap test')
       await click('Send message')
       const block = 'document.querySelector(\'[aria-label="Assistant"] [data-code-block]\')'
@@ -5679,7 +5820,7 @@ app.whenReady().then(async () => {
     }
     if (process.argv.includes('--rename-title-only')) {
       await click('New chat')
-      await clickText('[data-command-id]', 'New thread')
+      await chooseNewThreadProject()
       await type('Message', 'Rename baseline test')
       await click('Send message')
       await until("document.querySelector('button[aria-label=\"Rename thread\"]')?.textContent.includes('Rename baseline test')", 'Conversation title appears')
@@ -6104,6 +6245,7 @@ app.whenReady().then(async () => {
       await click('Stage -literal.txt')
       await until("Boolean(document.querySelector('button[aria-label=\"Unstage -literal.txt\"]'))", 'Stage updates the real index')
       assert.equal(git(repo, 'show', ':-literal.txt'), 'untracked change')
+      assert.ok(await js(`!document.querySelector('section[aria-label="Source Control"] [role=status]')`),'Successful stage is silent')
       await click('Unstage -literal.txt')
       await until("Boolean(document.querySelector('button[aria-label=\"Stage -literal.txt\"]'))", 'Unstage keeps the working file')
       assert.equal(readFileSync(path.join(repo, '-literal.txt'), 'utf8'), 'untracked change\n')
@@ -6646,9 +6788,11 @@ app.whenReady().then(async () => {
     assert.ok(!existsSync(catalog), 'Opening or canceling the picker must not create configuration')
     await closeDialog()
     await click('New chat')
-    assert.deepEqual(await js(`document.querySelector('[data-command-id="new-thread"] [data-command-label]').textContent`), 'New thread')
-    assert.ok(!await js(`document.querySelector('[data-command-id="choose-project"]')`))
-    await clickText('[data-command-id]', 'New thread')
+    assert.ok(!await js(`document.querySelector('[data-command-id="new-thread"]')`))
+    assert.ok(await js(`document.querySelector('[data-command-id="choose-project"]')`))
+    await closeDialog()
+    // The existing first-run composer remains available; the launcher itself
+    // must never create a new unassigned thread.
     await type('Message', 'Unassigned thread')
     await click('Send message')
     await waitForThread('Unassigned thread')
@@ -8133,7 +8277,7 @@ app.whenReady().then(async () => {
     assert.equal(await currentProject(), undefined)
     await closeDialog()
     await click('New chat')
-    assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`))
+    assert.ok(!await js(`document.querySelector('[data-command-id="new-thread"]')`))
     assert.ok(!await js(`document.querySelector('[data-command-id="history"]')`))
     assert.equal(await js(`document.querySelector('[data-command-id="choose-project"] [data-command-label]').textContent`), 'New thread in...')
     assert.ok(await js(`!!document.querySelector('[data-command-id="add-project"]')`))

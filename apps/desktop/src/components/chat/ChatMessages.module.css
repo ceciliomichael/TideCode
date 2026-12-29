@@ -1,6 +1,6 @@
 .viewport { --chat-message-font-size: var(--editor-chat-font-size, 14px); position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .jump.jump { position: absolute; z-index: 2; inset-block-end: 10px; inset-inline-start: 50%; translate: -50% 0; }
-.streamed { margin: 0; line-height: 1.6; white-space: pre-wrap; }
+.streamed { margin: 0; line-height: 1.5; white-space: pre-wrap; }
 .responseBody { min-width: 0; }
 .streamed[data-streaming="true"]::after { content: ""; display: inline-block; width: 2px; height: .9em; margin-inline-start: 2px; background: var(--ss-accent); }
 .scrollArea {
@@ -14,11 +14,11 @@
 
 .empty,
 .messages {
-  width: min(calc(var(--chat-width) * 0.98), calc((100cqw - 32px) * 0.98));
   margin-inline: auto;
 }
 
 .empty {
+  width: min(calc(var(--chat-width) * 0.98), calc((100cqw - 32px) * 0.98));
   display: flex;
   min-height: 100%;
   flex-direction: column;
@@ -117,6 +117,7 @@
 }
 
 .messages {
+  width: min(calc(var(--chat-width) * 0.98 - 12px), calc((100cqw - 32px) * 0.98 - 12px));
   --ss-md-font-size: var(--chat-message-font-size);
   font-size: var(--chat-message-font-size);
   line-height: 1.5;
@@ -124,11 +125,11 @@
   flex-direction: column;
   /* The space before activity uses the same gap as its following blocks. */
   --chat-block-gap: 6px;
-  --chat-assistant-width-inset: 32px;
-  --chat-assistant-content-inset: 8px;
+  --chat-assistant-width-inset: 12px;
+  --chat-assistant-content-inset: 3px;
   --chat-bubble-gap: calc(var(--chat-block-gap) + 5px);
   gap: var(--chat-block-gap);
-  padding: 28px 4px;
+  padding: 14px 2px;
 }
 
 .userMessage {
@@ -210,16 +211,6 @@
   white-space: nowrap;
 }
 
-[data-editor-chat="true"] .messages {
-  width: min(calc(var(--chat-width) * 0.98 - 12px), calc((100cqw - 32px) * 0.98 - 12px));
-  --ss-md-font-size: var(--chat-message-font-size);
-  padding: 14px 2px;
-  font-size: var(--chat-message-font-size);
-  line-height: 1.5;
-}
-
-[data-editor-chat="true"] .messages { --chat-assistant-width-inset: 12px; --chat-assistant-content-inset: 3px; }
-[data-editor-chat="true"] .streamed { line-height: 1.5; }
 .jump.jump {
   --ss-control-height-sm: 28px;
   font-size: var(--chat-message-font-size);
@@ -240,7 +231,8 @@
 :is(.assistantMessage, .userMessage):has(> .responseActions) { padding-block-end: calc(24px + var(--chat-block-gap)); }
 .responseActions { position: absolute; inset-block-end: 0; inset-inline: calc(var(--chat-message-inset) - 4px); display: flex; justify-content: flex-end; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
 .responseTime { font-size: 12px; line-height: 16px; color: var(--ss-muted); white-space: nowrap; font-variant-numeric: tabular-nums; margin-inline-end: 4px; }
-:is(.assistantMessage, .userMessage):is(:hover, :has(.messageAction:focus-visible)) .responseActions { opacity: 1; pointer-events: auto; }
+:is(.assistantMessage, .userMessage):is(:hover, :has(.messageAction:focus-visible)) > .responseActions,
+.userMessage:hover + .assistantMessage > .responseActions { opacity: 1; pointer-events: auto; }
 .messageAction.messageAction {
   --ss-control-height-sm: 24px;
   --ss-icon-size-sm: 16px;

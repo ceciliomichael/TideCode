@@ -74,15 +74,14 @@ export function NewChatDialog({
   }
 
   const items: CommandItem[] = [
-    {
+    ...(editorView ? [{
       id: 'new-thread',
-      label: !editorView && target ? 'New thread in ' + target.name : 'New thread',
-      labelContent: !editorView && target ? <>New thread in <strong>{target.name}</strong></> : undefined,
+      label: 'New thread',
       icon: <SquarePen />,
       group: 'Actions',
       onSelect: () => onNewChat(target?.id ?? UNASSIGNED_PROJECT),
-    },
-    ...(!editorView && projects.length ? [{
+    }] : []),
+    ...(!editorView ? [{
       id: 'choose-project',
       label: 'New thread in...',
       trailingContent: <ChevronRight size={18} strokeWidth={2} />,
@@ -107,6 +106,9 @@ export function NewChatDialog({
     trailingContent: projectLocationHint(project, projects),
     onSelect: () => onNewChat(project.id),
   }))
+  if (choosingProject) {
+    projectItems.push({ id: 'add-project', label: 'Add project', icon: <FolderPlus />, group: projects.length ? 'Actions' : 'No projects yet', onSelect: onAddProject })
+  }
 
   const historyItems: CommandItem[] = []
   if (showingHistory) {

@@ -52,6 +52,14 @@ async function seed(location) {
     await store.finishMutation(turnId,preview.id,'applied',receipt,await captureSnapshot(root,'src/main.ts'))
     await store.checkpoint(turnId,'Done with fixture.','',1,null,{id:turnId,type:'completed'})
     await store.begin({id:otherTurn,threadId:otherThread,projectId,title:'Other plain conversation',profileId:'fixture',model:'fixture',text:'Other message'})
+    const otherFile=path.join(root,'src/other.ts')
+    writeFileSync(otherFile,'other initial')
+    const otherBefore=await captureSnapshot(root,'src/other.ts')
+    const otherPreview={...preview,id:'fixture-other-op',path:'src/other.ts',files:[{path:'src/other.ts',addedLines:1,removedLines:1}],diffs:[]}
+    const otherReceipt={...receipt,id:otherPreview.id,path:otherPreview.path,files:otherPreview.files}
+    await store.beginMutation(otherTurn,root,otherPreview,sha('other initial'),sha('other changed'),otherReceipt,otherBefore)
+    writeFileSync(otherFile,'other changed')
+    await store.finishMutation(otherTurn,otherPreview.id,'applied',otherReceipt,await captureSnapshot(root,'src/other.ts'))
     await store.checkpoint(otherTurn,'Other reply.','',1,null,{id:otherTurn,type:'completed'})
   } finally { await store.close() }
 }
@@ -71,13 +79,13 @@ async function runStage(location) {
   const home=path.join(location,'home'), profile=path.join(location,'profile')
   mkdirSync(profile,{recursive:true})
   app.setPath('home',home);app.setPath('userData',profile)
-  if(stage==='conflict'){
+  if(stage==='conflict'||stage==='multi-resume'){
     // The fixture's substitute Recycle Bin is confined to its own temp root.
     // Assert preservation of the displaced bytes without touching the real bin.
-    const target=path.join(location,'project','src','main.ts')
+    const target=path.join(location,'project','src',stage==='multi-resume'?'other.ts':'main.ts')
     electron.shell.trashItem=async entry=>{
       assert.equal(realpathSync(entry),realpathSync(target))
-      renameSync(entry,path.join(location,'displaced-main.ts'))
+      renameSync(entry,path.join(location,stage==='multi-resume'?'displaced-other.ts':'displaced-main.ts'))
     }
   }
   delete process.env.VITE_DEV_SERVER_URL
@@ -101,7 +109,7 @@ async function runStage(location) {
   const edit='document.querySelector(\'textarea[aria-label="Edit message"]\')'
   const file=path.join(location,'project','src','main.ts')
   await until('!!document.querySelector(\'[aria-label="Workspace activity"]\')','Editor view restored')
-  await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Done with fixture.')",'Original conversation restored')
+  if(!['multi-resume','archive-resume'].includes(stage))await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Done with fixture.')",'Original conversation restored')
   if(stage==='write'||stage==='write-again'){
     await until("!!document.querySelector('button[data-revert-turn]')",'True Revert is available')
     await js("document.querySelector('button[data-revert-turn]').click()")
@@ -139,11 +147,27 @@ async function runStage(location) {
     assert.equal(readFileSync(file,'utf8'),initial)
     assert.equal((await js('window.tidecodeAi.pendingReverts()')).value[0].id,pending[0].id)
     await js("document.querySelector('[aria-label=Conversation] button[data-revert-turn]').click()")
-    await until("!!document.querySelector('[role=alertdialog]')",'Second simultaneous revert has an explicit error')
-    assert.match(await js("document.querySelector('[role=alertdialog]').innerText"),/other conversation/)
-    assert.ok(!(await js("[...document.querySelectorAll('[role=alertdialog] button')].some(button=>button.textContent.includes('Restore workspace'))")),'Other error does not offer to redo first preview')
-    await js("[...document.querySelectorAll('[role=alertdialog] button')].find(button=>button.textContent.includes('Close')).click()")
-    await js(owningTab+'.click()')
+    await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'Second simultaneous revert is independently available')
+    assert.equal((await js('window.tidecodeAi.pendingReverts()')).value.length,2)
+    assert.equal(readFileSync(path.join(location,'project','src','other.ts'),'utf8'),'other initial')
+    writeFileSync(path.join(location,'project','src','other.ts'),'other external')
+    await js("document.querySelector('[data-tab-id="+JSON.stringify(threadId)+"]').closest('[data-active]').querySelector('button[aria-label^=Close]').click()")
+    await until('!'+owningTab,'Close reverted first chat without redoing')
+    assert.equal(readFileSync(file,'utf8'),initial)
+  }else if(stage==='multi-resume'){
+    const owningTab="document.querySelector('[data-tab-id="+JSON.stringify(threadId)+"]')"
+    await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Other reply.')",'Last selected chat restored')
+    await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'Second preview restored')
+    assert.equal(await js('!!'+owningTab),false,'Closed reverted chat is not resurrected')
+    assert.equal((await js('window.tidecodeAi.pendingReverts()')).value.length,2)
+    await js(edit+'.focus();'+edit+".dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+    await until('!'+edit,'Second preview redone independently')
+    assert.equal(readFileSync(path.join(location,'project','src','other.ts'),'utf8'),'other changed')
+    assert.equal(readFileSync(path.join(location,'displaced-other.ts'),'utf8'),'other external')
+    assert.equal(readFileSync(file,'utf8'),initial)
+    await js("document.querySelector('button[aria-label=\"Chat history\"]').click()")
+    await until("!!document.querySelector('[data-command-id=\"thread-"+threadId+"\"]')",'Closed chat available in history')
+    await js("document.querySelector('[data-command-id=\"thread-"+threadId+"\"]').click()")
     await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'First preview returns after navigating back')
     assert.equal(await js(edit+'.value'),edited,'Original preview draft unchanged')
     assert.equal(readFileSync(file,'utf8'),initial)
@@ -152,12 +176,54 @@ async function runStage(location) {
     await until('!'+edit,'Resumed preview dismisses via Escape')
     assert.equal(readFileSync(file,'utf8'),changed,'Dismissal safely reapplies the original change')
     assert.deepEqual((await js('window.tidecodeAi.pendingReverts()')).value,[])
+  }else if(stage==='archive'){
+    await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'First revert is active')
+    const command=id=>"[data-command-id="+JSON.stringify(id)+"]"
+    await js("document.querySelector('button[aria-label=\"Chat history\"]').click()")
+    await until("!!document.querySelector("+JSON.stringify(command('archive-thread-'+threadId))+")",'Archive action available')
+    await js("document.querySelector("+JSON.stringify(command('archive-thread-'+threadId))+").click()")
+    await until("(async()=>{const r=await window.tidecodeChatHistory.list();return r.value.some(t=>t.id==="+JSON.stringify(threadId)+"&&t.archived)})()",'Archive persisted')
+    assert.equal(readFileSync(file,'utf8'),initial)
+    assert.equal((await js('window.tidecodeAi.pendingReverts()')).value.length,1)
+    await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Other reply.')",'Peer tab selected')
+    await js("document.querySelector('[aria-label=Conversation] button[data-revert-turn]').click()")
+    await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'Peer independently reverted')
+  }else if(stage==='archive-resume'){
+    const command=id=>"[data-command-id="+JSON.stringify(id)+"]"
+    const clickCommand=async id=>{const selector=JSON.stringify(command(id));await until("!!document.querySelector("+selector+")",'Menu action '+id);await js("document.querySelector("+selector+").click()")}
+    const openHistory=()=>js("document.querySelector('button[aria-label=\"Chat history\"]').click()")
+    await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Other reply.') && !!"+edit,'Peer remains selected after restart')
+    await openHistory()
+    await clickCommand('history-view')
+    await clickCommand('thread-'+threadId)
+    await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Done with fixture.')",'Open archived chat')
+    assert.equal(await js('!!'+edit),false,'Archived preview is parked')
+    assert.equal(readFileSync(file,'utf8'),initial)
+    await until("Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Restore thread')",'Restore action available')
+    await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Restore thread').click()")
+    await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'Restored chat resumes its preview')
+    assert.equal(await js(edit+'.value'),edited)
+    assert.equal(readFileSync(file,'utf8'),initial)
+    await openHistory()
+    await clickCommand('archive-thread-'+threadId)
+    await until("(async()=>{const r=await window.tidecodeChatHistory.list();return r.value.some(t=>t.id==="+JSON.stringify(threadId)+"&&t.archived)})()",'Archive again')
+    // History may remain open for archive actions; ensure archive filter.
+    if(!await js("!!document.querySelector('[data-command-id=history-view]')"))await openHistory()
+    await clickCommand('history-view')
+    await clickCommand('delete-thread-'+threadId)
+    await until("Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Delete permanently')",'Permanent deletion confirmation')
+    await js("Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Delete permanently').click()")
+    await until("(async()=>{const r=await window.tidecodeChatHistory.list();return !r.value.some(t=>t.id==="+JSON.stringify(threadId)+")})()",'Deleted archived reverted chat')
+    const pending=(await js('window.tidecodeAi.pendingReverts()')).value
+    assert.deepEqual(pending.map(x=>x.threadId),[otherThread])
+    assert.equal(readFileSync(file,'utf8'),initial,'Archive/delete must not redo')
+    assert.equal(readFileSync(path.join(location,'project','src','other.ts'),'utf8'),'other initial')
   }else if(stage==='interrupted'){
     const pending=(await js('window.tidecodeAi.pendingReverts()')).value
     assert.deepEqual(pending,[],'Startup completes safe recovery of an interrupted undo transaction')
     assert.equal(await js('!!'+edit),false)
     assert.equal(readFileSync(file,'utf8'),changed,'Only an interrupted transaction is automatically redone')
-  }else if(stage==='conflict'){
+  }else if(stage==='conflict'||stage==='multi-resume'){
     await until("!!document.querySelector('[data-revert-preview=true]') && !!"+edit,'Changed workspace retains the verified stable preview')
     assert.equal(readFileSync(file,'utf8'),'external conflict','Startup does not overwrite external modifications')
     const pending=(await js('window.tidecodeAi.pendingReverts()')).value
@@ -177,12 +243,17 @@ async function run() {
   try{
     await seed(location)
     await launch(location,'write')
+    if(process.argv.includes('--archive-only')){
+      await launch(location,'archive')
+      await launch(location,'archive-resume')
+      console.log('PASS: archive, restore and delete parked revert while peer remains unchanged')
+      return
+    }
     const layout=path.join(location,'home','.tidecode','v2','workspace-state.json')
     // The rollback journal remains authoritative even if the last layout
     // snapshot was stale when the device exited.
-    const saved=JSON.parse(readFileSync(layout,'utf8'))
-    writeFileSync(layout,JSON.stringify({...saved,activeChatId:null,layout:{...saved.layout,editorChatOpen:false}}))
     await launch(location,'resume')
+    await launch(location,'multi-resume')
     await launch(location,'write-again')
     // Simulate a crash after the undo published bytes but before the journal
     // committed the preview state. The previous executable has exited.

@@ -182,20 +182,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     projectId === ALL_PROJECTS || projectId === ARCHIVED_PROJECT ? UNASSIGNED_PROJECT : projectId
   )
 
-  const [projectExample, setProjectExample] = useState<{projectId: string; draftId: string; example: CodeModeExample}>()
-  // Preview the exact possible new-thread variant, without interpreting file
-  // content. The main process rechecks root filenames at the actual start.
-  const hasActiveThread = Boolean(active)
-  const previewDraftId = activeId ?? blankId
-  useEffect(() => {
-    if (!history?.projectExample || hasActiveThread || currentProjectId === UNASSIGNED_PROJECT) return
-    let live = true
-    void history.projectExample(currentProjectId).then(result => {
-      if (live) setProjectExample({projectId: currentProjectId, draftId:previewDraftId, example: result.ok ? result.value : codeModeExample})
-    }).catch(() => { if (live) setProjectExample({projectId:currentProjectId,draftId:previewDraftId,example:codeModeExample}) })
-    return () => { live = false }
-  }, [history, hasActiveThread, currentProjectId, previewDraftId])
-  const activeExample = active?.codeModeExample ?? (!active && projectExample?.projectId === currentProjectId && projectExample.draftId === previewDraftId ? projectExample.example : codeModeExample)
+  const activeExample = codeModeExample
   const deck = editorTabs.decks[currentProjectId]
   const editorDraft = activeId ? editorTabs.draftFor(activeId) : { ...blankComposer, title: '' }
   const draftKey = editorView ? activeId ?? blankId : 'chat:' + (activeId ?? blankId)

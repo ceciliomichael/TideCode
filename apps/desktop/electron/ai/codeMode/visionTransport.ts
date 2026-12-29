@@ -1,6 +1,8 @@
 import type { FilePart, ModelMessage, ToolResultPart, UserContent } from 'ai'
+import { codeModeToolName } from '../../../src/shared/codeModePrompt.ts'
 import type { ReadImageMetadata } from '../../../src/shared/ai.ts'
 import { ImageRead, maxImageBytes } from './imageRead.ts'
+import { formatToolResultMarkdown } from './resultMarkdown.ts'
 
 export type ReadImageReference = Omit<ReadImageMetadata,'kind'> & {id:string}
 export interface CodeModeImageStorage {
@@ -50,18 +52,28 @@ export async function materializeReadImages(messages:readonly ModelMessage[],cus
   const rendered:ModelMessage[]=[]
   for(const message of messages) {
     signal.throwIfAborted()
+    // Old stored calls are history, not newly executable tools. Normalize the
+    // matching protocol names only on outbound copies, leaving the trace intact.
+    if(message.role==='assistant'&&Array.isArray(message.content)){
+      const content=message.content.map(part=>part.type==='tool-call'&&part.toolName==='run_tools'
+        ? {...part,toolName:codeModeToolName}:part)
+      rendered.push({...message,content});continue
+    }
     if(message.role!=='tool') {rendered.push(message);continue}
     const content:typeof message.content=[]
     const images:UserContent=[]
     const compatibleParts:FilePart[]=[]
-    for(const part of message.content) {
-      if(part.type!=='tool-result'){content.push(part);continue}
+    for(const original of message.content) {
+      if(original.type!=='tool-result'){content.push(original);continue}
+      const part=original.toolName==='run_tools'?{...original,toolName:codeModeToolName}:original
       const refs=references(part)
-      if(!refs.length){content.push(part);continue}
+      const output=(part.toolName===codeModeToolName||part.toolName==='list'||part.toolName==='describe')&&part.output.type==='text'
+        ? {...part.output,value:formatToolResultMarkdown(part.output.value)} : part.output
+      if(!refs.length){content.push(output===part.output?part:{...part,output});continue}
       if(!storage||part.output.type!=='text')throw unavailable()
       const providerOptions={...part.providerOptions}
       delete providerOptions.tidecode
-      const result={...part,providerOptions}
+      const result={...part,providerOptions,output}
       const imageParts:FilePart[]=[]
       for(const ref of refs) {
         if(++imageCount>maxRequestImages||(bytesTotal+=ref.byteLength)>maxRequestImageBytes)
@@ -84,8 +96,8 @@ export async function materializeReadImages(messages:readonly ModelMessage[],cus
       }
       if(custom)content.push(result)
       else {
-        const output:ToolResultPart['output']={type:'content',value:[{type:'text',text:part.output.value},...imageParts.map(file=>({type:'file' as const,mediaType:file.mediaType,data:{type:'data' as const,data:(file.data as {type:'data';data:Buffer}).data},filename:file.filename}))]}
-        content.push({...result,output})
+        const imageOutput:ToolResultPart['output']={type:'content',value:[{type:'text',text:output.type==='text'?output.value:part.output.value},...imageParts.map(file=>({type:'file' as const,mediaType:file.mediaType,data:{type:'data' as const,data:(file.data as {type:'data';data:Buffer}).data},filename:file.filename}))]}
+        content.push({...result,output:imageOutput})
       }
     }
     rendered.push({...message,content})

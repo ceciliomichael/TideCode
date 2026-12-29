@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { WorkspaceAccessError } from './projectFilesystem'
@@ -20,10 +20,11 @@ type GitOptions = { maxBuffer?: number; timeout?: number; allowFailure?: boolean
 export function gitRunner(executable: string, root: string) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
   Object.assign(env, { LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' })
-  const run = (args: readonly string[], options: GitOptions = {}) => new Promise<{ text: string; ok: boolean }>((resolve, reject) => {
-    execFile(executable, ['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
+  const commandArgs=(args:readonly string[],readOnly=false)=>['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
       '-c', 'protocol.ext.allow=never', '-c', 'color.ui=false',
-      ...(options.readOnly ? ['-c', 'core.hooksPath=' + hookPath] : []), ...args], {
+      ...(readOnly ? ['-c', 'core.hooksPath=' + hookPath] : []), ...args]
+  const run = (args: readonly string[], options: GitOptions = {}) => new Promise<{ text: string; ok: boolean }>((resolve, reject) => {
+    execFile(executable, commandArgs(args,options.readOnly), {
       cwd: root, env, windowsHide: true, encoding: 'utf8',
       maxBuffer: options.maxBuffer ?? outputLimit, timeout: options.timeout ?? 12_000,
     }, (error, stdout, stderr) => {
@@ -36,5 +37,29 @@ export function gitRunner(executable: string, root: string) {
       reject(new WorkspaceAccessError(message))
     })
   })
-  return run
+  // Stream only explicitly read-only commands without retaining stdout. Caller
+  // bounds its own evidence; cancellation and a watchdog still terminate Git.
+  const stream=(args:readonly string[],receive:(chunk:string)=>void,signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
+    signal.throwIfAborted()
+    const child=spawn(executable,commandArgs(args,true),{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']})
+    let done=false,stderr=''
+    const finish=(error?:unknown)=>{
+      if(done)return
+      done=true
+      clearTimeout(timer);signal.removeEventListener('abort',abort)
+      if(error){child.kill();reject(error)}
+      else resolve()
+    }
+    const abort=()=>finish(signal.reason??new Error('Git operation cancelled.'))
+    const timer=setTimeout(()=>finish(new WorkspaceAccessError('Git did not finish in time.')),120_000)
+    signal.addEventListener('abort',abort,{once:true})
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data',(chunk:string)=>{if(!done)try{receive(chunk)}catch(error){finish(error)}})
+    child.stderr.on('data',(chunk:string)=>{if(stderr.length<1024)stderr+=chunk.slice(0,1024-stderr.length)})
+    child.once('error',error=>finish(error))
+    child.once('close',code=>finish(code===0?undefined:new WorkspaceAccessError(stderr.trim().split(/\r?\n/)[0]?.slice(0,400).replace(/https?:\/\/[^\s]+/g,'[remote URL]')||'Git could not complete the operation.')))
+    if(signal.aborted)abort()
+  })
+  return Object.assign(run,{stream})
 }

@@ -151,10 +151,10 @@ export function Diagram({
   );
   const [sourceView, setSourceView] = useState(false);
   const [zoom, setZoom] = useState<ZoomMode>("auto");
-  const [resolvedZoom, setResolvedZoom] = useState(1);
+  const [resolvedZoom, setResolvedZoom] = useState<number>();
   const [resetKey, setResetKey] = useState(0);
   const [expandedZoom, setExpandedZoom] = useState<ZoomMode>("fit");
-  const [expandedResolvedZoom, setExpandedResolvedZoom] = useState(1);
+  const [expandedResolvedZoom, setExpandedResolvedZoom] = useState<number>();
   const [expandedResetKey, setExpandedResetKey] = useState(0);
   const [saveRequest, setSaveRequest] = useState<{
     expanded: boolean;
@@ -245,7 +245,7 @@ export function Diagram({
   function selectExpandedDiagram(id: string) {
     setSelectedDiagramId(id);
     setExpandedZoom("fit");
-    setExpandedResolvedZoom(1);
+    setExpandedResolvedZoom(undefined);
     setExpandedResetKey((value) => value + 1);
   }
   function navigateGallery(direction: -1 | 1) {

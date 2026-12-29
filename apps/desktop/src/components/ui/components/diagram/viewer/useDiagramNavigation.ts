@@ -62,9 +62,11 @@ export function useDiagramNavigation({
   } | null>(null);
   const pendingZoom = useRef<{ scale: number; center: Point } | null>(null);
   const scale = resolveZoom(zoom, natural, size, gantt);
-  useEffect(() => {
-    if (active) onResolvedZoom(scale);
-  }, [active, scale, onResolvedZoom]);
+  // The geometry fallback of 1 is only for rendering before measurement.
+  // Publish the real scale before paint, never an unmeasured 100% readout.
+  useLayoutEffect(() => {
+    if (active && size.width && size.height) onResolvedZoom(scale);
+  }, [active, size, scale, resetKey, onResolvedZoom]);
 
   useLayoutEffect(() => {
     const element = viewport.current;

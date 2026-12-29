@@ -24,7 +24,7 @@ export const aiModelKey = (model: Pick<AiModel,'id'|'profileId'|'providerKind'>)
 export interface AiProfile { id: string; label: string; email?: string; connected: boolean; planEnabled: boolean }
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
-export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample }
+export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample; codeModePreflight?: import('ai').ModelMessage[] }
 export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number }
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
@@ -34,7 +34,7 @@ export interface MutationPreview {
 }
 export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; targets?: {projectId:string;paths:string[]}[]; folder: boolean; batch?: boolean }
 export interface ReadImageMetadata { kind:'image'; path:string; mediaType:string; width:number; height:number; byteLength:number }
-export interface DiscoveryReceiptEntry { name: string; parameters?: Record<string, string | undefined>; description?: string }
+export interface DiscoveryReceiptEntry { name: string; category?: string; parameters?: Record<string, string | undefined>; description?: string; result?: string; example?: import('./codeModePrompt').CodeModeInput }
 export interface TerminalToolResult { id:string; status:'starting'|'running'|'exited'|'stopped'|'failed'; exitCode:number|null; shell:string; cwd:string; output:{stream:'stdout'|'stderr';text:string}[]; nextCursor:string; hasMore:boolean; truncated:boolean }
 export interface TerminalLiveStatus { status: TerminalToolResult['status'] | 'unavailable'; exitCode: number | null }
 export interface TerminalStatusEvent extends TerminalLiveStatus { threadId: string; id: string }

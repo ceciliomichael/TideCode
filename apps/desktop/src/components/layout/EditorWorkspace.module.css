@@ -41,6 +41,7 @@
 }
 .chatLayout[data-chat-side-open="true"] { grid-template-columns: minmax(0, 1fr) 0px clamp(min(260px, 50%), var(--chat-side-preview-width, var(--chat-side-width, min(37%, 340px))), 50%); }
 .chatDiffTabs {
+  --editor-chrome-surface: var(--ss-panel-2);
   --ss-icon-button-radius: 10px;
   min-width: 0; flex: none; background: var(--ss-panel-2);
   box-sizing: border-box; padding-inline-end: 8px;
@@ -66,7 +67,7 @@
 .terminalSlot[hidden] { display: none; }
 .chatLayout > .terminalSlot { grid-column: 1; grid-row: 3; }
 .chatLayout[data-terminal-maximized="true"] > .terminalSlot { grid-row: 2 / -1; }
-.editorLayout {
+.editorLayout, .chatLayout {
   --workspace-git-modified: #8a5a05;
   --workspace-git-untracked: #24783f;
   --workspace-panel-header-height: 40px;
@@ -76,6 +77,8 @@
   --workspace-file-row-height: 32px;
   --workspace-file-line-height: 20px;
   --workspace-file-font: var(--ss-weight-regular) 14px / var(--workspace-file-line-height) var(--ss-font);
+}
+.editorLayout {
   border-top: 1px solid var(--ss-line);
   display: grid;
   grid-template-columns: 48px clamp(180px, var(--editor-sidebar-preview-width, var(--editor-sidebar-width)), 32vw) 0px minmax(0, 1fr) clamp(280px, var(--editor-chat-preview-width, var(--editor-chat-width)), 50%);
@@ -83,7 +86,7 @@
   flex: 1; min-width: 0; min-height: 0; overflow: hidden;
   background: var(--ss-panel);
 }
-:global([data-theme="dark"]) .editorLayout {
+:global([data-theme="dark"]) :is(.editorLayout, .chatLayout) {
   --editor-chrome-surface: var(--ss-panel);
   --workspace-git-modified: #e8c56a;
   --workspace-git-untracked: #8bd6a1;
@@ -161,7 +164,7 @@
 }
 /* Native focus-visible can turn on after incidental keys while focus hasn't moved. */
 :global([data-ss-input="pointer"]) .explorerTree .explorerRow:focus-visible,
-:global([data-ss-input="pointer"]) .navigation > [data-explorer-menu-open]:focus-visible {
+:global([data-ss-input="pointer"]) :is(.navigation, .chatNavigation) > [data-explorer-menu-open]:focus-visible {
   outline: none;
 }
 .explorerRow > [aria-hidden="true"] {
@@ -360,3 +363,21 @@
 @media (max-width: 520px) {
   .editorLayout[data-navigation-open="true"] { grid-template-columns: 48px minmax(0, 1fr) 0px  minmax(0, 1fr) 0px; }
 }
+
+.chatNavigation, .chatFileContent { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.chatNavigation[hidden] { display: none; }
+.chatFileContent { background: var(--ss-panel); }
+.chatPanelMenu.chatPanelMenu, .chatSideCollapse { display: flex; align-items: center; flex: none; }
+.chatPanelMenu > button, .chatSideCollapse > button { width: 26px; height: 26px; min-height: 26px; }
+.chatPanelMenu :global([role="menu"][data-ss-floating]) {
+  --ss-menu-radius: 9px;
+  --ss-menu-item-radius: 5px;
+  --ss-font-size-control: 12px;
+  --ss-line-control: 18px;
+  min-width: min(148px, var(--ss-floating-width, calc(100vw - 16px)));
+  font: var(--ss-weight-regular) 12px/18px var(--ss-font);
+}
+.chatPanelMenu :global([role="menu"] > [role="presentation"]) { padding: 4px; gap: 2px; }
+.chatPanelMenu :global([role="menu"] [role="presentation"]) { gap: 2px; }
+.chatPanelMenu :global([role="menuitem"]) { min-height: 26px; padding: 4px 7px; gap: 7px; }
+.chatPanelMenu :global([role="menuitem"] > [aria-hidden="true"]) { width: 14px; height: 14px; }

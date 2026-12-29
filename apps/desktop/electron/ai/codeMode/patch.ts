@@ -93,7 +93,52 @@ function unsafeRows(rows:Line[]) {
     return unsafe||!!multiline
   })
 }
+/**
+ * Every text format can use this conservative fallback. Unlike structural
+ * reindentation, it never invents indentation: each changed line retains the
+ * exact leading/trailing whitespace and newline from its matched source line.
+ */
+function boundaryRange(source:string,oldText:string,newText:string,filename:string):Range|undefined {
+  const oldRows=normalize(oldText).split('\n'),newRows=normalize(newText).split('\n')
+  const hasFinalEol=oldRows.at(-1)===''
+  if(hasFinalEol)oldRows.pop()
+  if(newRows.at(-1)==='')newRows.pop()
+  if(!oldRows.length||oldRows.length!==newRows.length||hasFinalEol!==normalize(newText).endsWith('\n'))return undefined
+  if(oldRows.some((row,i)=>leading(row)!==leading(newRows[i])||trailing(row)!==trailing(newRows[i])||(!row.trim())!==(!newRows[i].trim())))return undefined
+  const originalIndent=indentation(oldRows)
+  if(!originalIndent||oldRows.every((row,i)=>body(row)===body(newRows[i])))return undefined
+  const sourceLines=lines(source)
+  // Preserve the existing refusal to guess within multiline literals in the
+  // languages where the lexer-like guard is applicable.
+  const unsafe=safeIndentFallback(filename)?unsafeRows(sourceLines):undefined
+  const expected=oldRows.map(body)
+  let found:Line[]|undefined
+  let comparisons=0
+  for(let i=0;i<=sourceLines.length-oldRows.length;i++){
+    if(body(sourceLines[i].text)!==expected[0])continue
+    comparisons+=oldRows.length
+    if(comparisons>500_000)reject('Patch matching exceeded its comparison budget. Use a more specific exact anchor.')
+    const block=sourceLines.slice(i,i+oldRows.length)
+    if(hasFinalEol&&!block.at(-1)!.eol)continue
+    if(!block.every((line,j)=>body(line.text)===expected[j]))continue
+    const target=indentation(block.map(line=>line.text))
+    if(!target||originalIndent.deltas.some((delta,j)=>delta/(originalIndent.unit||1)!==target.deltas[j]/(target.unit||1)))continue
+    if(found)reject('Patch is ambiguous after whitespace normalization. Include more surrounding text.')
+    found=block
+  }
+  if(!found)return undefined
+  const index=sourceLines.indexOf(found[0])
+  if(unsafe?.slice(index,index+found.length).some(Boolean))return undefined
+  const replacement=found.map((line,i)=>{
+    const value=body(newRows[i])
+    const text=value===body(line.text)?line.text:leading(line.text)+value+trailing(line.text)
+    return text+(i<found.length-1||hasFinalEol?line.eol:'')
+  }).join('')
+  return {start:found[0].start,end:found.at(-1)!.end+(hasFinalEol?found.at(-1)!.eol.length:0),replacement}
+}
 function tolerantRange(source: string, oldText: string, newText: string, filename: string): Range | undefined {
+  const boundary=boundaryRange(source,oldText,newText,filename)
+  if(boundary)return boundary
   if (!safeIndentFallback(filename)) return undefined
   const oldRows = normalize(oldText).split('\n')
   const hasFinalEol = /(?:\r\n|\r|\n)$/.test(oldText)
@@ -176,4 +221,3 @@ export function applyTextEdits(source: string, edits: TextEdit[], filename: stri
   for (const range of ranges.reverse()) result=result.slice(0,range.start)+range.replacement+result.slice(range.end)
   return result
 }
-

@@ -25,6 +25,12 @@ writeFileSync(path.join(project, 'src/entry.md'), [
 writeFileSync(path.join(project, 'index.md'), '# Timeline\n\n' + filler + '\n\n## Chapter two\n\n[Back](src/entry.md#local-section)')
 writeFileSync(path.join(project, 'src/file.ts'), 'const marker = 42;')
 writeFileSync(path.join(project, 'src/pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRaoAAAAASUVORK5CYII=', 'base64'))
+const diagramZoomOnly = process.argv.includes('--diagram-zoom-only')
+if (diagramZoomOnly) {
+  const graph = (name, nodes) => 'flowchart LR\n' + Array.from({length:nodes-1}, (_,i) =>
+    name+i+'[Long diagram step '+i+'] --> '+name+(i+1)+'[Long diagram step '+(i+1)+']').join('\n')
+  writeFileSync(path.join(project, 'src/entry.md'), '# Entry\n\n```mermaid\n'+graph('a',12)+'\n```\n\n```mermaid\n'+graph('b',18)+'\n```')
+}
 const imageRetention = process.argv.includes('--image-retention')
 if(imageRetention){
   const bytes=readFileSync(process.env.TIDECODE_TEST_MARKDOWN_PNG)
@@ -79,10 +85,56 @@ app.whenReady().then(async () => {
     await until('!!document.querySelector(\'[data-tab-id="src/entry.md"]\')', 'Source tab opened')
     await js('document.querySelector(\'[data-tab-id="src/entry.md"]\').focus()')
     win.webContents.debugger.attach('1.3')
+    if (diagramZoomOnly) await js(`(() => {
+      window.diagramZoomFrames = []
+      let active = true
+      window.stopDiagramZoomFrames = () => { active = false }
+      const sample = () => {
+        if (!active) return
+        for (const name of ['Markdown preview','Diagram preview']) {
+          const panel = document.querySelector('[aria-label="'+name+'"]')
+          const readout = panel?.querySelector('[data-diagram-zoom]')
+          const svg = panel?.querySelector('svg[data-diagram-kind]')
+          if (!readout || !svg || !readout.getClientRects().length) continue
+          const expected = Math.round(parseFloat(svg.style.width) / svg.viewBox.baseVal.width * 100) + '%'
+          window.diagramZoomFrames.push({name, actual:readout.textContent, expected})
+        }
+        requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    })()`)
     const params = { key: 'V', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 10 }
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {...params, type: 'rawKeyDown'})
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {...params, type: 'keyUp'})
     await until(`(${area})?.querySelector('h1')?.textContent === 'Entry'`, 'Markdown entry preview rendered')
+    if (diagramZoomOnly) {
+      const inline = '[aria-label="Markdown preview"]'
+      const expanded = '[aria-label="Diagram preview"]'
+      const readout = selector => `document.querySelector('${selector} [data-diagram-zoom]')?.textContent`
+      const fitted = selector => `(() => {
+        const svg = document.querySelector('${selector} svg[data-diagram-kind]')
+        const readout = document.querySelector('${selector} [data-diagram-zoom]')
+        return !!svg && !!readout && readout.textContent === Math.round(parseFloat(svg.style.width) / svg.viewBox.baseVal.width * 100) + '%' && parseFloat(readout.textContent) < 100
+      })()`
+      await until(fitted(inline), 'First inline diagram is correctly measured below 100%')
+      await click(inline + ' button', 'Expand diagram')
+      await until(fitted(expanded), 'Expanded native diagram tab reports its actual fitted zoom')
+      const firstFit = await js(readout(expanded))
+      await click(expanded + ' button', 'Zoom in')
+      await until(`parseFloat(${readout(expanded)}) > ${parseFloat(firstFit)}`, 'Native diagram zoom changes')
+      await click(expanded + ' button', 'Fit and center')
+      await until(fitted(expanded), 'Fit restores a measured scale')
+      assert.equal(await js(readout(expanded)), firstFit)
+      await click(expanded + ' button', 'Next diagram')
+      await until(`document.querySelector('${expanded} [data-diagram-gallery-navigation] output')?.textContent.trim() === '2 / 2' && ${fitted(expanded)}`, 'Gallery switch measures the second native diagram')
+      await wait(100)
+      const frames = await js('window.stopDiagramZoomFrames(); window.diagramZoomFrames')
+      assert.ok(frames.some(frame => frame.name === 'Markdown preview' && /%$/.test(frame.actual)))
+      assert.ok(frames.some(frame => frame.name === 'Diagram preview' && /%$/.test(frame.actual)))
+      assert.ok(frames.every(frame => frame.actual === '' || frame.actual === frame.expected && frame.actual !== '100%'), JSON.stringify(frames.filter(frame => frame.actual !== '' && (frame.actual !== frame.expected || frame.actual === '100%'))))
+      console.log('PASS: native Markdown and expanded diagram zoom readouts match painted geometry on first mount, zoom, fit and gallery switching; no assumed 100%')
+      app.exit(0); return
+    }
     if(imageRetention){
       const first=`(${area}).querySelector('img[alt="First memory image"]')`, second=`(${area}).querySelector('img[alt="Second memory image"]')`
       await until(`!!(${first})&&(${first}).complete`,'First image loaded')

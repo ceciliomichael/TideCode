@@ -44,8 +44,11 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
   if (result.kind === 'terminal') return <TerminalResult result={result} threadId={threadId} />
   if (result.kind === 'discovery') return <div className={styles.result}>
     {result.entries.length ? <ul className={styles.discoveryListing} aria-label="Tool discovery results">{result.entries.map(entry=><li key={entry.name}>
-      <code>{entry.name}</code>
-      {entry.parameters ? <ul aria-label={entry.name + ' parameters'}>{Object.entries(entry.parameters).map(([name,type])=><li key={name}><code>{name}: {type}</code></li>)}</ul> : <p>Parameters not recorded.</p>}
+      <code>{entry.name}</code>{entry.category && <span> · {entry.category}</span>}
+      {entry.description && <p>{entry.description}</p>}
+      {entry.parameters && <ul aria-label={entry.name + ' parameters'}>{Object.entries(entry.parameters).map(([name,type])=><li key={name}><code>{name}: {type}</code></li>)}</ul>}
+      {entry.result && <p>Result: {entry.result}</p>}
+      {entry.example && <pre aria-label={entry.name + ' example'}>{JSON.stringify(entry.example,null,2)}</pre>}
     </li>)}</ul> : <p>No matching tools</p>}
   </div>
 

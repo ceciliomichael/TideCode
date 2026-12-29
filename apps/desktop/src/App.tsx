@@ -78,7 +78,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const composer = useRef<ChatComposerHandle>(null)
   const activeMessages = useRef<ChatMessagesHandle>(null)
   const [composerMenuOpen, setComposerMenuOpen] = useState(false)
-  const editing = useMessageEdit(chat.active, editorView, chat.cancelThread, startup.reverts, startup.resumeRevert)
+  const editing = useMessageEdit(chat.active, editorView, chat.cancelThread, startup.reverts)
   const releaseReverts=startup.releaseReverts
   useLayoutEffect(()=>{releaseReverts?.()},[releaseReverts])
   useLayoutEffect(() => { if (chat.focusComposer) composer.current?.focus() }, [chat.focusComposer])
@@ -187,6 +187,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   }
 
   function startChat(projectId: string) {
+    if (!editorView && !chat.projects.some(project => project.id === projectId)) return
     chat.newChat(projectId)
     setSidebarQuery('')
     setDialog(null)
@@ -361,7 +362,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
       onNewChat={editorView ? undefined : () => setDialog('newChat')}
       sidebar={editorView ? null : history}
     >
-      <EditorWorkspace project={editorProject} hasProjects={hasProjects} gitTaskModel={settings.gitTaskModel}
+      <EditorWorkspace project={editorProject} hasProjects={hasProjects} gitTaskModel={settings.gitTaskModel} revertedDiffs={editing.revertedDiffs}
         layout={workspace.layout} onLayoutChange={updateLayout}
         projectTabs={workspace.projectTabs} onChangeProjectTabs={updateProjectTabs}
         onProjects={() => setDialog('editorProjects')} onAddProject={addProject}
@@ -372,7 +373,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             if (chatTool) setChatTool(null)
             else openChatSourcePanel()
           }} />}
-        chatTool={chatTool} chatSourceOpen={chatSourceOpen}
+        chatTool={chatTool} chatSourceOpen={chatSourceOpen} onSelectChatTool={setChatTool}
         onOpenChatSourcePanel={openChatSourcePanel}
         onCloseChatSourceTab={hasDiff => {
           setChatSourceOpen(false)
@@ -451,6 +452,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
       {(dialog === 'projects' || dialog === 'editorProjects') && (
         <ProjectPickerDialog
           projects={chat.projects}
+          includeThreadFilters={dialog === 'projects'}
           selectedId={dialog === 'editorProjects' ? editorProject?.id ?? null : chat.projectId}
           onSelect={dialog === 'editorProjects' ? switchEditorProject : id => {
             chat.setProjectId(id)
@@ -513,7 +515,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
       {deletingThread && <Dialog open role="alertdialog" title="Permanently delete thread?" description="This chat and its messages will be permanently removed from TideCode. This cannot be undone." size="sm" hideClose
         onOpenChange={open => { if (!open && !deleteBusy) setDeletingThread(null) }} actions={<>
           <Button autoFocus variant="ghost" disabled={deleteBusy} onClick={() => setDeletingThread(null)}>Cancel</Button>
-          <Button variant="destructive" disabled={deleteBusy} onClick={async () => { setDeleteBusy(true); await chat.deleteArchived(deletingThread); setDeleteBusy(false); setDeletingThread(null) }}>Delete permanently</Button>
+          <Button variant="destructive" disabled={deleteBusy} onClick={async () => { setDeleteBusy(true); if (await chat.deleteArchived(deletingThread)) editing.forgetThread(deletingThread); setDeleteBusy(false); setDeletingThread(null) }}>Delete permanently</Button>
         </>} />}
       {projectsError && (
         <Dialog open role="alertdialog" title="Projects unavailable" description={projectsError} size="sm" hideClose

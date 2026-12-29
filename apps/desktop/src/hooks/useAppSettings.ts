@@ -20,12 +20,15 @@ export interface AppSettings {
 }
 
 const STORAGE_KEY = 'tidecode.app-settings.v1'
+// Old releases persisted the default Off even without an explicit selection.
+// Apply the new default once, then retain deliberate On/Off choices.
+const editorWordWrapPreferenceVersion = 1
 const defaults: AppSettings = {
   workspaceView: 'chat',
   appearance: 'light',
   language: 'en-US',
   followUpBehavior: 'queue',
-  editorWordWrap: false,
+  editorWordWrap: true,
   sendMessageOnEnter: true,
   chatModelSelection: { model: '', effort: '' },
   gitTaskModel: null,
@@ -44,7 +47,8 @@ function loadSettings(): AppSettings {
       appearance: ['light', 'dark', 'system'].includes(stored?.appearance) ? stored.appearance : defaults.appearance,
       language: ['en-US', 'en-GB', 'fil-PH'].includes(stored?.language) ? stored.language : defaults.language,
       followUpBehavior: ['queue', 'steer'].includes(stored?.followUpBehavior) ? stored.followUpBehavior : defaults.followUpBehavior,
-      editorWordWrap: stored?.editorWordWrap === true,
+      editorWordWrap: stored?.editorWordWrapPreferenceVersion === editorWordWrapPreferenceVersion && typeof stored.editorWordWrap === 'boolean'
+        ? stored.editorWordWrap : defaults.editorWordWrap,
       sendMessageOnEnter: typeof stored?.sendMessageOnEnter === 'boolean' ? stored.sendMessageOnEnter : defaults.sendMessageOnEnter,
       chatModelSelection: validModel ? { model: selection.model, effort: typeof selection.effort === 'string' && selection.effort.length <= 32 ? selection.effort : '' } : defaults.chatModelSelection,
       gitTaskModel: typeof git?.profileId === 'string' && git.profileId.length > 0 && git.profileId.length <= 256 &&
@@ -98,7 +102,7 @@ export function useAppSettings() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, editorWordWrapPreferenceVersion }))
     } catch {
       // Settings remain usable for this session if storage is unavailable.
     }

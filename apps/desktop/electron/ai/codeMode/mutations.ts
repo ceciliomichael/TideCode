@@ -30,7 +30,8 @@ function assertPath(relative: string) {
   return parts
 }
 function text(value: unknown, label: string) {
-  if (typeof value!=='string'||value.includes('\0')||/[\uD800-\uDFFF]/u.test(value)||Buffer.byteLength(value)>maxPreviewBytes) reject('Invalid '+label+'.')
+  if(typeof value!=='string')return reject('Invalid '+label+'. Use a text string.');
+  if (value.includes('\0')||/[\uD800-\uDFFF]/u.test(value)||Buffer.byteLength(value)>maxPreviewBytes) reject('Invalid '+label+'.')
   return value as string
 }
 function only(args: Record<string,unknown>, allowed: string[]) {
@@ -156,12 +157,12 @@ export async function prepareMutation(root:string,name:MutationName,relative:str
   }
   if(name==='write'){
     only(args,['path','content','revision'])
-    if(typeof args.content!=='string')reject('Write content must be a string. For multiline text use content:data.text with exec data:{text: ...}.')
+    if(typeof args.content!=='string')reject('New file content must be a string.')
     const draft=text(args.content,'file content')
     if(args.revision===undefined||args.revision===null){
       const parent=await inspectProjectTarget(root,parts.slice(0,-1))
       if(!parent.info.isDirectory())reject('The destination parent is not a directory.')
-      try{await inspectProjectTarget(root,parts);reject('The destination already exists. Use Edit for partial changes or Read its revision for replacement.')}
+      try{await inspectProjectTarget(root,parts);reject('The destination already exists. Use tools.edit_file instead.')}
       catch(error){if(!missing(error))throw error}
       const ending=await newEnding(root,parts)
       const content=normalizeProjectLineEndings(draft).replace(/\n/g,ending)

@@ -2,7 +2,7 @@ import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.t
 import { randomUUID } from 'node:crypto'
 import { normalizeDiscoveryQuery, rankDiscovery } from './discovery.ts'
 import { DeferredOperation } from './approval.ts'
-import { prepareMutation, type PreparedMutation } from './mutations.ts'
+import { prepareMutation, type PreparedMutation, type MutationName } from './mutations.ts'
 import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../../src/shared/ai.ts'
 import path from 'node:path'
 import { opendir } from 'node:fs/promises'
@@ -42,7 +42,7 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 function fields(args: Record<string, unknown>, names: string[]) {
-  if (Object.keys(args).some(key => !names.includes(key))) fail('Unknown parameter. Allowed: ' + names.join(', ') + '. Use the built-in function reference.')
+  if (Object.keys(args).some(key => !names.includes(key))) fail('Unknown parameter. Allowed: ' + names.join(', ') + '. Use describe for exact contracts.')
 }
 function string(value: unknown, label: string, limit = 4096): string {
   if (typeof value !== 'string' || value.length > limit || value.includes('\0')) fail('Invalid ' + label + '.')
@@ -218,28 +218,34 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         const requestedCategory = args.category === undefined ? '' : normalizeDiscoveryQuery(string(args.category, 'category', 64))
         const category = ['file','filesystem','file system','file operation','file operations','file management','directory','folder','project','workspace file','workspace filesystem'].includes(requestedCategory) ? 'workspace' : requestedCategory
         const limit = integer(args.limit, 5, 10)
-        const key = JSON.stringify([normalizedQuery, category])
+        const key = JSON.stringify([normalizedQuery, category, contracts.map(contract=>contract.name)])
         const after = cursor(args.cursor, key) ?? 0
-        const available = rankDiscovery(contracts, query, category)
+        const available = rankDiscovery(contracts, query, category).map(({name,category,description})=>({name,category,description}))
         if (!Number.isInteger(after) || after < 0 || after > available.length) fail('Invalid cursor.')
-        const usage = 'Use the returned parameters and result. Pass example.code as exec.code and example.data as exec.data if present.'
-        const categories = terminal?['workspace','terminal']:['workspace']
         const page: typeof available = []
-        // Include the full callable contract, never truncate individual schemas.
-        // Bound the serialized page including its cursor and instructions.
         const budget = Math.max(256,Math.min(8192,discoveryBytes))
         function makeResult(tools:typeof available) {
-          return {usage,categories,tools,nextCursor:after+tools.length<available.length?nextCursor(key,after+tools.length):null,
+          return {kind:'tool-list' as const,tools,nextCursor:after+tools.length<available.length?nextCursor(key,after+tools.length):null,
             ...(!available.length?{hint:'No matching functions. Omit query or try different wording.'}:{})}
         }
-        for(const contract of available.slice(after,after+limit)){
-          const candidate=[...page,contract]
+        for(const summary of available.slice(after,after+limit)){
+          const candidate=[...page,summary]
           if(Buffer.byteLength(JSON.stringify(makeResult(candidate)))>budget)break
-          page.push(contract)
+          page.push(summary)
         }
-        if(available.length>after&&!page.length)return {status:'error',code:'DISCOVERY_BUDGET',message:'A complete matching tool contract exceeds the discovery page budget. Use a larger context window.'}
+        if(available.length>after&&!page.length)return {status:'error',code:'DISCOVERY_BUDGET',message:'A matching tool summary exceeds the discovery page budget. Use a larger context window.'}
         const result=makeResult(page)
-        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Listed tools'+(query?' · '+query.slice(0,100):''),entries:result.tools.map(({name,parameters})=>({name,parameters})),limited:!!result.nextCursor})
+        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Listed tools'+(query?' - '+query.slice(0,100):''),entries:result.tools,limited:!!result.nextCursor})
+        return result
+      }
+      if (name === 'describe') {
+        fields(args,['name'])
+        const toolName=string(args.name,'tool name',64)
+        const contract=contracts.find(item=>item.name===toolName)
+        if(!contract)fail('Unknown or unavailable function. Use list to discover exact names.')
+        const availableContract=contract!
+        const result={kind:'tool-description' as const,...availableContract}
+        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Described '+availableContract.name,entries:[availableContract]})
         return result
       }
       if(name==='terminal'||name==='monitor'||name==='terminate'){
@@ -308,7 +314,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       if (name !== 'read' && name !== 'dir' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
       const alias=attachmentPath(args.path)
       if(alias&&name!=='read')fail('Chat attachments are read-only; use tools.read with the exact alias.')
-      const mutation=name==='edit'||name==='write'||name==='delete'
+      const mutation=name==='create_file'||name==='edit_file'||name==='delete'
       if(mutation){
         if(!policy) fail('Mutation tools are unavailable.')
         const review = policy!.mode === 'Manual' || requiresApproval
@@ -329,44 +335,81 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
           if (deferred) return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending approval first.'}
           const workspace=await rootForProject()
           signal.throwIfAborted()
-          const {root,relative,display,external}=location(workspace,args.path,true)
-          protectedMutationPath(absoluteToolPath(root,relative),workspace)
-          if(/^@attachments(?:\/|$)/i.test(relative))fail('Chat attachment paths are read-only.')
-          const full=absoluteToolPath(root,relative).split(path.sep).join('/')
-          const key=process.platform==='win32'||process.platform==='darwin'?full.toLowerCase():full
-          if ([...pendingTargets].some(target=>target===key || !target || !key || target.startsWith(key+'/') || key.startsWith(target+'/')))
-            return {status:'error',code:'MUTATION_CONFLICT',message:'A concurrent mutation targets the same path or an enclosing folder. Inspect the updated target before retrying.'}
-          pendingTargets.add(key)
-          const prepared=await prepareMutation(root,name,relative,args,signal,policy!.recycle)
-          prepared.workspaceRoot=workspace
-          prepared.relative=relative
-          if(external){
-            const preview=prepared.preview
-            prepared.preview={...preview,path:display,summary:preview.summary.replace(relative,display),
-              files:preview.files.map(file=>({...file,path:publicPath(root,file.path,true)})),
-              diffs:preview.diffs.map(diff=>({...diff,filename:publicPath(root,diff.filename,true)}))}
+          if(name==='create_file')fields(args,['path','content'])
+          if(name==='edit_file')fields(args,['path','oldText','newText'])
+          const operations:{name:MutationName;args:Record<string,unknown>}[] = name==='create_file'
+            ? [{name:'write',args}]
+            : name==='edit_file' ? [{name:'edit',args:{path:args.path,edits:[{oldText:args.oldText,newText:args.newText}]}}]
+            : [{name:'delete',args}]
+          const preparedChanges:PreparedMutation[]=[]
+          let previewBytes=2
+          const reserved=new Set<string>()
+          for(const operation of operations){
+            signal.throwIfAborted()
+            const {root,relative,display,external}=location(workspace,operation.args.path,true)
+            protectedMutationPath(absoluteToolPath(root,relative),workspace)
+            if(attachmentPath(operation.args.path)||/^@attachments(?:\/|$)/i.test(relative))fail('Chat attachment paths are read-only.')
+            const full=absoluteToolPath(root,relative).split(path.sep).join('/')
+            const key=process.platform==='win32'||process.platform==='darwin'?full.toLowerCase():full
+            if ([...pendingTargets,...reserved].some(target=>target===key || !target || !key || target.startsWith(key+'/') || key.startsWith(target+'/')))
+              return {status:'error',code:'MUTATION_CONFLICT',message:'Concurrent mutations target overlapping paths. Await each edit to the same file before starting another.'}
+            reserved.add(key)
+            const prepared=await prepareMutation(root,operation.name,relative,operation.args,signal,policy!.recycle)
+            prepared.workspaceRoot=workspace
+            prepared.relative=relative
+            if(external){
+              const preview=prepared.preview
+              prepared.preview={...preview,path:display,summary:preview.summary.replace(relative,display),
+                files:preview.files.map(file=>({...file,path:publicPath(root,file.path,true)})),
+                diffs:preview.diffs.map(diff=>({...diff,filename:publicPath(root,diff.filename,true)}))}
+            }
+            previewBytes+=Buffer.byteLength(JSON.stringify(prepared.preview))+1
+            if(previewBytes>512*1024)fail('Change exceeds the review limit. Split it into smaller edits.')
+            preparedChanges.push(prepared)
           }
-          signal.throwIfAborted()
-          if(prepared.beforeHash!==null&&prepared.beforeHash===prepared.afterHash)return {status:'unchanged',path:display}
-          if(review){
-            deferred=true
-            return new DeferredOperation(prepared.preview,async runSignal=>{
+          for(const key of reserved)pendingTargets.add(key)
+          const execute=async(runSignal:AbortSignal)=>{
+            const results:Record<string,unknown>[]=[]
+            let stopped=false
+            for(const prepared of preparedChanges){
+              runSignal.throwIfAborted()
+              const {preview}=prepared
+              if(stopped){results.push({status:'not_run',path:preview.path});continue}
+              if(prepared.beforeHash!==null&&prepared.beforeHash===prepared.afterHash){
+                results.push({status:'unchanged',path:preview.path});continue
+              }
               try{
-                if(!await policy!.ask(prepared.preview,runSignal)){
-                  await onReceipt?.({id:prepared.preview.id,kind:'denied',label:prepared.preview.summary,message:'Rejected by user. Not run.'})
-                  return {status:'denied',path:display}
+                if(review&&!await policy!.ask(preview,runSignal)){
+                  await onReceipt?.({id:preview.id,kind:'denied',label:preview.summary,message:'Rejected by user. Not run.'})
+                  results.push({status:'denied',path:preview.path});stopped=true;continue
                 }
                 runSignal.throwIfAborted()
-                return await policy!.apply(prepared,runSignal)
+                const value=await policy!.apply(prepared,runSignal)
+                const result={path:preview.path,status:'applied',...(value&&typeof value==='object'?value:{})}
+                results.push(result)
+                if(result.status==='error'||result.status==='denied'){stopped=true}
               }catch(error){
                 runSignal.throwIfAborted()
                 const message=workspaceErrorMessage(error,'Workspace operation could not be completed.')
-                await onReceipt?.({id:prepared.preview.id,kind:'error',label:'Change not applied: '+relative,message})
-                return {status:'error',message}
-              }finally{deferred=false}
+                await onReceipt?.({id:preview.id,kind:'error',label:'Change not applied: '+preview.path,message})
+                results.push({status:'error',path:preview.path,message})
+                stopped=true
+              }
+            }
+            if(results.length===1)return results[0]
+            const applied=results.some(result=>result.status==='applied')
+            const failure=results.find(result=>result.status==='error'||result.status==='denied')
+            return {status:failure?(applied?'partial':failure.status):applied?'applied':'unchanged',results}
+          }
+          signal.throwIfAborted()
+          const first=preparedChanges.find(change=>change.beforeHash===null||change.beforeHash!==change.afterHash)
+          if(review&&first){
+            deferred=true
+            return new DeferredOperation(first.preview,async runSignal=>{
+              try{return await execute(runSignal)}finally{deferred=false}
             })
           }
-          return await policy!.apply(prepared,signal)
+          return await execute(signal)
         }finally{
           if (--mutationCount===0) pendingTargets.clear()
           if(review)reviewPreparing=false

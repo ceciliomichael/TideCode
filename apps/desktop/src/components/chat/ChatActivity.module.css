@@ -144,6 +144,7 @@
 .approvalPath { color: var(--ss-text); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .waiting { width: fit-content; max-width: 100%; font-size: var(--chat-message-font-size, 14px); color: var(--ss-muted); }
 .workBody > .waiting { margin: 0; font-size: inherit; }
+.disclosure > .waiting { margin: var(--activity-gap) 0 0; font-size: inherit; }
 .approvalActions button {
   --ss-control-height-sm: 26px;
   font-size: var(--chat-message-font-size, 14px);

@@ -1,7 +1,7 @@
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
 import type { AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
-import { codeModeExample, codeModeSystem, execDescription, execInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
-import { executeCodeMode, isCodeModeData } from './executor.ts'
+import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, listDescription, listInputSchema, describeDescription, describeInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
+import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens } from '../tokenEstimate.ts'
 import { ImageRead } from './imageRead.ts'
@@ -9,20 +9,31 @@ import { materializeReadImages, snapshotReadImage, withoutEncodedImages, type Co
 import type { CodeModeDispatch } from './registry.ts'
 
 export const codeModeTools = {
-  exec: tool({ description: execDescription, inputSchema: jsonSchema<CodeModeInput>({ ...execInputSchema, required: [...execInputSchema.required] }) }),
+  [codeModeToolName]: tool({ description: execDescription, inputSchema: jsonSchema<CodeModeInput>({ ...execInputSchema, required: [...execInputSchema.required] }) }),
+  list: tool({description:listDescription,inputSchema:jsonSchema<Record<string,unknown>>({...listInputSchema,required:[...listInputSchema.required]})}),
+  describe: tool({description:describeDescription,inputSchema:jsonSchema<Record<string,unknown>>({...describeInputSchema,required:[...describeInputSchema.required]})}),
 }
 export type Usage = { inputTokens: number; outputTokens: number }
 type ToolCall = { toolCallId: string; toolName: string; input: unknown; invalid?: boolean; providerExecuted?: boolean }
 function invalidCallReason(call: ToolCall): string | undefined {
   if (call.providerExecuted) return 'The provider tried to execute a tool itself.'
   if (!call.toolCallId) return 'The call has no ID.'
-  if (call.toolName !== 'exec') return 'An undeclared tool was requested; only exec is available.'
-  if (call.invalid) return 'The provider did not supply valid, complete JSON arguments.'
-  if (!call.input || typeof call.input !== 'object' || Array.isArray(call.input)) return 'Exec arguments must be a JSON object.'
+  if (!Object.hasOwn(codeModeTools,call.toolName)) return 'An undeclared tool was requested; use exec, list or describe.'
+  if (call.invalid) return 'The provider did not supply valid, complete JSON arguments.'+(call.toolName===codeModeToolName?' Supply one code string.':'')
+  if (!call.input || typeof call.input !== 'object' || Array.isArray(call.input)) return 'Tool arguments must be a JSON object.'
   const input = call.input as Record<string, unknown>
-  if (Object.keys(input).some(key => key !== 'code' && key !== 'data')) return 'Exec received unexpected argument fields.'
-  if (typeof input.code !== 'string') return 'Exec requires a code string.'
-  if (!isCodeModeData(input.data)) return 'Exec data must be an object with string values.'
+  if(call.toolName==='list'){
+    if(Object.keys(input).some(key=>!['query','category','limit','cursor'].includes(key)))return 'List received unexpected argument fields.'
+    for(const key of ['query','category','cursor'])if(input[key]!==undefined&&typeof input[key]!=='string')return 'List text arguments must be strings.'
+    if(input.limit!==undefined&&(typeof input.limit!=='number'||!Number.isInteger(input.limit)||input.limit<1||input.limit>10))return 'List limit must be an integer from 1 to 10.'
+    return
+  }
+  if(call.toolName==='describe'){
+    if(Object.keys(input).some(key=>key!=='name')||typeof input.name!=='string'||!input.name||input.name.length>64)return 'Describe expects one exact function name.'
+    return
+  }
+  if (Object.keys(input).some(key => key !== 'code')) return 'exec received unexpected argument fields.'
+  if (typeof input.code !== 'string') return 'exec requires a code string.'
 }
 type StepOutcome = { messages: ModelMessage[]; calls: ToolCall[]; finishReason: string }
 export interface CodeModeStep {
@@ -52,7 +63,10 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const margin = custom ? 128 : 256
   const minimumOutput = 256
   const example = request.codeModeExample ?? codeModeExample
-  const messages: ModelMessage[] = [...example, ...(request.codeModeHistory ?? request.messages)]
+  const preflight=request.codeModePreflight??[]
+  const formattedPreflight=(await materializeReadImages(preflight,custom,undefined,signal)).messages
+  const reserved=new Set(preflight.flatMap(message=>message.role==='assistant'&&Array.isArray(message.content)?message.content.flatMap(part=>part.type==='tool-call'?[part.toolCallId]:[]):[]))
+  const messages: ModelMessage[] = [...example, ...preflight, ...(request.codeModeHistory ?? request.messages)]
   const seen = new Set<string>()
   const steps: ModelMessage[] = []
   let usage: Usage | undefined
@@ -79,7 +93,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     const usedTokens = imageCount ? await estimateInput(serialized) : await estimateContext(body, custom)
     const system = { instructions: serialized.instructions,
       messages: Array.isArray(serialized.messages) ? serialized.messages.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined,
-      input: Array.isArray(serialized.input) ? serialized.input.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined, tools: serialized.tools, example }
+      input: Array.isArray(serialized.input) ? serialized.input.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined, tools: serialized.tools, example, ...(preflight.length?{preflight:formattedPreflight}:{}) }
     const systemTokens = Math.min(usedTokens, await estimateContext(JSON.stringify(system), custom))
     emit({ id: request.id, type: 'context', estimate: { usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow } })
     if (contextWindow - usedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)) throw new ContextLimitError(contextWindow)
@@ -92,7 +106,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     let outcome: StepOutcome | undefined
     const materialized = await materializeReadImages(messages,custom,imageStorage,signal)
     imageCount=materialized.imageCount;imageTokens=materialized.imageTokens
-    usage = await stream({ ...request, system: codeModeSystem(request.terminalEnabled) }, signal, emit, {
+    usage = await stream({ ...request, system: codeModePrompt }, signal, emit, {
       messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
     })
     signal.throwIfAborted()
@@ -112,7 +126,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       : 'The provider did not finish the tool-call response.')
       : calls.length > 16 ? 'The batch exceeded the 16-call limit.'
       : calls.map(invalidCallReason).find(Boolean)
-        ?? (calls.some(call => seen.has(call.toolCallId)) || new Set(calls.map(call => call.toolCallId)).size !== calls.length
+        ?? (calls.some(call => seen.has(call.toolCallId)||reserved.has(call.toolCallId)) || new Set(calls.map(call => call.toolCallId)).size !== calls.length
           ? 'A duplicate tool call ID was returned.' : undefined)
     if (problem) throw new Error('The provider returned an incomplete or invalid Code Mode call. '+problem+' No operation from this batch ran.')
     // The provider finished the tool-call step, but the overall run is still working.
@@ -121,6 +135,12 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     for (const call of calls) {
       signal.throwIfAborted()
       seen.add(call.toolCallId)
+      if(call.toolName==='list'||call.toolName==='describe'){
+        const value=await dispatch(call.toolName,call.input,signal)
+        signal.throwIfAborted()
+        results.push({type:'tool-result',toolCallId:call.toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(value)}})
+        continue
+      }
       const input = call.input as CodeModeInput
       const refs:ReadImageReference[]=[]
       let imagesStarted=0
@@ -138,7 +158,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       }
       const scopedDispatch:CodeModeDispatch=async(name,args,readSignal,options)=>
         collectImage(await dispatch(name,args,readSignal,options),readSignal)
-      const outcome = await executeCodeMode(input.code, scopedDispatch, signal, input.data)
+      const outcome = await executeCodeMode(input.code, scopedDispatch, signal)
       let actual:unknown=outcome
       if(outcome instanceof DeferredOperation){
         const approved=await outcome.complete(signal)

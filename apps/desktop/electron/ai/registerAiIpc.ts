@@ -1,4 +1,6 @@
 import { AiTerminalProcesses } from './terminal/processes'
+import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
+import { describePreflight, preflightMessages } from './codeMode/preflight'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
 import { captureSnapshot, snapshotHash, planRollback, executeRollback, planRedo, rollbackDisplayPath, type RollbackSession } from './codeMode/rollback'
 import type { ModelMessage } from 'ai'
@@ -47,6 +49,7 @@ function untilCancelled<T>(operation: Promise<T>, signal: AbortSignal) {
 }
 
 export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForProject: (id: string) => Promise<string>, terminals=new AiTerminalProcesses(),listProjectRoots?:()=>Promise<{id:string;root:string}[]>) {
+  const instructionCache=new WorkspaceInstructionCache()
   const url = new URL(rendererUrl).href
   const store = new CredentialStore(app.getPath('home'))
   let data: AccountData | undefined
@@ -324,7 +327,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const task = (async () => {
       const signal = controller.signal
       const root = await untilCancelled(rootForProject(input.projectId), signal)
-      const patch = await untilCancelled(readStagedCommitDiff(root, input.version, input.branch), signal)
+      const patch = await untilCancelled(readStagedCommitDiff(root, input.version, input.branch, signal), signal)
       const connection = await untilCancelled(resolveConnection(selection.profileId, selection.modelId, selection.effort, false), signal)
       signal.throwIfAborted()
       const message = await generateCommitMessage(input, patch, connection.context, connection.kind === 'custom', signal,
@@ -596,13 +599,11 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const codeModeHistory: ModelMessage[] = []
     const prepare = (async () => {
       await recovery
-      const pending=await history.projectRevertStatus(start.projectId)
+      const peers=await history.projectRevertStatuses(start.projectId)
+      const pending=peers.find(item=>item.threadId===start.threadId)
       const finalizing=!!(pending&&start.replace&&pending.id===start.replace.revertId&&pending.threadId===start.threadId&&pending.turnId===start.replace.turnId&&pending.tailId===start.replace.expectedTailId)
-      if(pending){
-        if(pending.state!=='preview'||pending.inflight!==null||pending.ownerPid!==process.pid||!verifiedPreviews.has(pending.id)||
-            (!finalizing&&pending.threadId===start.threadId))
-          throw new Error('Resolve the pending workspace revert before sending another message.')
-      }
+      if((pending&&!finalizing)||peers.some(item=>item.state!=='preview'||item.inflight!==null||item.ownerPid!==process.pid||!verifiedPreviews.has(item.id)))
+        throw new Error('Resolve the pending workspace revert before sending another message.')
       const canonical = await absoluteMentionText(start, rootForProject,(id,alias)=>history.validateAttachment(id,alias))
       canonicalText = canonical.text
       // Check account/model access before committing destructive conversation
@@ -721,8 +722,8 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
             protectedMutationPath(target,currentWorkspace)
             // Do not delete/mutate another registered project's root or ancestor.
             if(listProjectRoots&&(await listProjectRoots()).some(p=>insidePath(target,p.root)))throw new WorkspaceAccessError('A saved project root or ancestor cannot be modified by file tools.')
-            const pending=await history.projectRevertStatus(start.projectId)
-            if(pending&&(pending.state!=='preview'||pending.inflight!==null||pending.ownerPid!==process.pid||!verifiedPreviews.has(pending.id)||pending.threadId===start.threadId))
+            const peers=await history.projectRevertStatuses(start.projectId)
+            if(peers.some(item=>item.state!=='preview'||item.inflight!==null||item.ownerPid!==process.pid||!verifiedPreviews.has(item.id)||item.threadId===start.threadId))
               throw new WorkspaceAccessError('Resolve the pending workspace revert before modifying files.')
             guardId=await checkDraft(prepared,signal)
             signal.throwIfAborted()
@@ -774,6 +775,20 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           try{return await registry.dispatch(...args)}
           finally{activeDispatches--;flushReceipts()}
         }
+        // Hidden preflight uses the actual registry and guarded Read, but no
+        // receipt callback and no mutation capabilities. Do not persist the
+        // app-generated tool call records as genuine model activity.
+        const instructionRoot=await workspaceRoot(start.projectId)
+        const hiddenRegistry=createWorkspaceRegistry(async()=>instructionRoot,undefined,{
+          mode:'Manual',ask:async()=>{throw new Error('Preflight cannot request approval.')},
+          apply:async()=>{throw new Error('Preflight cannot write files.')},
+          recycle:async()=>{throw new Error('Preflight cannot delete files.')},
+        },discoveryBudget,undefined,terminal)
+        const described=await describePreflight(hiddenRegistry.dispatch,Boolean(terminal),controller.signal)
+        const instructions=await instructionCache.read(start.threadId,instructionRoot,controller.signal)
+        request.codeModePreflight=preflightMessages([...described,...instructions])
+        if(instructionRoot!==await workspaceRoot(start.projectId))throw new WorkspaceAccessError('The project location changed while reading workspace instructions.')
+        controller.signal.throwIfAborted()
         const usage = await runCodeMode(request, connection.context, connection.kind === 'custom', controller.signal, emit, dispatch,
           async (stepRequest, signal, deliverStep, step) => connection.kind === 'custom'
             ? (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, stepRequest, signal, deliverStep, fetch, step)

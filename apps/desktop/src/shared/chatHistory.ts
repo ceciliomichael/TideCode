@@ -37,7 +37,6 @@ export interface ChatHistoryBridge {
   listAttachments(threadId:string):Promise<AiResult<ChatAttachment[]>>
   attachmentPreview(threadId:string,alias:string):Promise<AiResult<import('./projectPreview').ProjectImage>>
   list(): Promise<AiResult<ChatThreadMetadata[]>>
-  projectExample(projectId: string): Promise<AiResult<CodeModeExample>>
   read(id: string, deferActivity?: boolean): Promise<AiResult<StoredChatMessage[]>>
   readActivity(id: string, runId: string): Promise<AiResult<SavedChatActivity>>
   branch(id: string, turnId: string): Promise<AiResult<ChatThreadMetadata>>

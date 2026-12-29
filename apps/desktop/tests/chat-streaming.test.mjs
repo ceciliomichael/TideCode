@@ -28,3 +28,37 @@ test('batching preserves exact text, whitespace, reasoning boundaries and source
   assert.equal(original.text,'')
   assert.equal(appendChatStreamDeltas(original,[]),original)
 })
+test('adjacent reasoning is grouped only when no assistant text or receipt separates it',async()=>{
+  const {groupReasoningForDisplay}=await import('../src/shared/reasoningTimeline.ts')
+  const reasoning='one two three four five'
+  const spans=[
+    {start:0,end:4,receiptIndex:0,startedAt:1,finishedAt:3},
+    {start:4,end:8,receiptIndex:0,startedAt:5,finishedAt:7},
+    {start:8,end:14,receiptIndex:0,startedAt:8,finishedAt:10},
+    {start:14,end:19,receiptIndex:1,startedAt:12,finishedAt:14},
+    {start:19,end:23,receiptIndex:1,startedAt:15},
+  ]
+  const texts=[{start:0,end:7,receiptIndex:0,reasoningIndex:2,intermediate:true}]
+  const grouped=groupReasoningForDisplay(spans,reasoning,texts,1)
+  assert.deepEqual(grouped.get(0).map(g=>[g.firstIndex,g.lastIndex]),[[0,1],[2,2]])
+  assert.deepEqual(grouped.get(1).map(g=>[g.firstIndex,g.lastIndex]),[[3,4]])
+  assert.equal(grouped.get(1)[0].segments.at(-1).finishedAt,undefined)
+  assert.equal(spans.length,5,'Presentation does not modify saved chronology')
+})
+
+test('pending tool time is excluded from adjacent reasoning durations',()=>{
+  const events=[
+    {type:'reasoning',delta:'one',at:100},
+    {type:'working',at:200},
+    {type:'reasoning',delta:'two',at:1200},
+    {type:'working',at:1500},
+    {type:'tool',receipts:[{id:'receipt'}],at:2500},
+  ]
+  let spans=[],length=0
+  for(const event of events){
+    spans=advanceReasoning(spans,event,length,0,event.at)
+    if(event.type==='reasoning')length+=event.delta.length
+  }
+  assert.deepEqual(spans.map(s=>[s.startedAt,s.finishedAt]),[[100,200],[1200,1500]])
+  assert.equal(spans.reduce((sum,s)=>sum+s.finishedAt-s.startedAt,0),400)
+})

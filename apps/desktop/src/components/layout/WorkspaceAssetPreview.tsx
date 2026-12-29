@@ -46,7 +46,7 @@ export function WorkspaceAssetPreview(props: Props) {
   const [image, setImage] = useState<DecodedAsset>()
   const [failed, setFailed] = useState<Blob>()
   const [zoom, setZoom] = useState<ZoomMode>(viewState?.path === path ? viewState.zoom ?? 'fit' : 'fit')
-  const [resolvedZoom, setResolvedZoom] = useState(1)
+  const [resolvedZoom, setResolvedZoom] = useState<number>()
   const [resetKey, setResetKey] = useState(0)
   const fittedPath = useRef<string | undefined>(viewState?.path === path ? path : undefined)
   const report = useRef(onCacheBytes)
@@ -141,7 +141,7 @@ export function WorkspaceAssetPreview(props: Props) {
       blob && failed === blob ? 'This ' + itemLabel + ' could not be displayed.' : undefined
   const nav = useDiagramNavigation({
     natural, zoom, onZoomChange: changeZoom, onResolvedZoom: setResolvedZoom,
-    resetKey, gantt: false, active: active && Boolean(image && image.path === path), cameraState,
+    resetKey, gantt: false, active: active && ready, cameraState,
   })
   const viewport = nav.viewport
   useLayoutEffect(() => {
@@ -190,7 +190,7 @@ export function WorkspaceAssetPreview(props: Props) {
       </div>
     </div>
     <div className={styles.controls} role="group" aria-label={previewLabel + ' controls'}>
-      <DiagramToolbar zoom={resolvedZoom} onZoomChange={changeZoom} onFit={fit} disabled={!image || Boolean(pageError)} />
+      <DiagramToolbar zoom={ready ? resolvedZoom : undefined} onZoomChange={changeZoom} onFit={fit} disabled={!ready || Boolean(pageError)} />
       {active && <DiagramGalleryNavigation itemLabel={itemLabel} activeId={path} onSelect={choose}
         entries={paths.map(id => ({ id, title: id.split('/').at(-1) ?? id }))} />}
     </div>

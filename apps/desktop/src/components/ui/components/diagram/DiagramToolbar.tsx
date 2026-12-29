@@ -8,7 +8,8 @@ import { useMergedRef } from "../../utilities/useMergedRef";
 import { useToolbarDrag } from "./viewer/useToolbarDrag";
 import s from "./Diagram.module.css";
 export interface DiagramToolbarProps extends ElementProps<"div", "children"> {
-  zoom: number;
+  /** The measured zoom; undefined until the viewport is ready. */
+  zoom: number | undefined;
   onZoomChange: (zoom: number) => void;
   onFit: () => void;
   onExport?: () => void | Promise<void>;
@@ -133,8 +134,10 @@ export function DiagramToolbar({
           className={s.viewerAction}
           size="sm"
           variant="ghost"
-          disabled={disabled || zoom <= 0.25}
-          onClick={() => onZoomChange(Math.max(0.25, zoom - 0.25))}
+          disabled={disabled || zoom === undefined || zoom <= 0.25}
+          onClick={() => {
+            if (zoom !== undefined) onZoomChange(Math.max(0.25, zoom - 0.25));
+          }}
         >
           <svg
             viewBox="0 0 16 16"
@@ -147,8 +150,8 @@ export function DiagramToolbar({
           </svg>
         </IconButton>
       </Tooltip>
-      <span className={s.zoomValue} aria-live="polite">
-        {Math.round(zoom * 100)}%
+      <span className={s.zoomValue} data-diagram-zoom="" aria-live="polite">
+        {zoom === undefined ? null : Math.round(zoom * 100) + "%"}
       </span>
       <Tooltip content="Zoom in">
         <IconButton
@@ -156,8 +159,10 @@ export function DiagramToolbar({
           className={s.viewerAction}
           size="sm"
           variant="ghost"
-          disabled={disabled || zoom >= 3}
-          onClick={() => onZoomChange(Math.min(3, zoom + 0.25))}
+          disabled={disabled || zoom === undefined || zoom >= 3}
+          onClick={() => {
+            if (zoom !== undefined) onZoomChange(Math.min(3, zoom + 0.25));
+          }}
         >
           <svg
             viewBox="0 0 16 16"

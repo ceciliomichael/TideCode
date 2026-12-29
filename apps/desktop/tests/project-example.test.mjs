@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ChatStore } from '../electron/chat/chatStore.ts'
-import { detectProjectExample } from '../electron/chat/projectExample.ts'
+import { detectProjectInstructionFiles } from '../electron/chat/projectExample.ts'
 import { codeModeExample, projectInstructionNames } from '../src/shared/codeModePrompt.ts'
 
 const request = (id, threadId) => ({id,threadId,projectId:'project',profileId:'profile',model:'model',title:'Test',text:'Hello'})
@@ -20,92 +20,50 @@ async function fixture(t) {
   return root
 }
 
-test('project example detects all actual root filename combinations without reading content',async t=>{
-  const temp = await fixture(t)
-  for(let mask=0;mask<8;mask++) {
-    const dir = path.join(temp,String(mask)); await mkdir(dir)
-    const existing = projectInstructionNames.filter((_,i)=>mask & (1<<i))
-    for (const name of existing) await writeFile(path.join(dir,name),'PRIVATE PROJECT RULE')
-    await mkdir(path.join(dir,'nested')); await writeFile(path.join(dir,'nested','AGENTS.md'),'PRIVATE NESTED RULE')
-    const example = await detectProjectExample(dir)
-    for (const name of projectInstructionNames) {
-      assert.equal(example[0].content.includes(name),existing.includes(name))
-      assert.equal(example[1].content.includes(name),existing.includes(name))
-    }
-    assert.doesNotMatch(JSON.stringify(example),/PRIVATE/)
-    if (!existing.length) assert.deepEqual(example,codeModeExample)
-    else {
-      const assistant=example[1].content
-      assert.match(assistant,/workspace-specific instructions/); assert.match(assistant,/actually call tools.read/)
-      assert.match(assistant,/tools.read in exec/)
-      assert.match(assistant,/read every page before changes/)
-      assert.doesNotMatch(assistant,/discover the appropriate reading function with list/)
-    }
-
+test('root discovery detects actual filename combinations without reading file contents',async t=>{
+  const temp=await fixture(t)
+  for(let mask=0;mask<2;mask++){
+    const dir=path.join(temp,String(mask));await mkdir(dir)
+    const existing=projectInstructionNames.filter((_,i)=>mask&(1<<i))
+    for(const name of existing)await writeFile(path.join(dir,name),'PRIVATE PROJECT RULE')
+    await mkdir(path.join(dir,'nested'));await writeFile(path.join(dir,'nested','AGENTS.md'),'PRIVATE NESTED RULE')
+    await writeFile(path.join(dir,'CLAUDE.md'),'IGNORED');await writeFile(path.join(dir,'INSTRUCTIONS.md'),'IGNORED')
+    assert.deepEqual(await detectProjectInstructionFiles(dir),existing)
   }
-  const dir = path.join(temp,'not-files'); await mkdir(dir)
-  await mkdir(path.join(dir,'AGENTS.md'))
-  const outside = path.join(temp,'outside.md'); await writeFile(outside,'PRIVATE OUTSIDE RULE')
-  try { await symlink(outside,path.join(dir,'CLAUDE.md'),'file') }
-  catch (error) { if (error.code!=='EPERM' && error.code!=='EACCES') throw error }
-  assert.deepEqual(await detectProjectExample(dir),codeModeExample)
+  const dir=path.join(temp,'not-files');await mkdir(dir);await mkdir(path.join(dir,'AGENTS.md'))
+  const outside=path.join(temp,'outside.md');await writeFile(outside,'PRIVATE OUTSIDE RULE')
+  try{await symlink(outside,path.join(dir,'CLAUDE.md'),'file')}catch(error){if(!['EPERM','EACCES'].includes(error.code))throw error}
+  assert.deepEqual(await detectProjectInstructionFiles(dir),[])
 })
 
-test('the exact detected example is persisted separately from real turns and inherited by a branch',async t=>{
-  const temp = await fixture(t)
-  const root=path.join(temp,'project');await mkdir(root)
-  const home=path.join(temp,'home');await mkdir(home)
-  await writeFile(path.join(root,'agents.md'),'PRIVATE PROJECT RULE')
-  let store=new ChatStore(home,async()=>root)
-  try {
-    const before=await store.projectExample('project')
-    assert.match(before[0].content,/agents\.md/)
-    assert.equal(before[0].content.includes('CLAUDE.md'),false)
-    const context=await store.begin(request('run-1','thread-1'))
-    assert.deepEqual(context,[{role:'user',content:'Hello'}])
-    const chosen=await store.threadExample('thread-1')
-    assert.deepEqual(chosen,before)
-    await store.checkpoint('run-1','Reply','',1,null,{id:'run-1',type:'completed'})
-    assert.deepEqual((await store.list())[0].codeModeExample,chosen)
-    assert.equal((await store.read('thread-1')).length,2)
-    await unlink(path.join(root,'agents.md'))
-    await writeFile(path.join(root,'CLAUDE.md'),'DIFFERENT')
-    await store.close(); store=new ChatStore(home,async()=>root)
-    assert.deepEqual(await store.threadExample('thread-1'),chosen)
-    const branched=await store.branch('thread-1','run-1')
-    assert.deepEqual(branched.codeModeExample,chosen)
-    assert.deepEqual(await store.threadExample(branched.id),chosen)
-    await store.begin(request('run-2','thread-1'))
-    assert.deepEqual(await store.threadExample('thread-1'),chosen)
-    await store.begin(request('new-run','new-thread'))
-    assert.match((await store.threadExample('new-thread'))[0].content,/CLAUDE\.md/)
-    assert.doesNotMatch((await store.threadExample('new-thread'))[0].content,/agents\.md/i)
-  } finally { await store.close() }
-})
-
-test('retired describe primers upgrade without detecting new or unrelated instruction filenames',async t=>{
+test('single user primer is separate from genuine turns, stable across branch and migrated older primers',async t=>{
   const temp=await fixture(t),root=path.join(temp,'project'),home=path.join(temp,'home')
-  await mkdir(root);await mkdir(home)
-  await writeFile(path.join(root,'CLAUDE.md'),'Different current file')
+  await mkdir(root);await mkdir(home);await writeFile(path.join(root,'agents.md'),'PRIVATE RULE')
   let store=new ChatStore(home,async()=>root)
   try{
-    await store.begin(request('old-run','old-thread'))
-    await store.checkpoint('old-run','Reply','',1,null,{id:'old-run',type:'completed'})
+    assert.equal(codeModeExample.length,1)
+    assert.equal(codeModeExample[0].role,'user')
+    assert.doesNotMatch(JSON.stringify(codeModeExample),/PRIVATE RULE|<workspace_functions>/)
+    assert.match(codeModeExample[0].content,/AGENTS.md instructions/)
+    const context=await store.begin(request('run-1','thread-1'))
+    assert.deepEqual(context,[{role:'user',content:'Hello'}])
+    assert.deepEqual(await store.threadExample('thread-1'),codeModeExample)
+    await store.checkpoint('run-1','Reply','',1,null,{id:'run-1',type:'completed'})
+    assert.equal((await store.read('thread-1')).length,2)
     await store.close()
     const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
     db.prepare('UPDATE threads SET example_json=? WHERE id=?').run(JSON.stringify([
-      {role:'user',content:'Please also read agents.md for my project instructions.'},
-      {role:'assistant',content:'Discover with list then describe read and call exec.'}
-    ]),'old-thread')
+      {role:'user',content:'Please read AGENTS.md.'},
+      {role:'assistant',content:'<workspace_functions>obsolete contract</workspace_functions>'}
+    ]),'thread-1')
     db.close()
     store=new ChatStore(home,async()=>root)
-    const updated=await store.threadExample('old-thread')
-    assert.match(updated[0].content,/agents\.md/)
-    assert.doesNotMatch(updated[0].content,/CLAUDE\.md/)
-    assert.doesNotMatch(updated[1].content,/\bdescribe\b/i)
-    assert.match(updated[1].content,/actually call tools.read/)
-    await store.begin(request('new-run','old-thread'))
-    assert.deepEqual(await store.threadExample('old-thread'),updated)
+    assert.deepEqual(await store.threadExample('thread-1'),codeModeExample)
+    assert.deepEqual((await store.list())[0].codeModeExample,codeModeExample)
+    const branched=await store.branch('thread-1','run-1')
+    assert.deepEqual(branched.codeModeExample,codeModeExample)
+    await store.begin(request('run-2','thread-1'))
+    assert.deepEqual(await store.threadExample('thread-1'),codeModeExample)
   }finally{await store.close()}
 })
 
@@ -131,7 +89,7 @@ test('legacy primer and stored result wrapper are upgraded without exposing appr
     assert.deepEqual(JSON.parse(context.find(m=>m.role==='tool').content[0].output.value),{kind:'directory',entries:[]})
     assert.equal(context.find(m=>m.role==='tool').content[0].toolCallId,'fixture')
     const primer=await store.threadExample(run.threadId)
-    assert.match(primer[0].content,/agents.md/)
+    assert.deepEqual(primer,codeModeExample)
     assert.doesNotMatch(JSON.stringify(primer),/approvalMode|requireApproval|Approve for me/)
     const first=[]
     await store.begin({...request('new-auto-run','new-auto-thread'),approvalMode:'Approve for me'},undefined,undefined,first)

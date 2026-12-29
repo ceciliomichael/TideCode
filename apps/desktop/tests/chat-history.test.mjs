@@ -70,6 +70,41 @@ test('chat history durably saves messages and metadata, isolates projects, and d
   } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
 })
 
+test('stable reverted chats can be archived, restored and deleted without altering peer journals', async () => {
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-archive-revert-'))
+  let store=new ChatStore(home)
+  try {
+    for(const [id,thread] of [['turn-a','thread-a'],['turn-b','thread-b']]){
+      await store.begin(request(id,thread))
+      await store.checkpoint(id,'Done','',1,null,{id,type:'completed'})
+      await store.createRollback({id:'revert-'+thread,threadId:thread,turnId:id,tailId:id,projectId:'project-1',root:null,changes:[],state:'preview',inflight:null,ownerPid:process.pid,draft:{text:thread,mentions:[]}})
+    }
+    const first=await store.revertById('revert-thread-a')
+    const peer=await store.revertById('revert-thread-b')
+    await store.update('thread-a',{archived:true})
+    await store.close();store=new ChatStore(home)
+    assert.equal((await store.list()).find(t=>t.id==='thread-a').archived,true)
+    assert.deepEqual(await store.revertById(first.id),first)
+    await assert.rejects(store.prepareRedo(first,[]),/preview changed/)
+    await store.update('thread-a',{archived:false})
+    assert.deepEqual(await store.revertById(first.id),first)
+    await store.markRollback(first.id,'blocked',null)
+    await assert.rejects(store.update('thread-a',{archived:true}),/pending workspace revert/)
+    await store.markRollback(first.id,'preview',null)
+    await store.update('thread-a',{archived:true})
+    await store.markRollback(first.id,'redoing','file.txt')
+    await assert.rejects(store.deleteArchived('thread-a'),/pending workspace revert/)
+    await store.markRollback(first.id,'preview',null)
+    await store.deleteArchived('thread-a')
+    assert.equal(await store.revertById(first.id),undefined)
+    assert.deepEqual(await store.revertById(peer.id),peer)
+    await assert.rejects(store.read('thread-a'),/not found/)
+    await store.close();store=new ChatStore(home)
+    assert.deepEqual((await store.list()).map(t=>t.id),['thread-b'])
+    assert.deepEqual(await store.revertStatuses(),[{id:peer.id,threadId:peer.threadId,turnId:peer.turnId,tailId:peer.tailId,projectId:peer.projectId,root:peer.root,state:peer.state,inflight:peer.inflight,ownerPid:peer.ownerPid}])
+  } finally {await store.close();await rm(home,{recursive:true,force:true})}
+})
+
 test('a process exit without a clean shutdown preserves the latest checkpoint and recovers the interrupted run', async () => {
   const home = await mkdtemp(path.join(tmpdir(),'tidecode-crash-'))
   const module = new URL('../electron/chat/chatStore.ts',import.meta.url).href
@@ -427,9 +462,18 @@ test('Revert metadata and display paths never hydrate unrelated snapshot bodies'
     const add=db.prepare("INSERT INTO code_reverts(id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid) VALUES(?,?,?,?,?,NULL,?,'preview',NULL,?)")
     add.run('revert-a','chat-a','project-a','turn-a','tail-a',JSON.stringify([change,external]),process.pid)
     add.run('revert-b','chat-b','project-b','turn-b','tail-b',JSON.stringify([change]),process.pid)
+    // Recreate the v7 unique-project journal to exercise a real migration.
+    db.exec(`CREATE TABLE code_reverts_v7(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL UNIQUE,project_id TEXT NOT NULL UNIQUE,target_id TEXT NOT NULL,tail_id TEXT NOT NULL,root TEXT,changes_json TEXT NOT NULL,state TEXT NOT NULL,inflight TEXT,owner_pid INTEGER NOT NULL DEFAULT 0,draft_json TEXT);
+      INSERT INTO code_reverts_v7 SELECT id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid,draft_json FROM code_reverts;
+      DROP TABLE code_reverts; ALTER TABLE code_reverts_v7 RENAME TO code_reverts; PRAGMA user_version=7;`)
     db.close()
     store=new ChatStore(home)
     const meta=await store.projectRevertStatus('project-a')
+    const migrated=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    migrated.prepare("INSERT INTO code_reverts(id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid) VALUES(?,?,?,?,?,NULL,?,'preview',NULL,?)").run('revert-peer','chat-peer','project-a','turn-peer','tail-peer',JSON.stringify([change]),process.pid)
+    migrated.close()
+    assert.deepEqual((await store.projectRevertStatuses('project-a')).map(item=>item.id).sort(),['revert-a','revert-peer'])
+    await store.clearRollback('revert-peer')
     assert.equal(meta.turnId,'turn-a');assert.equal(meta.tailId,'tail-a')
     assert.ok(!('changes' in meta)&&!('draft' in meta))
     const summary=await store.revertSummary('revert-a')

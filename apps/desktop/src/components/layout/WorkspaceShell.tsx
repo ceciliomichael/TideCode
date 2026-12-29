@@ -3,7 +3,7 @@ import { PanelLeft, SquarePen } from 'lucide-react'
 import { IconButton } from '../ui/components/button/Button'
 import { Sidebar, SidebarDrawer } from '../ui/components/sidebar/Sidebar'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
-import { defaultWorkspaceLayout, type WorkspaceLayout } from '../../shared/workspaceState'
+import { defaultWorkspaceLayout, minimumChatSidebarWidth, type WorkspaceLayout } from '../../shared/workspaceState'
 import { SidebarResizeHandle } from './SidebarResizeHandle'
 import styles from './WorkspaceShell.module.css'
 
@@ -45,7 +45,7 @@ export function WorkspaceShell({
 
   const desktopOpen = layout.chatSidebarOpen
   const preferredWidth = layout.chatSidebarWidth
-  const minimumWidth = compact ? 220 : defaultWorkspaceLayout.chatSidebarWidth
+  const minimumWidth = compact ? 220 : minimumChatSidebarWidth
   const sidebarOpen = !compact && !mobile && desktopOpen
   const toggleLabel = (mobile ? mobileOpen : desktopOpen) ? 'Collapse sidebar' : 'Open sidebar'
 
@@ -120,6 +120,7 @@ export function WorkspaceShell({
         style={{
           '--preferred-sidebar-width': (compact ? Math.min(preferredWidth, 260) : preferredWidth) + 'px',
           '--minimum-sidebar-width': minimumWidth + 'px',
+          '--sidebar-max-base': defaultWorkspaceLayout.chatSidebarWidth + 'px',
           '--toolbar-inset': (SIDEBAR_PADDING + 1) + 'px',
         } as CSSProperties}
       >
@@ -166,6 +167,7 @@ export function WorkspaceShell({
             panel={sidebarPanel}
             controlsId={sidebarId}
             minWidth={minimumWidth}
+            maxBaseWidth={defaultWorkspaceLayout.chatSidebarWidth}
             disabled={!sidebarOpen || sidebarTransitioning}
             previewTarget={body}
             previewProperty="--workspace-sidebar-preview-width"

@@ -7,18 +7,19 @@ interface SidebarResizeHandleProps {
   label?: string
   controlsId: string
   minWidth: number
+  maxBaseWidth?: number
   disabled: boolean
   onResize: (width: number) => void
   previewTarget: RefObject<HTMLElement | null>
   previewProperty: string
 }
 
-function maximumWidth(minWidth: number) {
-  return Math.max(minWidth, Math.min(minWidth + window.innerWidth * 0.12, window.innerWidth - 360))
+function maximumWidth(minWidth: number, maxBaseWidth = minWidth) {
+  return Math.max(minWidth, Math.min(maxBaseWidth + window.innerWidth * 0.12, window.innerWidth - 360))
 }
 
 export function SidebarResizeHandle({
-  panel, controlsId, minWidth, disabled, onResize, previewTarget, previewProperty, reverse = false, label = 'Resize sidebar',
+  panel, controlsId, minWidth, maxBaseWidth = minWidth, disabled, onResize, previewTarget, previewProperty, reverse = false, label = 'Resize sidebar',
 }: SidebarResizeHandleProps) {
   const handle = useRef<HTMLDivElement>(null)
   const drag = useRef<{
@@ -48,7 +49,7 @@ export function SidebarResizeHandle({
       if (element!.getAttribute('aria-valuenow') !== value) element!.setAttribute('aria-valuenow', value)
     }
     function sync() {
-      element!.setAttribute('aria-valuemax', String(Math.round((reverse ? Math.max(minWidth, window.innerWidth * 0.5) : maximumWidth(minWidth)))))
+      element!.setAttribute('aria-valuemax', String(Math.round((reverse ? Math.max(minWidth, window.innerWidth * 0.5) : maximumWidth(minWidth, maxBaseWidth)))))
       updateWidth(sidebar!.getBoundingClientRect().width)
     }
     sync()
@@ -62,10 +63,10 @@ export function SidebarResizeHandle({
       observer.disconnect()
       window.removeEventListener('resize', sync)
     }
-  }, [panel, minWidth, disabled, reverse])
+  }, [panel, minWidth, maxBaseWidth, disabled, reverse])
 
   function clampWidth(width: number) {
-    return Math.max(minWidth, Math.min(width, (reverse ? Math.max(minWidth, window.innerWidth * 0.5) : maximumWidth(minWidth))))
+    return Math.max(minWidth, Math.min(width, (reverse ? Math.max(minWidth, window.innerWidth * 0.5) : maximumWidth(minWidth, maxBaseWidth))))
   }
 
   function finish(pointerId: number, finalX?: number) {
@@ -124,7 +125,7 @@ export function SidebarResizeHandle({
         const step = window.innerWidth / 100
         let next: number
         if (event.key === 'Home') next = minWidth
-        else if (event.key === 'End') next = (reverse ? Math.max(minWidth, window.innerWidth * 0.5) : maximumWidth(minWidth))
+        else if (event.key === 'End') next = (reverse ? Math.max(minWidth, window.innerWidth * 0.5) : maximumWidth(minWidth, maxBaseWidth))
         else if (event.key === 'ArrowLeft') next = width + (reverse ? step : -step)
         else if (event.key === 'ArrowRight') next = width + (reverse ? -step : step)
         else return

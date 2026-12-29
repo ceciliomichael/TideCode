@@ -31,18 +31,18 @@ test('native terminal approval, guarded cwd, cursor, cross-thread isolation and 
     asked++;assert.equal(preview.kind,'command');assert.equal(preview.path,path.join(root,'nested'));assert.ok(preview.command.includes('FIRST'));return allowed
   }}
   const {dispatch}=createWorkspaceRegistry(async()=>root,async receipt=>{receipts.push(receipt)},policy,8192,undefined,{manager,scope})
-  const code='return await tools.terminal({command:data.command,cwd:"@workspace/nested",waitMs:50})'
   const command='node -e "console.log(process.cwd());console.log(\'FIRST\');setTimeout(()=>{console.log(\'LAST\');process.exit(7)},500)"'
+  const code='return await tools.terminal({command:'+JSON.stringify(command)+',cwd:"@workspace/nested",waitMs:50})'
   for(const cwd of ['@workspace/../outside','file.txt','@attachments/x.png']){
     const invalid=await dispatch('terminal',{cwd,command},signal)
     assert.equal(invalid.status,'error')
   }
   assert.equal(asked,0)
-  const denied=await executeCodeMode(code,dispatch,signal,{command})
+  const denied=await executeCodeMode(code,dispatch,signal)
   assert.ok(denied instanceof DeferredOperation);assert.equal(asked,0)
   assert.equal((await denied.complete(signal)).result.status,'denied')
   allowed=true
-  const approved=await executeCodeMode(code,dispatch,signal,{command})
+  const approved=await executeCodeMode(code,dispatch,signal)
   assert.ok(approved instanceof DeferredOperation)
   let result=(await approved.complete(signal)).result
   assert.equal(asked,2)

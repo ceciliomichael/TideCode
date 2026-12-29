@@ -1,5 +1,5 @@
 import {
-  defaultWorkspaceLayout, maxExpandedFolders, maxPanelWidth, maxWorkspaceProjects, maxWorkspaceTabs,
+  defaultWorkspaceLayout, maxExpandedFolders, maxPanelWidth, maxWorkspaceProjects, maxWorkspaceTabs, minimumChatSidebarWidth,
   type ProjectTabs, type WorkspaceState, type EditorChatTabSnapshot,
 } from '../../src/shared/workspaceState'
 import { readProfileFile, writeProfileFile } from './profileStorage'
@@ -99,7 +99,7 @@ function normalize(value: unknown, known: ReadonlySet<string>): WorkspaceState {
       editorChatWidth: typeof layout.editorChatWidth === 'number' && Number.isFinite(layout.editorChatWidth)
         ? width(layout.editorChatWidth, 280, 280) : null,
       chatSidebarOpen: typeof layout.chatSidebarOpen === 'boolean' ? layout.chatSidebarOpen : defaults.chatSidebarOpen,
-      chatSidebarWidth: width(layout.chatSidebarWidth, 352, defaults.chatSidebarWidth),
+      chatSidebarWidth: width(layout.chatSidebarWidth, minimumChatSidebarWidth, defaults.chatSidebarWidth),
     },
     projectId: typeof savedId === 'string' && known.has(savedId) ? savedId : null,
     projectTabs: [],

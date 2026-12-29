@@ -348,6 +348,134 @@ async function run() {
     return
   }
   if(longEditor){
+    let chatSpacing, chatExplorerStyle
+    const readExplorerStyle=()=>js(()=>{
+      const row=[...document.querySelectorAll('[aria-label="Project files"] button')].find(e=>e.getClientRects().length&&e.textContent.trim()==='alpha.ts')
+      const style=getComputedStyle(row)
+      return {height:style.height,fontSize:style.fontSize,lineHeight:style.lineHeight,color:style.color}
+    })
+    const readMessageSpacing=()=>js(()=>{
+      const list=document.querySelector('[aria-label="Conversation"] [role=log]')
+      const user=list.querySelector('article[aria-label="You"]')
+      const assistant=list.querySelector('article[aria-label="Assistant"]')
+      const body=assistant.querySelector('[data-response-body]')
+      const userRect=user.getBoundingClientRect(), assistantRect=assistant.getBoundingClientRect()
+      const listStyle=getComputedStyle(list), assistantStyle=getComputedStyle(assistant)
+      return {padding:listStyle.padding,gap:listStyle.gap,
+        rowInset:Math.round(assistantRect.left-userRect.left),
+        contentInset:Math.round(body.getBoundingClientRect().left-userRect.left),
+        widthInset:Math.round(userRect.width-assistantRect.width),
+        assistantPadding:assistantStyle.paddingInline, lineHeight:assistantStyle.lineHeight,
+        userPadding:getComputedStyle(user.querySelector('[data-user-surface]')).padding}
+    })
+    if(currentCommand){
+      const rail='[role=separator][aria-label="Resize sidebar"]'
+      await until(selector=>!!document.querySelector(selector),rail)
+      assert.equal(await js(selector=>document.querySelector(selector).getAttribute('aria-valuemin'),rail),'240')
+      await js(selector=>document.querySelector(selector).dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true})),rail)
+      await until(()=>Math.abs(document.querySelector('[data-sidebar-panel]').getBoundingClientRect().width-240)<1)
+      await until(async()=> (await window.tidecodeProjects.readWorkspaceState()).value?.layout?.chatSidebarWidth===240)
+      await click('[aria-label="Conversation history"] button','Memory chat 0')
+      await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-4'))
+      const dimensions=await js(()=>{
+        const convo=document.querySelector('[aria-label="Conversation"]')
+        return {messages:convo.querySelector('[role=log]').getBoundingClientRect().width,
+          footer:document.querySelector('textarea[aria-label="Message"]').closest('footer')?.getBoundingClientRect().width,
+          cap:getComputedStyle(convo).getPropertyValue('--chat-width').trim()}
+      })
+      assert.equal(dimensions.cap,'560px')
+      chatSpacing=await readMessageSpacing()
+      assert.equal(chatSpacing.padding,'14px 2px')
+      assert.equal(chatSpacing.contentInset,9)
+      assert.ok(dimensions.messages<=560 && dimensions.footer<=560,JSON.stringify(dimensions))
+      if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+      const point=await js(()=>{
+        const user=document.querySelector('[aria-label="Conversation"] article[aria-label="You"]:last-of-type') ||
+          [...document.querySelectorAll('[aria-label="Conversation"] article[aria-label="You"]')].at(-1)
+        user.scrollIntoView({block:'center'})
+        const row=user.getBoundingClientRect(), bubble=user.querySelector('[data-user-surface]').getBoundingClientRect()
+        return {x:Math.round(row.right-18),y:Math.round(bubble.top+bubble.height/2),turn:user.dataset.turnId,bubbleRight:bubble.right}
+      })
+      assert.ok(point.x>point.bubbleRight)
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x,y:point.y,buttons:0,button:'none'})
+      await until(turn=>{
+        const row=document.querySelector('[aria-label="You"][data-turn-id="'+turn+'"]')
+        const actions=row?.nextElementSibling?.querySelector('[class*="responseActions"]')
+        return row?.matches(':hover') && actions && getComputedStyle(actions).opacity==='1'
+      },point.turn)
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1,buttons:0,button:'none'})
+      await until(turn=>{
+        const row=document.querySelector('[aria-label="You"][data-turn-id="'+turn+'"]')
+        const actions=row?.nextElementSibling?.querySelector('[class*="responseActions"]')
+        return actions&&getComputedStyle(actions).opacity==='0'
+      },point.turn)
+      await label('New chat')
+      const icon=await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),svg=row?.querySelector('svg');return {width:svg&&parseFloat(getComputedStyle(svg).width),height:svg&&parseFloat(getComputedStyle(svg).height),description:!!row?.querySelector('[data-command-description]')}})
+      assert.deepEqual(icon,{width:20,height:20,description:true})
+      await win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+      await until(()=>!document.querySelector('dialog[open]'))
+      console.log('PASS: Chat View narrower column, persisted 240px sidebar, full user-row hover and two-line icon')
+      assert.ok(await js(()=>!document.querySelector('button[aria-label="Explorer"],button[aria-label="Search"]')))
+      await label('Open side panel')
+      await until(()=>document.querySelector('[aria-label="Source Control panel"]')?.getClientRects().length)
+      const openPanel=async name=>{await label('Open panels');await until(()=>document.querySelector('[role="menu"][aria-label="Open panels"]')?.getClientRects().length);await click('[role="menuitem"]',name)}
+      const controls=await js(()=>['Open panels','Collapse side panel'].map(label=>{
+        const el=document.querySelector('button[aria-label="'+label+'"]'), rect=el.getBoundingClientRect(), glyph=el.querySelector('svg').getBoundingClientRect()
+        return {size:[rect.width,rect.height],glyph:[glyph.width,glyph.height],center:rect.top+rect.height/2,glyphCenter:glyph.top+glyph.height/2}
+      }))
+      assert.deepEqual(controls[0].size,[26,26])
+      assert.deepEqual(controls[0].glyph,[16,16])
+      assert.deepEqual(controls[0],controls[1],'Plus and collapse have identical scale and vertical alignment')
+      assert.ok(await js(()=>!document.querySelector('button[aria-label="Terminal"]')))
+      await label('Open panels')
+      await until(()=>document.querySelector('[role="menu"][aria-label="Open panels"]')?.getClientRects().length)
+      const menuScale=await js(()=>{
+        const menu=document.querySelector('[role="menu"][aria-label="Open panels"]')
+        return {width:menu.getBoundingClientRect().width,items:[...menu.querySelectorAll('[role="menuitem"]')].map(item=>({
+          height:item.getBoundingClientRect().height,font:getComputedStyle(item).fontSize,icon:item.querySelector('svg').getBoundingClientRect().height
+        }))}
+      })
+      assert.ok(menuScale.width>=148 && menuScale.width<=160,JSON.stringify(menuScale))
+      assert.equal(menuScale.items.length,4)
+      assert.ok(menuScale.items.every(item=>item.height>=26&&item.height<=28&&item.font==='12px'&&item.icon===14),JSON.stringify(menuScale))
+      await click('[role="menuitem"]','Explorer')
+      await entry('alpha.ts')
+      chatExplorerStyle=await readExplorerStyle()
+      assert.equal(chatExplorerStyle.height,'32px')
+      assert.equal(await js(()=>document.querySelector('[data-tab-id="chat-explorer"]').getAttribute('aria-pressed')),'true')
+      await click(explored,'alpha.ts')
+      await until(()=>document.querySelector('[aria-label="File panel"] .monaco-editor')?.getClientRects().length)
+      await openPanel('Search')
+      await until(()=>document.activeElement?.getAttribute('aria-label')==='Search project files')
+      await js(()=>{
+        const input=document.querySelector('input[aria-label="Search project files"]')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'betaProbe799')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      })
+      await until(()=>document.querySelector('button[aria-label^="beta.ts, line 800,"]')?.getClientRects().length)
+      await click('button[aria-label^="beta.ts, line 800,"]')
+      await until(()=>document.querySelector('[aria-label="File panel"] [data-tab-id="beta.ts"][aria-pressed="true"]') && document.querySelector('[aria-label="File panel"] .view-lines')?.textContent.includes('betaProbe799'))
+      await label('Search tab')
+      await until(()=>document.querySelector('input[aria-label="Search project files"]').value==='betaProbe799')
+      await label('Explorer tab')
+      await entry('alpha.ts')
+      await label('Search tab')
+      await until(()=>document.querySelector('input[aria-label="Search project files"]').value==='betaProbe799')
+      await label('Close Search tab')
+      await until(()=>!document.querySelector('[data-tab-id="chat-search"]'))
+      await openPanel('Search')
+      await until(()=>document.querySelector('input[aria-label="Search project files"]').value==='')
+      await label('Source Control tab')
+      await until(()=>document.querySelector('[aria-label="Source Control panel"]')?.getClientRects().length)
+      await openPanel('Terminal')
+      await until(()=>document.querySelector('section[aria-label="Terminal"]:not([hidden])')?.getClientRects().length)
+      await openPanel('Hide terminal')
+      await until(()=>!document.querySelector('section[aria-label="Terminal"]:not([hidden])')?.getClientRects().length)
+      await label('Collapse side panel')
+      await until(()=>!document.querySelector('button[aria-label="Open panels"]'))
+      console.log('PASS: aligned compact panel menu, Explorer/Search tabs, real file and search navigation, terminal toggle and collapse')
+
+    }
     await label('New chat')
     await click('[data-command-id="settings"]')
     await click('button', 'Editor View')
@@ -358,6 +486,7 @@ async function run() {
     await entry('alpha.ts')
     const openThread=async id=>{await label('Chat history');await until(id=>!!document.querySelector('[data-command-id="thread-'+id+'"]'),id);await click('[data-command-id="thread-'+id+'"]')}
     if(currentCommand){
+      assert.deepEqual(await readExplorerStyle(),chatExplorerStyle,'Explorer has the same row styling in both views')
       const close=async()=>{await win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});await until(()=>!document.querySelector('dialog[open]'))}
       const assertCurrent=async(id,history=false)=>{
         await until(id=>!!document.querySelector('dialog[open] [data-command-id="'+id+'"][aria-current="true"]'),id)
@@ -400,6 +529,8 @@ async function run() {
       await entry('alpha.ts')
       await openThread('memory-chat-0')
       await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-0-4'))
+      assert.deepEqual(await readMessageSpacing(),chatSpacing,'Chat View and Editor View have matching message geometry')
+      console.log('PASS: shared compact message spacing and alignment in both views')
       await label('Chat history');await assertCurrent('thread-memory-chat-0',true);await assertHover('thread-memory-chat-0','thread-memory-chat-1',true);await close()
       await openThread('memory-chat-1')
       await until(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Example memory-chat-1-4'))

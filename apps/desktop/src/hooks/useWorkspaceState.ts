@@ -11,7 +11,6 @@ interface WorkspaceStartup {
   projects: WorkspaceProject[]
   projectsError?: string
   reverts?: RevertPreview[]
-  resumeRevert?: RevertPreview
   releaseReverts?: () => void
 }
 
@@ -20,30 +19,24 @@ const browserStartup: WorkspaceStartup = { state: null, projects: [] }
 export function useWorkspaceStartup(bridge: ProjectWorkspaceBridge | undefined) {
   const [startup, setStartup] = useState<WorkspaceStartup | null>(() => bridge ? null : browserStartup)
   const releaseReverts=useCallback(()=>{
-    setStartup(previous=>previous?.reverts?.length?{...previous,reverts:undefined,resumeRevert:undefined}:previous)
+    setStartup(previous=>previous?.reverts?.length?{...previous,reverts:undefined}:previous)
   },[])
   useEffect(() => {
     if (!bridge) return
     let live = true
     const projects = bridge.listProjects().catch(() => ({ ok: false as const, message: 'Saved projects could not be loaded.' }))
     const workspace = bridge.readWorkspaceState().catch(() => ({ ok: true as const, value: null }))
-    // Resolve stable rollback ownership before mounting a resumed editor. A
-    // journaled preview takes precedence over a stale layout saved before exit.
+    // Resolve rollback ownership without overriding the saved chat selection.
     const reverts = window.tidecodeAi?.pendingReverts?.().catch(() => undefined)
     void Promise.all([projects, workspace, reverts]).then(([catalog, state, pending]) => {
       if (!live) return
       const saved = state.ok ? state.value : null
       const sessions = pending?.ok ? pending.value : []
-      const ready = sessions.filter(item => item.state === 'preview' && item.resumable)
-      const resumeRevert = ready.find(item => item.threadId === saved?.activeChatId) ?? ready[0]
-      const projectId = catalog.ok && resumeRevert && catalog.value.some(project => project.id === resumeRevert.projectId) ? resumeRevert.projectId : null
-      const restored = resumeRevert ? saved ?? defaultWorkspaceState('editor') : saved
       setStartup({
-        state: resumeRevert && restored ? { ...restored, projectId, activeChatId: resumeRevert.threadId,
-          layout: { ...restored.layout, editorChatOpen: true } } : restored,
+        state: saved,
         projects: catalog.ok ? catalog.value : [],
         projectsError: catalog.ok ? undefined : catalog.message,
-        reverts: sessions, resumeRevert, releaseReverts,
+        reverts: sessions, releaseReverts,
       })
     })
     return () => { live = false }

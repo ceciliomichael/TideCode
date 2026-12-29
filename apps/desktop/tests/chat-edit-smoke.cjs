@@ -49,7 +49,10 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const awaitDone = () => until('!!' + visibleButton('Send message') + ' && !' + visibleButton('Stop response'),'Generation reaches terminal state',120)
   const newThread = async () => {
     await click('New chat')
-    if (await js(`!!document.querySelector('[data-command-id="new-thread"]')`)) await clickText('[data-command-id]','New thread')
+    if (await js(`!!document.querySelector('[data-command-id="choose-project"]')`)) {
+      await clickText('[data-command-id]','New thread in...')
+      await clickText('[data-command-id]','Alpha')
+    }
     await until('!!' + main + ' && ' + users + '.length===0','New thread has its own empty message list')
   }
   const hoverRevert = async target => {

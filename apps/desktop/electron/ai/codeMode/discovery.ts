@@ -19,14 +19,14 @@ const intents: Record<string, Intent> = {
     phrases: ['find file','find text','search files','search content','search code','find references','find occurrences','find symbol','search directory','locate file','file name','filename search','text search','regular expression','look for','look up','list matching files','list files recursively','recursive file listing','find all files','find files by name','find file content','search file content','search file name','search filenames','search text across files','search across files','full text search','find definition','find function','find usage','find usages','find pattern','locate symbol','list files by extension','list files containing','list files with extension','list nested files','search subdirectories','recursive search','glob pattern','find matching files','ripgrep search','check where','where is'],
     subjects: ['file','path','filename','name','text','content','code','regex','pattern','match','occurrence','reference','directory','folder'],
   },
-  write: {
-    actions: ['write','create','generate','save','overwrite','make','persist','produce','output','emit','initialize','add','author','compose','construct','populate','touch'],
-    phrases: ['write file','write text','create file','create document','new file','make file','add file','generate file','save file','overwrite file','replace file','replace entire file','replace whole file','write source code','save content','create source file','create new','whole file','new document','write new file','write multiple files','create multiple files','create empty file','create text file','make new document','save to disk','write to disk','create html','generate html','write html','write file content','write whole file','replace file content','rewrite entire file','rewrite whole file','overwrite existing file','save entire file','create script','create config','materialize file','initialize file'],
-    subjects: ['file','document','source','code','text','content','revision'],
+  create_file: {
+    actions: ['write','create','generate','save','make','persist','produce','output','emit','initialize','add','author','compose','construct','populate','touch'],
+    phrases: ['write file','write text','save source code','writefile','create file','create document','new file','make file','add file','generate file','save file','create source file','create new','write new file','write multiple files','create multiple files','create empty file','create text file','create html','generate html','write html','create script','create config','materialize file'],
+    subjects: ['file','document','source','code','text','content'],
   },
-  edit: {
-    actions: ['patch','edit','modify','update','change','replace','insert','append','prepend','fix','refactor','adjust','correct','revise','substitute','amend','alter','repair','transform','rewrite','format'],
-    phrases: ['edit file','modify file','update file','change code','edit text','replace text','replace line','replace snippet','find replace','find and replace','search and replace','insert text','add line','remove line','delete line','remove text','delete text','remove content','delete content','clear content','append text','prepend text','partial edit','apply patch','edit existing file','change existing file','rename variable','rename symbol','edit file content','modify file content','update file content','change file content','change variable','rename function','replace portion','replace selected text','replace part of file','replace block','change specific line','insert line','append line','prepend line','remove code','delete code','remove variable','delete variable','remove function','delete function','remove symbol','delete symbol','clear file','clear document','wipe file content','remove snippet','remove file content','delete file content','clear file content','empty file','truncate file','change indentation','format code','update existing document','fix bug','apply diff','patch file','small change','targeted edit','edit in place'],
+  edit_file: {
+    actions: ['patch','edit','modify','update','change','replace','insert','append','prepend','fix','refactor','adjust','correct','revise','substitute','amend','alter','repair','transform','rewrite','format','overwrite'],
+    phrases: ['edit file','modify file','update file','change code','edit text','replace text','replace line','replace snippet','find replace','find and replace','search and replace','insert text','add line','remove line','delete line','remove text','delete text','remove content','delete content','clear content','append text','prepend text','partial edit','apply patch','edit existing file','change existing file','rename variable','rename symbol','edit file content','modify file content','update file content','change file content','change variable','rename function','replace portion','replace selected text','replace part of file','replace block','change specific line','insert line','append line','prepend line','remove code','delete code','remove variable','delete variable','remove function','delete function','remove symbol','clear file','clear document','wipe file content','remove snippet','remove file content','delete file content','clear file content','empty file','truncate file','change indentation','format code','update existing document','fix bug','apply diff','patch file','small change','targeted edit','edit in place','overwrite file','replace whole file','replace entire file','rewrite whole file','overwrite whole file','overwrite existing file','write whole file','replace file content','rewrite entire file','delete contents of file','clear a file'],
     subjects: ['file','document','code','text','content','line','snippet','edit','diff','patch','replacement'],
   },
   delete: {
@@ -102,7 +102,7 @@ function nearAction(a: string, b: string) {
 
 const intentIndex = Object.entries(intents).map(([name,intent]) => ({
   name,
-  actions: new Set([name,...intent.actions].flatMap(terms)),
+  actions: new Set(intent.actions.flatMap(terms)),
   phrases: intent.phrases.map(phrase => terms(phrase).filter(word=>!ignored.has(word))).filter(phrase=>phrase.length>=2),
   subjects: new Set([...intent.subjects,'filesystem'].flatMap(terms)),
 }))
@@ -138,10 +138,10 @@ export function rankDiscovery<T extends Discoverable>(contracts: readonly T[], q
     if (consumed.has(index)) continue
     const word=words[index]
     const exact=intentIndex.filter(intent=>intent.actions.has(word))
-    const fuzzy=exact.length || intentIndex.some(intent=>intent.subjects.has(word)) ? [] : intentIndex.filter(intent=>nearAction(word,intent.name))
+    const fuzzy=exact.length || intentIndex.some(intent=>intent.subjects.has(word)) ? [] : intentIndex.filter(intent=>nearAction(word,intent.name)||(((intent.name==='create_file'&&nearAction(word,'write'))||(intent.name==='edit_file'&&nearAction(word,'edit')))))
     const matches=exact.length ? exact : fuzzy.length===1 ? fuzzy : []
     for (const intent of matches) {
-      if (directoryOnly && (intent.name==='write'||intent.name==='edit')) continue
+      if (directoryOnly && ['create_file','edit_file'].includes(intent.name)) continue
       scores.set(intent.name,(scores.get(intent.name)??0)+(exact.length?35:20))
     }
   }

@@ -56,3 +56,24 @@ export function finalAssistantText(text: string, segments?: AssistantTextSegment
   const last = segments?.at(-1)
   return last ? (last.intermediate ? '' : text.slice(last.start, last.end)) : text
 }
+
+/** Merge adjacent visible reasoning spans, never across visible text or tools.
+ * Keep original indices so intermediate text remains correctly ordered. */
+export function groupReasoningForDisplay(segments: readonly ReasoningSegment[], reasoning: string,
+  intermediate: readonly AssistantTextSegment[], receiptCount: number) {
+  const bound = (index: number) => Math.max(0,Math.min(receiptCount,index))
+  const groups = new Map<number, {firstIndex:number;lastIndex:number;segments:ReasoningSegment[]}[]>()
+  segments.forEach((segment,index)=>{
+    if(!reasoning.slice(segment.start,segment.end).trim())return
+    const slot=bound(segment.receiptIndex)
+    const list=groups.get(slot)??[]
+    const previous=list.at(-1)
+    const separated=previous&&intermediate.some(text=>bound(text.receiptIndex)===slot&&text.reasoningIndex>previous.lastIndex&&text.reasoningIndex<=index)
+    if(previous&&!separated){
+      previous.lastIndex=index
+      previous.segments.push(segment)
+    }else list.push({firstIndex:index,lastIndex:index,segments:[segment]})
+    groups.set(slot,list)
+  })
+  return groups
+}

@@ -75,6 +75,8 @@ async function main(){
   await submit('Queue second','Queue message')
   await submit('Queue third','Queue message')
   await until(async()=> (await pending()).length===2,'Two messages persisted')
+  assert.ok(await js("document.querySelector('[data-follow-up-queue] button[aria-expanded=false]') && document.querySelector('[data-follow-up-queue] ol').hidden"),'Queue starts collapsed')
+  await js("document.querySelector('[data-follow-up-queue] button[aria-expanded=false]').click()")
   assert.ok(await js("document.querySelector('[data-follow-up-queue]')?.innerText.includes('Queue third')"))
   assert.equal(requests.length,1)
   gates.get('Queue first')()

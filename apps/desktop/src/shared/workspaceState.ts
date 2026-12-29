@@ -40,6 +40,7 @@ export const maxExpandedFolders = 16
 export const maxWorkspaceWatchers = maxExpandedFolders + maxWorkspaceTabs * 2 + 2
 export const maxWorkspaceProjects = 32
 export const maxPanelWidth = 4096
+export const minimumChatSidebarWidth = 240
 export const defaultWorkspaceLayout: WorkspaceLayout = {
   editorSection: 'explorer',
   editorSidebarWidth: 248,

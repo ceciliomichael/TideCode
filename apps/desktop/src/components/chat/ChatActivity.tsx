@@ -8,6 +8,7 @@ import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../
 import { ChatToolResult, deletedFileDiff, type ToolResult } from './ChatToolResult'
 import { ChatUserMessage } from './ChatUserMessage'
 import { ChatDiffTabHost } from './ChatDiffTab'
+import { groupReasoningForDisplay } from '../../shared/reasoningTimeline'
 import styles from './ChatActivity.module.css'
 import messageStyles from './ChatMessages.module.css'
 
@@ -109,7 +110,7 @@ function LegacySteerBubble({receipt,threadId,projectId}:{receipt:Extract<Workspa
   return <div className={messageStyles.userMessage} aria-label="You" data-activity-kind="steer"><ChatUserMessage threadId={threadId} projectId={projectId} text={receipt.text} draft={receipt.draft}/></div>
 }
 
-function LiveActivitySteps({id,threadId,projectId,reasoning,running,startedAt,reasoningStartedAt,firstTextAt,finishedAt,toolReceipts=[],reasoningSegments,textSegments,text,compact,waiting,thinking}: LiveActivityProps & {waiting:boolean;thinking:boolean}) {
+function LiveActivitySteps({id,threadId,projectId,reasoning,running,startedAt,reasoningStartedAt,firstTextAt,finishedAt,toolReceipts=[],reasoningSegments,textSegments,text,compact,waiting,thinking,pendingApproval}: LiveActivityProps & {waiting:boolean;thinking:boolean}) {
   const intermediate = textSegments?.filter(segment => segment.intermediate && text.slice(segment.start,segment.end).trim()) ?? []
   // New runs retain exact segment offsets and the receipt position. Legacy
   // histories only have one combined reasoning string; display it honestly.
@@ -117,12 +118,7 @@ function LiveActivitySteps({id,threadId,projectId,reasoning,running,startedAt,re
     start: 0, end: reasoning.length, receiptIndex:0, startedAt:reasoningStartedAt??startedAt,
     finishedAt:firstTextAt??finishedAt
   }] : [])
-  const byReceipt = new Map<number, {segment:typeof segments[number];index:number}[]>()
-  segments.forEach((segment,index)=>{
-    if(!reasoning.slice(segment.start,segment.end).trim())return
-    const slot=Math.max(0,Math.min(toolReceipts.length,segment.receiptIndex))
-    const list=byReceipt.get(slot)??[];list.push({segment,index});byReceipt.set(slot,list)
-  })
+  const byReceipt = groupReasoningForDisplay(segments,reasoning,intermediate,toolReceipts.length)
   const textByReceipt = new Map<number, typeof intermediate>()
   intermediate.forEach(segment => {
     const slot = Math.max(0, Math.min(toolReceipts.length,segment.receiptIndex))
@@ -130,6 +126,7 @@ function LiveActivitySteps({id,threadId,projectId,reasoning,running,startedAt,re
     list.push(segment); textByReceipt.set(slot, list)
   })
   const activityRows:ReactNode[]=[]
+  let currentReasoning=false
   function appendText(segment: typeof intermediate[number]) {
     activityRows.push(<div key={'text:'+segment.start} data-activity-kind="message"><DiagramGallery>
       <Markdown content={text.slice(segment.start,segment.end)} size="md" variant={compact ? 'compact' : 'default'}
@@ -139,13 +136,19 @@ function LiveActivitySteps({id,threadId,projectId,reasoning,running,startedAt,re
   for(let position=0;position<=toolReceipts.length;position++){
     const texts = textByReceipt.get(position) ?? []
     let textIndex = 0
-    for(const {segment,index} of byReceipt.get(position)??[]){
-      while(textIndex < texts.length && texts[textIndex].reasoningIndex <= index) appendText(texts[textIndex++])
-      const active=thinking&&segment.finishedAt===undefined&&index===segments.length-1
-      const end=segment.finishedAt??(!running?finishedAt:undefined)
-      const label=active?'Thinking':end!==undefined?'Thought for '+formatWorkDuration(end-segment.startedAt):'Thought'
-      activityRows.push(<Disclosure key={'reasoning:'+index} label={label} active={active} kind="reasoning">
-        <ReasoningMarkdown content={reasoning.slice(segment.start,segment.end)} />
+    for(const group of byReceipt.get(position)??[]){
+      while(textIndex < texts.length && texts[textIndex].reasoningIndex <= group.firstIndex) appendText(texts[textIndex++])
+      const last=group.segments.at(-1)!
+      // A provider may finish reasoning before a tool receipt appears. Keep
+      // the trailing visible group active until a real UI boundary, while
+      // its recorded reasoning interval has already stopped.
+      const active=running&&!pendingApproval&&(thinking||waiting)&&position===toolReceipts.length&&group===byReceipt.get(position)?.at(-1)&&textIndex===texts.length
+      if(active)currentReasoning=true
+      const end=last.finishedAt??(!running?finishedAt:undefined)
+      const duration=group.segments.reduce((sum,segment)=>sum+Math.max(0,(segment.finishedAt??finishedAt??segment.startedAt)-segment.startedAt),0)
+      const label=active?'Thinking':end!==undefined?'Thought for '+formatWorkDuration(duration):'Thought'
+      activityRows.push(<Disclosure key={'reasoning:'+group.firstIndex} label={label} active={active} kind="reasoning" collapsedChildren={active&&waiting?<WaitingSplash/>:undefined}>
+        <ReasoningMarkdown content={group.segments.map(segment=>reasoning.slice(segment.start,segment.end)).join('\n\n')} />
       </Disclosure>)
     }
     while(textIndex < texts.length) appendText(texts[textIndex++])
@@ -163,7 +166,7 @@ function LiveActivitySteps({id,threadId,projectId,reasoning,running,startedAt,re
   }
   return <div className={styles.workBody} data-worked-steps>
     {activityRows}
-    {waiting && <WaitingSplash />}
+    {waiting && !currentReasoning && <WaitingSplash />}
   </div>
 }
 

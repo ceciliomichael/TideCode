@@ -19,7 +19,7 @@ interface ChatFollowUpQueueProps {
 }
 
 export function ChatFollowUpQueue({ messages, paused, onRemove, onMove, onResume }: ChatFollowUpQueueProps) {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const bodyId = useId()
   const dragged = useRef<string | null>(null)
   const [draggedId, setDraggedId] = useState<string | null>(null)

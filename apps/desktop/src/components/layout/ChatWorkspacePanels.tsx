@@ -1,5 +1,5 @@
 import { Activity, type ReactNode } from 'react'
-import { GitBranch, GitCompareArrows, PanelRight } from 'lucide-react'
+import { Code, Files, GitBranch, GitCompareArrows, PanelRight, Search } from 'lucide-react'
 import { IconButton } from '../ui/components/button/Button'
 import { EmptyState } from '../ui/components/empty-state/EmptyState'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
@@ -11,6 +11,9 @@ import { SourceControlPanel, type HistoryDiffLabel, type SourceControlViewState 
 
 const panels = {
   source: { title: 'Source Control', Icon: GitBranch },
+  explorer: { title: 'Explorer', Icon: Files },
+  search: { title: 'Search', Icon: Search },
+  file: { title: 'File', Icon: Code },
   diff: { title: 'Diff', message: 'Select a file change in chat to review its diff.', Icon: GitCompareArrows },
 }
 
@@ -30,7 +33,7 @@ export function ChatWorkspacePanelActions({ active, onToggle }: {
   )
 }
 
-export function ChatWorkspacePanel({ gitTaskModel, tool, sourceOpen, sourceState, tabs, projectId, hasDraft, onFilesChanged, diffContent, onOpenDiff, reader }: {
+export function ChatWorkspacePanel({ gitTaskModel, tool, sourceOpen, sourceState, tabs, projectId, hasDraft, onFilesChanged, diffContent, navigationContent, fileContent, onOpenDiff, reader }: {
   gitTaskModel: AiTaskModelSelection | null
   tool: ChatWorkspaceTool | null; projectId?: string
   reader?: ProjectGitReader
@@ -38,6 +41,8 @@ export function ChatWorkspacePanel({ gitTaskModel, tool, sourceOpen, sourceState
   sourceState?: SourceControlViewState
   tabs: ReactNode
   diffContent?: ReactNode
+  navigationContent?: ReactNode
+  fileContent?: ReactNode
   onOpenDiff?: (request: GitDiffRequest, historyLabel?: HistoryDiffLabel) => void
   hasDraft?: (paths?: readonly string[]) => boolean; onFilesChanged?: (paths?: string[]) => void
 }) {
@@ -51,6 +56,8 @@ export function ChatWorkspacePanel({ gitTaskModel, tool, sourceOpen, sourceState
           <SourceControlPanel key={projectId ?? 'none'} projectId={projectId} gitTaskModel={gitTaskModel} viewState={sourceState} reader={reader} quietInitialRead alwaysShowChanges hasDraft={hasDraft} onFilesChanged={onFilesChanged} onOpenDiff={onOpenDiff} />
         </div>
       </Activity>}
+      {navigationContent}
+      {fileContent}
       {diffContent ?? (tool === 'diff' && <div className={styles.empty}>
         <EmptyState size="compact" icon={<Icon size={24} />} title={title} description={message} />
       </div>)}

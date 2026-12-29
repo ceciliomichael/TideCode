@@ -5,6 +5,7 @@ import type { GitActionResult, GitCommitDetails, GitChanges, GitCommit, GitDiffR
 import { decodeProjectText, inspectProjectTarget, parseProjectReference, readProjectBytes, WorkspaceAccessError } from './projectFilesystem'
 import { captureProjectFile, recycleProjectFile } from './projectTransfer'
 import { findGit, gitRunner } from './projectGitRunner'
+import { stagedDiffCollector, stagedFilesFromNumstat } from './stagedCommitEvidence'
 
 const maxChanges = 500
 const maxBatch = 500
@@ -315,22 +316,27 @@ export async function prepareGitDiscard(root: string, input: unknown) {
 }
 
 /** Read exactly the staged patch for the reviewed status; never read unstaged file contents. */
-export async function readStagedCommitDiff(root: string, version: string, branch: string) {
+export async function readStagedCommitDiff(root: string, version: string, branch: string, signal:AbortSignal) {
   if (!/^[a-f0-9]{64}$/.test(version) || typeof branch !== 'string' || branch.length > 1024) fail('Invalid staged change review.')
   const run = await requireRepository(root)
   const inspect = async () => {
+    signal.throwIfAborted()
     const head = await headOf(run)
     const ref = await run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { readOnly: true, allowFailure: true })
     const status = await changes(run, head)
     if (status.version !== version || ref.text.trim() !== branch) fail('The repository changed. Review the staged changes before committing.')
     if (status.limited || !status.staged.length || status.unstaged.some(file => file.status === 'U')) fail('Review all staged files and resolve conflicts before committing.')
+    return status.staged
   }
+  const staged=await inspect()
+  const args=['diff','--cached','--no-ext-diff','--no-textconv','--no-color','--no-renames','--submodule=short']
+  const numstat=await run([...args,'--numstat','-z','--'],{readOnly:true})
+  const collector=stagedDiffCollector()
+  await run.stream([...args,'--'],collector.append,signal)
   await inspect()
-  const patch = (await run(['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--submodule=short', '--'],
-    { readOnly: true, maxBuffer: 1024 * 1024 })).text
-  await inspect()
-  if (!patch.trim()) fail('No staged diff is available.')
-  return patch
+  const evidence=collector.finish(stagedFilesFromNumstat(numstat.text,staged))
+  if(!evidence.diffBytes)fail('No staged diff is available.')
+  return evidence
 }
 
 async function push(run: Run, publish = false) {
