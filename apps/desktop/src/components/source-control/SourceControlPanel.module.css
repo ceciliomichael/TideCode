@@ -65,13 +65,12 @@
 }
 .commitActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
 .commitActions button { font-size: 12px; }
-/* Disabled commit actions are neutral, not faded versions of an active accent. */
+/* Retain the primary surface; muted content distinguishes disabled actions. */
 .commitActions button:disabled {
   opacity: 1;
-  background: var(--ss-panel-2);
-  color: color-mix(in srgb, var(--ss-muted) 80%, var(--ss-panel-2));
+  background: var(--ss-primary);
+  color: color-mix(in srgb, var(--ss-primary-text) 55%, var(--ss-primary));
 }
-.commitActions .split button[aria-haspopup="menu"]:disabled { border-inline-start-color: var(--ss-line); }
 .commitActions > button,
 .commitActions .split > button,
 .commitActions .split button[aria-haspopup="menu"] { box-shadow: none; height: 28px; min-height: 28px; padding-block: 3px; padding-inline: 8px; }

@@ -40,8 +40,8 @@
 
 .submit.submit:disabled {
   opacity: 1;
-  background: var(--ss-panel-2);
-  color: color-mix(in srgb, var(--ss-muted) 80%, var(--ss-panel-2));
+  background: var(--ss-primary);
+  color: color-mix(in srgb, var(--ss-primary-text) 55%, var(--ss-primary));
 }
 
 .resultDialog.resultDialog { width: min(420px, calc(100% - 32px)); --ss-font-size-control: 13px; }

@@ -3379,14 +3379,14 @@ app.whenReady().then(async () => {
           const group=document.querySelector('[data-generating="true"]')
           const stop=group.querySelector('button'), advanced=group.parentElement.querySelector(':scope > button')
           const style=getComputedStyle(stop), box=group.getBoundingClientRect()
-          const probe=document.createElement('span');probe.style.color='var(--ss-red)';probe.style.backgroundColor='var(--ss-panel-2)';group.append(probe)
-          const red=getComputedStyle(probe).color, neutral=getComputedStyle(probe).backgroundColor;probe.remove()
+          const probe=document.createElement('span');probe.style.color='var(--ss-red)';probe.style.backgroundColor='var(--ss-primary)';group.append(probe)
+          const red=getComputedStyle(probe).color, primary=getComputedStyle(probe).backgroundColor;probe.remove()
           return {enabled:!stop.disabled,label:stop.textContent,split:!!group.querySelector('[aria-haspopup="menu"]'),advancedDisabled:advanced.disabled,
-            color:style.color,red,background:getComputedStyle(advanced).backgroundColor,neutral,opacity:getComputedStyle(advanced).opacity,
+            color:style.color,red,background:getComputedStyle(advanced).backgroundColor,primary,opacity:getComputedStyle(advanced).opacity,
             width:box.width,left:box.left,radius:style.borderTopLeftRadius,rightRadius:style.borderTopRightRadius}
         })()`)
         assert.ok(generatingSurface.enabled && generatingSurface.label==='Stop' && !generatingSurface.split && generatingSurface.advancedDisabled &&
-          generatingSurface.color===generatingSurface.red && generatingSurface.background===generatingSurface.neutral && generatingSurface.opacity==='1' &&
+          generatingSurface.color===generatingSurface.red && generatingSurface.background===generatingSurface.primary && generatingSurface.opacity==='1' &&
           Math.abs(generatingSurface.width-buttonBounds.width)<1 && Math.abs(generatingSurface.left-buttonBounds.left)<1 &&
           generatingSurface.radius===generatingSurface.rightRadius,'Stop surface: '+JSON.stringify({buttonBounds,generatingSurface}))
         await clickText(source+' button','Stop')
