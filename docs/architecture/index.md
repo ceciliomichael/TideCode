@@ -9,3 +9,4 @@ Current system structure, responsibilities, dependencies and data flows. Verify 
 - [Development checkpoint](../../.memory/2026-12-15/development-checkpoint.md): recorded verification and open work (historical).
 
 [Documentation index](../index.md)
+- [MCP integrations](mcp.md): server configuration, transports, lifecycle, discovery and Code Mode execution.

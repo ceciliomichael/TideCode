@@ -1,3 +1,6 @@
+import { McpManager } from './mcp/manager'
+import { EncryptedMcpStore } from './mcp/store'
+import { registerMcpIpc } from './mcp/registerMcpIpc'
 import { ChatStore } from './chat/chatStore'
 import { registerChatIpc } from './chat/registerChatIpc'
 import { AiTerminalProcesses } from './ai/terminal/processes'
@@ -104,12 +107,14 @@ void app.whenReady().then(() => {
   const history = new ChatStore(app.getPath('home'), rootForProject)
   const aiTerminals=new AiTerminalProcesses()
   registerChatIpc(devServerUrl || pathToFileURL(rendererPath).href, history,id=>aiTerminals.stopMatching(scope=>scope.threadId===id))
-  const closeAi = registerAiIpc(devServerUrl || pathToFileURL(rendererPath).href, history, rootForProject,aiTerminals,listProjectRoots)
+  const mcp=new McpManager(new EncryptedMcpStore(app.getPath('home')))
+  const closeMcp=registerMcpIpc(devServerUrl || pathToFileURL(rendererPath).href,mcp)
+  const closeAi = registerAiIpc(devServerUrl || pathToFileURL(rendererPath).href, history, rootForProject,aiTerminals,listProjectRoots,mcp)
   app.once('will-quit', event => {
     event.preventDefault()
     closeTerminals()
     // Re-enter after Electron has finished cancelling this quit, even when there was nothing to write.
-    void Promise.all([flushWorkspaceState(), closeAi().finally(() => history.close())]).finally(() => { setImmediate(() => app.quit()) })
+    void Promise.all([flushWorkspaceState(), closeMcp(), closeAi().finally(() => history.close())]).finally(() => { setImmediate(() => app.quit()) })
   })
   return createWindow()
 })

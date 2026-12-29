@@ -26,7 +26,7 @@
 }
 
 /* Chat View uses a more readable column; Editor Chat keeps its existing width. */
-:global([data-editor-layout="false"]) .chat { --chat-width: 560px; }
+:global([data-editor-layout="false"]) .chat { --chat-width: 640px; }
 
 /* Keep expanded diagrams within the conversation area, below the header. */
 .chat :global(dialog[data-size="full"]) {

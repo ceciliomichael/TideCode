@@ -37,6 +37,9 @@ export function NewChatDialog({
   const choosingProject = page === 'projects'
   const showingHistory = page === 'history'
   const target = projects.find(project => project.id === projectId)
+  // In Chat View the sidebar filter is not the open thread's workspace.
+  const activeProjectId = conversations.find(thread => thread.id === activeThreadId)?.projectId
+  const newThreadTarget = editorView ? target : projects.find(project => project.id === (activeProjectId ?? projectId))
   const historySearchLabel = target ? 'Search chat history in ' + target.name : 'Search chat history'
   const launcherSearchLabel = editorView ? 'Search commands and threads' : 'Search commands, projects, and threads'
   const recent = conversations.filter(conversation => !conversation.archived &&
@@ -74,12 +77,12 @@ export function NewChatDialog({
   }
 
   const items: CommandItem[] = [
-    ...(editorView ? [{
+    ...(editorView || newThreadTarget ? [{
       id: 'new-thread',
       label: 'New thread',
       icon: <SquarePen />,
       group: 'Actions',
-      onSelect: () => onNewChat(target?.id ?? UNASSIGNED_PROJECT),
+      onSelect: () => onNewChat(newThreadTarget?.id ?? UNASSIGNED_PROJECT),
     }] : []),
     ...(!editorView ? [{
       id: 'choose-project',

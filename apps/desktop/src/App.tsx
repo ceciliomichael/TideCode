@@ -393,14 +393,14 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             const selected = editorView && id === activeChatTab
             const thread = chat.conversations.find(item => item.id === id)
             return <Activity key={id} mode={selected ? 'visible' : 'hidden'}>
-              <ChatMessages ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id} projectId={thread?.projectId}
+              <ChatMessages showDiscovery={settings.debugShowDiscovery} ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id} projectId={thread?.projectId}
                 {...(selected ? editProps : {})}
                 onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
                 composerMenuOpen={selected && composerMenuOpen} scrollState={chat.editorTabs.scrollFor(id)} approvalState={chat.editorTabs.approvalFor(id)}
                 emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name ?? 'Chats'} />
             </Activity>
           })}
-          {!editorView && <ChatMessages ref={activeMessages} threadId={chat.composerThreadId} projectId={chat.active?.projectId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
+          {!editorView && <ChatMessages showDiscovery={settings.debugShowDiscovery} ref={activeMessages} threadId={chat.composerThreadId} projectId={chat.active?.projectId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
             {...editProps}
             onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
             composerMenuOpen={composerMenuOpen} approvalState={chat.active ? chat.editorTabs.approvalFor(chat.active.id) : undefined} />}

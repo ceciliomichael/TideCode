@@ -1,3 +1,4 @@
+import { maxMcpFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
 import type { AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
 import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, listDescription, listInputSchema, describeDescription, describeInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
@@ -29,7 +30,7 @@ function invalidCallReason(call: ToolCall): string | undefined {
     return
   }
   if(call.toolName==='describe'){
-    if(Object.keys(input).some(key=>key!=='name')||typeof input.name!=='string'||!input.name||input.name.length>64)return 'Describe expects one exact function name.'
+    if(Object.keys(input).some(key=>key!=='name')||typeof input.name!=='string'||!input.name||input.name.length>maxMcpFunctionNameLength)return 'Describe expects one exact function name.'
     return
   }
   if (Object.keys(input).some(key => key !== 'code')) return 'exec received unexpected argument fields.'
@@ -145,6 +146,9 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       const refs:ReadImageReference[]=[]
       let imagesStarted=0
       const collectImage=async(value:unknown,readSignal:AbortSignal):Promise<unknown>=>{
+        if(value&&typeof value==='object'&&'kind' in value&&value.kind==='mcp'&&'images' in value&&Array.isArray(value.images)&&value.images.every(image=>image instanceof ImageRead)){
+          return {...value,images:await Promise.all(value.images.map(image=>collectImage(image,readSignal)))}
+        }
         if(!(value instanceof ImageRead))return value
         if(!imageStorage)return {status:'error',code:'IMAGE_STORAGE',message:'Image result storage is unavailable.'}
         if(++imagesStarted>12)return {status:'error',code:'IMAGE_LIMIT',message:'Read at most 12 images in one exec.'}

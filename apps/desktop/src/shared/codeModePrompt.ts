@@ -1,7 +1,9 @@
+import { maxMcpFunctionNameLength } from './mcpNames.ts'
+
 export const codeModeToolInstructions = [
   '<tool_instructions>',
   'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Paths: relative or @workspace for project root, absolute otherwise. Read @attachments/<name> for images.',
-  'Already described functions need no discovery. Call list and describe directly, not inside exec. list finds functions (default 5, max 10); follow nextCursor. describe gives exact params, result and exec example.',
+  'Already described functions need no discovery. When the user mentions an unfamiliar service or tool, or you need another capability, search list by name and action before assuming it is unavailable. Try a shorter query if needed. Call list and describe directly, not inside exec. Describe only relevant unfamiliar functions; put the exec example in exec.code with real argument values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
   '</tool_instructions>',
 ].join('\n')
 
@@ -19,16 +21,16 @@ export const execInputSchema = { type: 'object', properties: {
   code: { type: 'string', description: 'JavaScript that calls tools.* functions and returns results.' },
 }, required: ['code'], additionalProperties: false } as const
 
-export const listDescription = 'Find available TideCode functions by query or category.'
+export const listDescription = 'Find functions by service name, tool name or task.'
 export const listInputSchema = {type:'object',properties:{
-  query:{type:'string',maxLength:256,description:'What you need to do; omit to list available functions.'},
+  query:{type:'string',maxLength:256,description:'Service, function, or action to find. Omit to browse.'},
   category:{type:'string',maxLength:64,description:'Optional function category.'},
   limit:{type:'integer',minimum:1,maximum:10,description:'Results per page, default 5.'},
   cursor:{type:'string',description:'nextCursor from the previous page.'},
 },required:[],additionalProperties:false} as const
-export const describeDescription = 'Get the exact parameters, result and exec example for a TideCode function.'
+export const describeDescription = 'Show how to call a function inside exec.code.'
 export const describeInputSchema = {type:'object',properties:{
-  name:{type:'string',minLength:1,maxLength:64,description:'Exact function name.'},
+  name:{type:'string',minLength:1,maxLength:maxMcpFunctionNameLength,description:'Exact function name from list.'},
 },required:['name'],additionalProperties:false} as const
 
 export const codeModeToolDefinitions = [

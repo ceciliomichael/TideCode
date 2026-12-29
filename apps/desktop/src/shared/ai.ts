@@ -29,12 +29,12 @@ export interface AiContextEstimate { usedTokens: number; conversationTokens: num
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
 export interface MutationPreview {
-  id: string; kind: 'edit' | 'create' | 'delete' | 'inspect' | 'command'; path: string; folder?: boolean; summary: string; command?: string
+  id: string; kind: 'edit' | 'create' | 'delete' | 'inspect' | 'command' | 'mcp'; path: string; folder?: boolean; summary: string; command?: string
   files: MutationFile[]; diffs: WorkspaceDiff[]
 }
 export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; targets?: {projectId:string;paths:string[]}[]; folder: boolean; batch?: boolean }
 export interface ReadImageMetadata { kind:'image'; path:string; mediaType:string; width:number; height:number; byteLength:number }
-export interface DiscoveryReceiptEntry { name: string; category?: string; parameters?: Record<string, string | undefined>; description?: string; result?: string; example?: import('./codeModePrompt').CodeModeInput }
+export interface DiscoveryReceiptEntry { name: string; usage?: string; inputSchema?: Record<string,unknown>; category?: string; parameters?: Record<string, string | undefined>; description?: string; result?: string; example?: import('./codeModePrompt').CodeModeInput }
 export interface TerminalToolResult { id:string; status:'starting'|'running'|'exited'|'stopped'|'failed'; exitCode:number|null; shell:string; cwd:string; output:{stream:'stdout'|'stderr';text:string}[]; nextCursor:string; hasMore:boolean; truncated:boolean }
 export interface TerminalLiveStatus { status: TerminalToolResult['status'] | 'unavailable'; exitCode: number | null }
 export interface TerminalStatusEvent extends TerminalLiveStatus { threadId: string; id: string }
@@ -45,9 +45,10 @@ export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolea
   { kind: 'read'; path: string; startLine: number; endLine: number; text: string } |
   { kind: 'list'; path: string; entries: string[] } |
   { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] } |
-  { kind: 'error'; message: string } |
+  { kind: 'error'; message: string; internalDiscovery?:true } |
   { kind: 'mutation'; action: 'edit' | 'create' | 'delete'; path: string; folder?: boolean; files: MutationFile[]; addedLines: number; removedLines: number } |
   { kind:'terminal'; process:TerminalToolResult; command?:string } |
+  { kind:'mcp'; server:string; tool:string; status:string; output:string; format?:'markdown' } |
   { kind: 'denied'; message: string }
 )
 export type AiRunEvent = ({ id: string; type: 'text' | 'reasoning'; delta: string }

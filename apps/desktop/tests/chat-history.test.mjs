@@ -522,3 +522,26 @@ test('settled bulky collapsed activity is lazy, exact, scoped, and does not alte
     assert.equal((await store.readActivity(branch.id,copied.live.id)).reasoning,reasoning)
   }finally{await store.close();await rm(home,{recursive:true,force:true})}
 })
+
+test('hidden discovery receipts project onto visible thinking slots without changing history',async()=>{
+  const {projectVisibleActivity,groupReasoningForDisplay}=await import('../src/shared/reasoningTimeline.ts')
+  const receipts=[
+    {id:'list',label:'Listed tools',kind:'discovery',entries:[]},
+    {id:'describe',label:'Described tool',kind:'discovery',entries:[]},
+    {id:'failed',label:'Describe failed',kind:'error',message:'not found',internalDiscovery:true},
+    {id:'actual',label:'Called tool',kind:'mcp',server:'fixture',tool:'weather',status:'ok',output:'done'}
+  ]
+  const reasoning=[0,1,2,3,4].map(index=>({start:index,end:index+1,receiptIndex:index,startedAt:index*10,finishedAt:index*10+5}))
+  const intermediate=[{start:0,end:1,receiptIndex:2,reasoningIndex:2,intermediate:true}]
+  const copy=structuredClone({receipts,reasoning,intermediate})
+  const visible=projectVisibleActivity(receipts,reasoning,intermediate)
+  assert.deepEqual(visible.receipts.map(receipt=>receipt.id),['actual'])
+  assert.deepEqual(visible.reasoning.map(segment=>segment.receiptIndex),[0,0,0,0,1])
+  assert.equal(visible.text[0].receiptIndex,0)
+  const groups=groupReasoningForDisplay(visible.reasoning,'abcde',visible.text,visible.receipts.length)
+  assert.deepEqual(groups.get(0).map(group=>[group.firstIndex,group.lastIndex]),[[0,1],[2,3]])
+  assert.deepEqual(groups.get(1).map(group=>[group.firstIndex,group.lastIndex]),[[4,4]])
+  assert.deepEqual({receipts,reasoning,intermediate},copy)
+  const joined=groupReasoningForDisplay(visible.reasoning,'abcde',[],visible.receipts.length)
+  assert.deepEqual(joined.get(0).map(group=>[group.firstIndex,group.lastIndex]),[[0,3]])
+})

@@ -53,8 +53,37 @@ test('Markdown is rendered only on outbound copies; original JSON and previous d
 
 test('Internal discovery lists compact summaries and describes an exact executable contract',()=>{
   const list={kind:'tool-list',tools:[{name:'create_file',category:'workspace',description:'Create a file.'}],nextCursor:'next'}
-  assert.match(render(list),/Available functions[\s\S]*"create_file" \(workspace\): Create a file\.[\s\S]*nextCursor: "next"/)
+  assert.equal(render(list),'- create_file: Create a new text file.\n- nextCursor: "next"')
+  assert.equal(render({...list,nextCursor:null}),'- create_file: Create a new text file.')
   const description={kind:'tool-description',name:'create_file',category:'workspace',description:'Create a file.',parameters:{path:'string',content:'string'},result:'status,path',example:{code:'return await tools.create_file({path:"x",content:"a\\nb"})'}}
-  assert.match(render(description),/Function: create_file[\s\S]*path: string[\s\S]*Result: status,path[\s\S]*Example exec arguments/)
-  assert.ok(render(description).includes(JSON.stringify(description.example)))
+  assert.match(render(description),/Params: path: string[\s\S]*Returns: status,path[\s\S]*return await tools\.create_file/)
+  assert.ok(render(description).includes(description.example.code))
+})
+test('MCP describe exposes only executable JavaScript with concise parameter comments',()=>{
+  const description={kind:'tool-description',name:'mcp.routegate.routes_list',category:'mcp',server:'native-server',tool:'native-tool',description:'List routes.',inputSchema:{type:'object',properties:{}},example:{code:'return await tools.mcp.routegate.routes_list({})'}}
+  const output=render(description)
+  assert.match(output,/return await tools[.]mcp[.]routegate[.]routes_list/)
+  assert.doesNotMatch(output,/native-server|native-tool|Result: undefined/)
+  assert.doesNotMatch(output,/"properties"|inputSchema|Example exec arguments/)
+})
+test('MCP results keep distinct text and errors and deduplicate equivalent JSON',()=>{
+  const output=render({kind:'mcp',status:'ok',content:['{ "answer": 42 }','More details.','[Image returned: mcp/test.png]'],structuredContent:{answer:42},images:[{path:'mcp/test.png',mediaType:'image/png',width:1,height:1}]})
+  assert.match(output,/More details[\s\S]*Data:[\s\S]*Images:/)
+  assert.doesNotMatch(output,/## MCP result|status: "ok"/)
+  assert.equal((output.match(/answer:/g)??[]).length,1)
+  assert.equal((output.match(/mcp\/test[.]png/g)??[]).length,1)
+  assert.match(render({kind:'mcp',status:'error',limited:true,content:['Permission denied']}),/status: "error"[\s\S]*limited: true[\s\S]*Permission denied/)
+  assert.match(render({kind:'mcp',status:'ok',content:[]}),/No content returned/)
+})
+
+test('JSON-in-text from an external MCP server is a readable, lossless Markdown field list',()=>{
+  const raw={result:[{subdomain:'example',destination:'http://127.0.0.1:1234/',enabled:true,id:'fixture-id',ownerId:'owner-id',ownerName:'Administrator',createdAt:'2026-12-20T13:17:36.564471Z',updatedAt:'2026-12-20T13:17:36.564471Z'}]}
+  const output=render({kind:'mcp',status:'ok',content:[JSON.stringify(raw)]})
+  assert.match(output,/result: [(]1 item[)]/)
+  assert.match(output,/Item 1:/)
+  for(const [key,value] of Object.entries(raw.result[0])){
+    assert.ok(output.includes(key+':'),key)
+    assert.ok(output.includes(JSON.stringify(value)),key+' literal')
+  }
+  assert.doesNotMatch(output,/"result":\[/)
 })

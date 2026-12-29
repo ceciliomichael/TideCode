@@ -199,7 +199,7 @@ export async function prepareMutation(root:string,name:MutationName,relative:str
   }}
 }
 export function appliedReceipt(preview:MutationPreview):WorkspaceToolReceipt{
-  if(preview.kind==='inspect'||preview.kind==='command')throw new Error('This operation is not a file mutation.')
+  if(preview.kind==='inspect'||preview.kind==='command'||preview.kind==='mcp')throw new Error('This operation is not a file mutation.')
   return {id:preview.id,label:(preview.kind==='create'?'Created ':preview.kind==='delete'?'Deleted ':'Edited ')+preview.path,
     kind:'mutation',action:preview.kind,path:preview.path,folder:preview.folder,files:preview.files,
     addedLines:preview.files.reduce((n,file)=>n+file.addedLines,0),removedLines:preview.files.reduce((n,file)=>n+file.removedLines,0)}

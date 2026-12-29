@@ -17,6 +17,7 @@ export interface AppSettings {
   gitTaskModel: AiTaskModelSelection | null
   chatApprovalMode: ApprovalMode
   chatServiceTier: ServiceTier
+  debugShowDiscovery: boolean
 }
 
 const STORAGE_KEY = 'tidecode.app-settings.v1'
@@ -34,6 +35,7 @@ const defaults: AppSettings = {
   gitTaskModel: null,
   chatApprovalMode: 'Manual',
   chatServiceTier: 'standard',
+  debugShowDiscovery: false,
 }
 
 function loadSettings(): AppSettings {
@@ -57,6 +59,7 @@ function loadSettings(): AppSettings {
         ? { profileId: git.profileId, modelId: git.modelId, effort: git.effort } : null,
       chatApprovalMode: approvalModes.find(mode => mode === stored?.chatApprovalMode) ?? defaults.chatApprovalMode,
       chatServiceTier: stored?.chatServiceTier === 'fast' ? 'fast' : 'standard',
+      debugShowDiscovery: stored?.debugShowDiscovery === true,
     }
   } catch {
     return defaults

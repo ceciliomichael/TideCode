@@ -6,6 +6,24 @@ contextBridge.exposeInMainWorld('tidecodeAppearance', {
   setTheme: (theme: 'light' | 'dark' | 'system') => ipcRenderer.invoke('tidecode:appearance', theme),
 })
 
+const mcp: import('../src/shared/mcp').McpBridge = {
+  state:()=>ipcRenderer.invoke('tidecode:mcp:state'),
+  edit:id=>ipcRenderer.invoke('tidecode:mcp:edit',id),
+  save:(input,id)=>ipcRenderer.invoke('tidecode:mcp:save',input,id),
+  importJson:json=>ipcRenderer.invoke('tidecode:mcp:import',json),
+  connect:id=>ipcRenderer.invoke('tidecode:mcp:connect',id),
+  disconnect:id=>ipcRenderer.invoke('tidecode:mcp:disconnect',id),
+  remove:id=>ipcRenderer.invoke('tidecode:mcp:remove',id),
+  refresh:id=>ipcRenderer.invoke('tidecode:mcp:refresh',id),
+  toggleTool:(id,name,enabled)=>ipcRenderer.invoke('tidecode:mcp:toggle',id,name,enabled),
+  onChange:receive=>{
+    const handler=(_event:Electron.IpcRendererEvent,state:import('../src/shared/mcp').McpState)=>receive(state)
+    ipcRenderer.on('tidecode:mcp:changed',handler)
+    return ()=>{ipcRenderer.removeListener('tidecode:mcp:changed',handler)}
+  },
+}
+contextBridge.exposeInMainWorld('tidecodeMcp',mcp)
+
 const projects: ProjectWorkspaceBridge = {
   gitSnapshot: (id, knownHistory) => ipcRenderer.invoke('tidecode:projects:git-snapshot', id, knownHistory),
   gitBranch: id => ipcRenderer.invoke('tidecode:projects:git-branch', id),

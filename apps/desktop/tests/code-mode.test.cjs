@@ -415,8 +415,8 @@ test('upfront contracts and exec round-trip through both providers; approval set
       const outputs=provider==='compatible'?body.messages.filter(m=>m.role==='tool').map(m=>[m.tool_call_id,m.content]):body.input.filter(m=>m.type==='function_call_output').map(m=>[m.call_id,m.output])
       if(round===2){
         const values=Object.fromEntries(outputs)
-        assert.match(values.list_fixture,/Available functions[\s\S]*read/)
-        assert.match(values.describe_fixture,/Function: read[\s\S]*Example exec arguments/)
+        assert.match(values.list_fixture,/^- read: Read text or images\.$/)
+        assert.match(values.describe_fixture,/Params: path: string[\s\S]*return await tools\.read/)
         assert.doesNotMatch(values.project_instructions,/approvalMode|runtime:/)
         assert.match(values.project_instructions,/## File read[\s\S]*PRIVATE PROJECT RULE/)
         assert.match(values.dir_fixture,/## Directory listing[\s\S]*Complete listing/)

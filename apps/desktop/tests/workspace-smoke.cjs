@@ -524,16 +524,35 @@ app.whenReady().then(async () => {
           }
           let events
           if(round===1) {
-            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return await tools.dir({path:"@workspace"})','code_mode_read_contract','exec',2),end]
+            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call({query:'read file'},'code_mode_hidden_list','list',2),...call({name:'read'},'code_mode_hidden_describe','describe',3),...call('return await tools.dir({path:"@workspace"})','code_mode_read_contract','exec',4),end]
           } else if(round===2) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read_contract')
             assert.match(output.output,/Directory listing/)
+            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read text or images\.$/)
+            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_describe'&&item.type==='function_call_output').output,/return await tools\.read/)
             assert.equal(markdownValue(output.output,'runtime'),undefined,'No approval mode metadata in results')
             events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call({code:'return await tools.read({path:"@workspace/src/main.ts"})'},'code_mode_read', 'exec',2),end]
           } else if(round===4) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
             events=[begin,...thought('Checking current tools'),...call('return await tools.dir({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
+          } else if(round===6){
+            events=[begin,...thought('Finding MCP functions'),...call({category:'mcp',query:'routes.check_subdomain'},'mcp_hidden_list','list'),end]
+          } else if(round===7){
+            const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_hidden_list')
+            assert.match(result.output,/mcp[.]Fixture.*routes[.]check_subdomain/)
+            events=[begin,...thought('Reading the MCP contract'),...call({name:'mcp.Fixture["routes.check_subdomain"]'},'mcp_hidden_describe','describe'),end]
+          } else if(round===8){
+            const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_hidden_describe')
+            assert.match(result.output,/return await tools[.]mcp[.]Fixture/)
+            assert.doesNotMatch(result.output,/inputSchema|"properties"|"code":/)
+            assert.doesNotMatch(result.output,/- server:|- tool:/)
+            events=[begin,...thought('Calling the route function'),...call({code:'return await tools.mcp.Fixture["routes.check_subdomain"]({text:"route-list"})'},'mcp_route_result'),end]
+          } else if(round===9){
+            const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_route_result')
+            assert.match(result.output,/result: [(]1 item[)][\s\S]*subdomain:.*fixture-route[\s\S]*enabled:.*true/)
+            assert.doesNotMatch(result.output,/"result":\[/)
+            events=[begin,...progress('The route was found.',0),end]
           } else {
             if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(markdownValue(next.output,'runtime'),undefined,'No approval mode metadata in results')}
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
@@ -1969,10 +1988,10 @@ app.whenReady().then(async () => {
       assert.ok(await js("Number(document.querySelector('[data-context-indicator]').dataset.contextUsed)>100"))
       const thread=(await js('window.tidecodeChatHistory.list()')).value[0]
       const saved=(await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value
-      assert.deepEqual(saved[1].live.toolReceipts.map(receipt=>receipt.kind),['list','read'],'Hidden preflight does not become visible activity')
-      assert.deepEqual(await js('window.receiptBatchSizes'),[1,1],'Preflight receipt precedes provider; two subsequent exec receipts publish in order')
-      assert.equal(saved[1].live.toolReceipts[1].text,'const answer = 42;')
-      assert.deepEqual(saved[1].live.reasoningSegments.map(block=>block.receiptIndex),[0,1,2])
+      assert.deepEqual(saved[1].live.toolReceipts.map(receipt=>receipt.kind),['discovery','discovery','list','read'],'Hidden discovery is retained in durable history')
+      assert.equal((await js('window.receiptBatchSizes')).reduce((sum,count)=>sum+count,0),4,'All actual receipts are published and saved')
+      assert.equal(saved[1].live.toolReceipts[3].text,'const answer = 42;')
+      assert.deepEqual(saved[1].live.reasoningSegments.map(block=>block.receiptIndex),[0,3,4])
       assert.deepEqual(saved[1].live.reasoningSegments.map(block=>saved[1].live.reasoning.slice(block.start,block.end)),['Finding the tools','Reading the project file','Preparing the answer'])
       assert.ok(saved[1].live.contextEstimate.systemTokens>0)
       const inkGaps=async(expanded)=>{
@@ -2004,7 +2023,7 @@ app.whenReady().then(async () => {
       await js("document.querySelector('[aria-label=\x22Agent activity\x22] button').click()")
       await until("[...document.querySelectorAll('[aria-label=\x22Agent activity\x22] button')].some(button=>button.textContent.includes('Read src/main.ts'))",'Read row rendered')
       const timeline=await js(`[...document.querySelector('[data-activity-kind="work"] [data-worked-steps]').children].map(row=>row.dataset.activityKind??'read')`)
-      assert.deepEqual(timeline,['reasoning','message','read','reasoning','message','read','reasoning'],'Only ordinary model tool results are visible in chronological timeline')
+      assert.deepEqual(timeline,['reasoning','message','read','reasoning','message','read','reasoning'],'Only real workspace receipts, not internal List/Describe, are visible in chronological timeline')
       // Compare the actual painted capital-letter and chevron centers, not just
       // the flex boxes (the full font line box is not the visible glyph box).
       async function activityChevronInk() {
@@ -2087,8 +2106,71 @@ app.whenReady().then(async () => {
       await js("[...document.querySelectorAll('[data-activity-kind=work] > button')].at(-1).click()")
       await clickText('[data-worked-steps] button','Listed transfer-target')
       await until("document.querySelector('[aria-label=Conversation]')?.innerText.includes('Directory is empty.')",'Empty directory has visible verification text')
+      const setup={name:'Fixture',type:'stdio',command:process.env.TIDECODE_MCP_TEST_NODE||'node',args:[path.join(__dirname,'fixtures','mcp-server.mjs'),'--stdio']}
+      const remote=await js(`window.tidecodeMcp.save(${JSON.stringify(setup)})`)
+      assert.ok(remote.ok)
+      const serverId=remote.value.servers.find(server=>server.name==='Fixture').id
+      const started=await js(`window.tidecodeMcp.connect(${JSON.stringify(serverId)})`)
+      assert.ok(started.ok&&started.value.servers.find(server=>server.id===serverId).status==='connected')
+      await type('Message','List the fixture route.')
+      await click('Send message')
+      await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('The route was found.') && !!document.querySelector('button[aria-label=\x22Send message\x22]')",'MCP response produced')
+      assert.equal(codeModeRequests.length,9)
+      await js("[...document.querySelectorAll('[data-activity-kind=work] > button')].at(-1).click()")
+      const lastActivity="([...document.querySelectorAll('article[aria-label=Assistant]')].at(-1))"
+      await until(`${lastActivity}.querySelector('[data-worked-steps]')?.textContent.includes('Fixture: routes.check_subdomain')`,'MCP receipt visible')
+      assert.equal(await js(`${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length`),1,'Reasoning merges across hidden native discovery')
+      assert.ok(!await js(`${lastActivity}.innerText.includes('Listed tools')||${lastActivity}.innerText.includes('Described mcp')`),'Internal discovery is not displayed')
+      const mcpButton=`[...${lastActivity}.querySelectorAll('[data-worked-steps] button')].find(button=>button.textContent.includes('Fixture: routes.check_subdomain'))`
+      await js(`(${mcpButton}).click()`)
+      await until(`${lastActivity}.innerText.includes('subdomain:')&&${lastActivity}.innerText.includes('fixture-route')`,'MCP JSON is rendered as readable field lists')
+      assert.ok(!await js(`${lastActivity}.innerText.includes('MCP result')`),'No redundant MCP result title')
+      const debugSetting=async value=>{
+        await click('Settings')
+        await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Debug')).click()`)
+        await until(`!!document.querySelector('[aria-label="Show internal discovery"]')`,'Debug settings available')
+        await clickText('[aria-label="Show internal discovery"] button',value?'On':'Off')
+        await until(`JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowDiscovery===${value}`,'Debug toggle persists')
+        await clickText('button','Back to app')
+        await until(`!!${lastActivity}.querySelector('[data-activity-kind=work] > button')`,'Return to chat')
+        await js(`(()=>{const button=${lastActivity}.querySelector('[data-activity-kind=work] > button');if(button.getAttribute('aria-expanded')!=='true')button.click()})()`)
+      }
+      await debugSetting(true)
+      await until(`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]').length===2`,'Debug reveals List and Describe')
+      assert.equal(await js(`${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length`),3,'Visible discovery separates thinking spans')
+      const discoveryRows=`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]')`
+      await js(`${discoveryRows}[0].querySelector('button').click()`)
+      await js(`${discoveryRows}[1].querySelector('button').click()`)
+      await until(`${discoveryRows}[0].innerText.includes('routes.check_subdomain')&&${discoveryRows}[1].innerText.includes('return await tools.mcp.Fixture')`,'Debug displays the actual concise discovery results')
+      const listed=await js(`${discoveryRows}[0].innerText`)
+      const described=await js(`${discoveryRows}[1].innerText`)
+      assert.doesNotMatch(listed,/· mcp|\(mcp\)|Available functions/)
+      assert.doesNotMatch(described,/inputSchema|"properties"|"required":|"code":/)
+      assert.match(described,/text \(required\): string/)
+      assert.match(described,/wait \(optional\): integer/)
+
+      await win.webContents.reload()
+      await until(`document.querySelector('[aria-label=Conversation]')?.textContent.includes('The route was found.')`,'History restored with debug enabled')
+      assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowDiscovery"),true)
+      await js(`${lastActivity}.querySelector('[data-activity-kind=work] > button').click()`)
+      await until(`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]').length===2`,'Discovery visibility restores on reload')
+      await debugSetting(false)
+      await until(`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]').length===0&&${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length===1`,'Turning Debug off hides discovery and merges thinking again')
+      await js(`window.tidecodeMcp.remove(${JSON.stringify(serverId)})`)
+      // The selected thread, not the sidebar's All/other project filter,
+      // determines the destination of the restored direct action.
+      await click('Settings')
+      await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('General')).click()`)
+      await clickText('button','Chat View')
+      await clickText('button','Back to app')
+      await click('Filter threads')
+      await clickText('[role=menuitem]','All threads')
+      await click('New chat')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'Active project supplies direct New thread with All threads filter')
+      await clickText('[data-command-id]','New thread')
+      await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'Direct New thread creates an empty composer in Alpha')
       assert.deepEqual(errors,[])
-      console.log('PASS: Code Mode real Windows UI, chronological reasoning/Dir/Read receipts, serialized provider loop, context accounting and restored tool history')
+      console.log('PASS: Code Mode real Windows UI, chronological receipts, hidden discovery with merged Thinking, readable MCP field lists, provider loop and history')
       app.exit(0);return
     }
     if (process.argv.includes('--editor-wrap-default-only')) {
@@ -2794,7 +2876,7 @@ app.whenReady().then(async () => {
       await pick(alpha)
       await closeDialog()
       await click('New chat')
-      assert.ok(await js(`!document.querySelector('[data-command-id="new-thread"]')`),'No direct new-thread command when a project exists either')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'A selected real project can create a new thread directly')
       await clickText('[data-command-id]','New thread in...')
       assert.deepEqual(await projectNames(),['Alpha'])
       assert.ok(await js(`!document.querySelector('[data-command-id="all"],[data-command-id="archived"]')`),'Thread destination list contains real projects only')
@@ -8302,12 +8384,17 @@ app.whenReady().then(async () => {
     assert.deepEqual(await projectNames(), ['Alpha', 'Beta'])
     assert.equal(await currentProject(), undefined)
     await closeDialog()
+    await click('Alpha thread')
+    await waitForThread('Alpha thread')
     await click('New chat')
-    assert.ok(!await js(`document.querySelector('[data-command-id="new-thread"]')`))
+    assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'All threads still offers New thread for the active project')
     assert.ok(!await js(`document.querySelector('[data-command-id="history"]')`))
     assert.equal(await js(`document.querySelector('[data-command-id="choose-project"] [data-command-label]').textContent`), 'New thread in...')
     assert.ok(await js(`!!document.querySelector('[data-command-id="add-project"]')`))
     assert.deepEqual((await launcherRecent()).sort(), ['Alpha thread', 'Beta thread', 'Unassigned thread'])
+    await clickText('[data-command-id]', 'New thread')
+    await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'New thread is bound to the active Alpha project')
+    await click('New chat')
     await clickText('[data-command-id]', 'New thread in...')
     assert.deepEqual(await projectNames(), ['Alpha', 'Beta'])
     await clickText('[data-command-id]', 'Beta')

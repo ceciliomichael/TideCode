@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
+import { builtinExecUsage, discoverySummary, mcpExecUsage } from '../../../src/shared/discoveryPresentation.ts'
+
 /** Presentation only. The sandbox and stored history keep their original JSON. */
 type RecordValue = Record<string, unknown>
 const record = (value: unknown): value is RecordValue => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -16,6 +19,42 @@ function fenced(text: string, language = 'text') {
 const rendered = (heading: string, lines: string[]) => [heading,...lines].join('\n')
 const numbered = (body:string,label:string) => body.startsWith('## ')?'## '+label+': '+body.slice(3):'## '+label+'\n'+body
 
+// MCP payloads are often JSON encoded inside text. Represent ordinary
+// objects/records as nested Markdown fields. Quote literals so string vs
+// Boolean/number/null stays unambiguous and remote markup is never activated.
+function mcpData(value:unknown):string{
+  const lines:string[]=[]
+  let nodes=0
+  const inline=(data:unknown)=>{
+    const text=scalar(data)
+    const fence=String.fromCharCode(96).repeat(Math.max(1,...(text.match(/\x60+/g)??[]).map(run=>run.length+1)))
+    return fence+' '+text+' '+fence
+  }
+  const key=(value:string)=>/^[a-zA-Z0-9_.-]+$/.test(value)?value:inline(value)
+  function walk(data:unknown,depth:number,label?:string){
+    if(depth>6||++nodes>256)throw new Error()
+    const indent='  '.repeat(depth),prefix=indent+'- '+(label!==undefined?label+': ':'')
+    if(Array.isArray(data)){
+      if(!data.length){lines.push(prefix+'[]');return}
+      const nested=label!==undefined
+      if(nested)lines.push(prefix+'('+data.length+(data.length===1?' item)':' items)'))
+      data.forEach((item,index)=>walk(item,nested?depth+1:depth,'Item '+(index+1)))
+    }else if(record(data)){
+      const entries=Object.entries(data)
+      if(!entries.length){lines.push(prefix+'{}');return}
+      const nested=label!==undefined
+      if(nested)lines.push(prefix.trimEnd())
+      for(const [name,item] of entries)walk(item,nested?depth+1:depth,key(name))
+    }else lines.push(prefix+inline(data))
+  }
+  try{
+    walk(value,0)
+    const result=lines.join('\n')
+    if(result.length>24000)return fenced(scalar(value),'json')
+    return result
+  }catch{return fenced(scalar(value),'json')}
+}
+
 function format(value: unknown, depth = 0): string {
   // JSON values that are already simple Markdown text need no extra wrapper.
   if (depth>8) return fenced(scalar(value),'json')
@@ -28,20 +67,46 @@ function format(value: unknown, depth = 0): string {
   if (value.kind==='tool-list'&&Array.isArray(value.tools)&&hasOnly(value,['kind','tools','nextCursor','hint'])&&
       (value.nextCursor===null||typeof value.nextCursor==='string')&&value.tools.every(tool=>record(tool)&&
         typeof tool.name==='string'&&typeof tool.category==='string'&&typeof tool.description==='string'&&hasOnly(tool,['name','category','description']))) {
-    return rendered('## Available functions',[
-      ...value.tools.map(tool=>'- '+scalar(tool.name)+' ('+tool.category+'): '+tool.description),
-      ...(typeof value.hint==='string'?[value.hint]:[]),field('nextCursor',value.nextCursor)
-    ])
+    return [
+      ...value.tools.map(tool=>'- '+tool.name+': '+discoverySummary(tool.name,tool.description,tool.category)),
+      ...(typeof value.hint==='string'?[value.hint]:[]),
+      ...(value.nextCursor!==null?[field('nextCursor',value.nextCursor)]:[])
+    ].join('\n') || 'No matching functions.'
+  }
+  if(value.kind==='tool-description'&&value.category==='mcp'){
+    if(typeof value.usage==='string')return fenced(value.usage,'js')
+    // Compact older saved descriptions on outbound copies, without changing history.
+    if(record(value.inputSchema)&&record(value.example)&&typeof value.example.code==='string'){
+      try{return fenced(mcpExecUsage(typeof value.description==='string'?value.description:'',value.inputSchema,value.example.code),'js')}
+      catch{return 'Parameter details exceed the description limit. Describe this function again.'}
+    }
+  }
+  if(value.kind==='mcp'&&typeof value.status==='string'){
+    const structured=value.structuredContent
+    const content=Array.isArray(value.content)?value.content.filter((item):item is string=>{
+      if(typeof item!=='string')return false
+      if(structured===undefined||item.length>24000)return true
+      try{return !isDeepStrictEqual(JSON.parse(item),structured)}catch{return true}
+    }):[]
+    // Results are untrusted data. Literal text is fenced; do not turn remote
+    // markup into actionable UI, and do not repeat equivalent JSON text.
+    const blocks=content.filter(item=>!Array.isArray(value.images)||!value.images.some(image=>record(image)&&typeof image.path==='string'&&item==='[Image returned: '+image.path+']'))
+    return [
+      ...fields(value,[...(value.status==='ok'?[]:['status']),'limited','message']),
+      ...blocks.map(item=>{
+        if(item.length<=12000)try{const parsed=JSON.parse(item);if(record(parsed)||Array.isArray(parsed))return mcpData(parsed)}catch{/* Literal text. */}
+        return fenced(item)
+      }),
+      ...(structured!==undefined?[...(blocks.length?['Data:']:[]),mcpData(structured)]:[]),
+      ...(Array.isArray(value.images)&&value.images.length?['Images:',mcpData(value.images)]:[]),
+      ...(!blocks.length&&structured===undefined&&!(Array.isArray(value.images)&&value.images.length)&&!value.message?['No content returned.']:[])
+    ].join('\n')
   }
   if(value.kind==='tool-description'&&typeof value.name==='string'&&typeof value.category==='string'&&typeof value.description==='string'&&
       record(value.parameters)&&Object.values(value.parameters).every(parameter=>typeof parameter==='string')&&
       typeof value.result==='string'&&record(value.example)&&typeof value.example.code==='string'&&
       hasOnly(value.example,['code','data'])&&hasOnly(value,['kind','name','category','description','parameters','result','example'])) {
-    return rendered('## Function: '+value.name,[
-      field('category',value.category),value.description,'Parameters:',
-      ...Object.entries(value.parameters).map(([name,type])=>'- '+name+': '+type),
-      'Result: '+value.result,'Example exec arguments:',fenced(scalar(value.example),'json')
-    ])
+    return fenced(builtinExecUsage(value.description,value.parameters as Record<string,string>,value.result,value.example.code),'js')
   }
   if (value.kind==='directory' && typeof value.path==='string' && Array.isArray(value.entries) &&
       value.entries.every(entry=>record(entry)&&typeof entry.name==='string'&&typeof entry.kind==='string'&&hasOnly(entry,['name','kind'])) &&

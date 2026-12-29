@@ -34,4 +34,4 @@ Create dated folders only for meaningful reusable knowledge. Index each note in 
 
 - [2026-12-29](2026-12-29/index.md): local Qwen Code Mode reliability and missing-return recovery. Includes [follow-up turns and project instructions](2026-12-29/follow-ups-and-project-instructions.md) and [measured performance optimization](2026-12-29/performance-optimization.md).
 - [AI terminal](2026-12-29/ai-terminal.md): Windows-first command execution and process lifecycle.
-- [2026-12-30](2026-12-30/index.md): built-in Code Mode function reference in the hidden primer dialogue.
+- [2026-12-30](2026-12-30/index.md): Code Mode, independent Revert previews, [MCP integration](2026-12-30/mcp-integration.md).

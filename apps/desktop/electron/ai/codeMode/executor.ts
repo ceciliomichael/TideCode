@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import { DeferredOperation } from './approval.ts'
+import { isMcpFunctionName } from '../../../src/shared/mcpNames.ts'
 import type { CodeModeDispatch } from './registry.ts'
 
 const requireHere = createRequire(typeof __filename === 'string' ? __filename : import.meta.url)
@@ -16,8 +17,8 @@ const { getQuickJS } = require(workerData.modulePath);
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(16 * 1024 * 1024);
   runtime.setMaxStackSize(256 * 1024);
-  const deadline = Date.now() + 7000;
-  runtime.setInterruptHandler(() => Date.now() > deadline);
+  let activeStart = Date.now(), consumed = 0;
+  runtime.setInterruptHandler(() => consumed + Date.now() - activeStart > 7000);
   const vm = runtime.newContext();
   // Report only a bounded guest error name/message, never guest stack or host details.
   const guestError = (handle) => {
@@ -41,6 +42,8 @@ const { getQuickJS } = require(workerData.modulePath);
   };
   const check = () => {
     if (finished) return;
+    activeStart = Date.now();
+    try {
     const jobs = runtime.executePendingJobs();
     if (jobs.error) { jobs.error.dispose(); finish({kind:'error',message:'JavaScript execution stopped.'}); return; }
     if (invocations.length) { parentPort.postMessage({kind:'invoke-batch',invocations}); invocations = []; }
@@ -53,6 +56,7 @@ const { getQuickJS } = require(workerData.modulePath);
       if (Buffer.byteLength(value) > workerData.maxResultBytes) finish({kind:'error',message:'Result is too large. Filter or return fewer entries.'});
       else finish({kind:'result',value});
     } finally { state.value.dispose(); }
+    } finally { consumed += Date.now() - activeStart; }
   };
   const bridge = vm.newFunction('invoke', (nameHandle, jsonHandle) => {
     const name = vm.getString(nameHandle), json = vm.getString(jsonHandle);
@@ -64,7 +68,7 @@ const { getQuickJS } = require(workerData.modulePath);
   });
   vm.setProp(vm.global, '__tidecodeInvoke', bridge);
   bridge.dispose();
-  const setup = vm.evalCode('globalThis.tools = Object.freeze(Object.fromEntries(["read","dir","search","create_file","edit_file","delete","terminal","monitor","terminate"].map(name => [name, async (args = {}, options) => JSON.parse(await __tidecodeInvoke(name, JSON.stringify({args,options})))])));');
+  const setup = vm.evalCode('(()=>{const invoke=(name)=>async(args={},options)=>JSON.parse(await __tidecodeInvoke(name,JSON.stringify({args,options})));const member=name=>/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name)?"."+name:"["+JSON.stringify(name)+"]";const property=(name)=>typeof name==="string"&&name!=="then"&&name!=="toJSON";const mcp=new Proxy(Object.create(null),{get(_,server){if(!property(server))return undefined;return new Proxy(Object.create(null),{get(_,tool){return property(tool)?invoke("mcp"+member(server)+member(tool)):undefined;}})}});globalThis.tools=Object.freeze(Object.assign(Object.fromEntries(["read","dir","search","create_file","edit_file","delete","terminal","monitor","terminate"].map(name=>[name,invoke(name)])),{mcp}));})()');
   if (setup.error) { setup.error.dispose(); finish({kind:'error',message:'Runtime initialization failed.'}); return; }
   setup.value.dispose();
   // The function's source is provided as data exclusively to the guest engine.
@@ -74,6 +78,7 @@ const { getQuickJS } = require(workerData.modulePath);
     const hint = 'Call tools.create_file or tools.edit_file with quoted JavaScript string arguments. Use escaped newlines and close all brackets. ';
     finish({kind:'error',message:'Invalid JavaScript. '+hint+detail}); return;
   }
+  consumed += Date.now() - activeStart;
   handle = executed.value;
   parentPort.on('message', message => {
     if (finished || message.kind !== 'reply') return;
@@ -115,7 +120,9 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
     }
     const error = (message: string) => settle({ status: 'error', code: 'EXEC_ERROR', message })
     const abort = () => settle(undefined, signal.reason)
-    const timeout = setTimeout(() => error('Code Mode exceeded its execution time limit.'), 8000)
+    const began=Date.now()
+    let extended=false
+    let timeout = setTimeout(() => error('Code Mode exceeded its execution time limit.'), 8000)
     signal.addEventListener('abort', abort, { once: true })
     worker.on('error', () => error('Code Mode runtime failed.'))
     worker.on('exit', () => { if (!finished) error('Code Mode stopped unexpectedly.') })
@@ -183,7 +190,8 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
           typeof message.json !== 'string' || ++calls > 24) {
         error('Invalid tool invocation.'); return
       }
-      if (!['read','dir','search','create_file','edit_file','delete','terminal','monitor','terminate'].includes(message.name)) { reply(message.id, {status:'error',message:'Discover exact function names using the native list and describe tools.'}); return }
+      if (!['read','dir','search','create_file','edit_file','delete','terminal','monitor','terminate'].includes(message.name)&&!isMcpFunctionName(message.name)) { reply(message.id, {status:'error',message:'Discover exact function names using the native list and describe tools.'}); return }
+      if(isMcpFunctionName(message.name)&&!extended){extended=true;clearTimeout(timeout);timeout=setTimeout(()=>error('MCP execution timed out. Verify any external effects before retrying.'),Math.max(0,120000-(Date.now()-began)))}
       const readOnly = message.name === 'read' || message.name === 'dir' || message.name === 'search' || message.name === 'monitor'
       // Mutations are bounded by the 24-call cap and serialized by the
       // workspace registry. The four-operation read concurrency cap remains.

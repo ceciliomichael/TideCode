@@ -2,3 +2,5 @@
 
 - [Code Mode primer](code-mode-primer.md): move function reference into the hidden example dialogue.
 - [Independent chat Revert previews](revert-previews.md): concurrent same-project previews, startup selection and exact redo verification.
+- [MCP integration](mcp-integration.md): setup and per-tool toggles, current SDK, discovery and execution.
+- [Chat View launcher](../../docs/architecture/desktop.md): 05:21 PH restored New thread using the active conversation project regardless of sidebar filter; no unassigned creation. Native Windows Code Mode and command-menu smoke passed.

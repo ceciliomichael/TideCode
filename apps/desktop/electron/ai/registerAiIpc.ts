@@ -1,3 +1,4 @@
+import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
 import { describePreflight, preflightMessages } from './codeMode/preflight'
@@ -48,7 +49,7 @@ function untilCancelled<T>(operation: Promise<T>, signal: AbortSignal) {
   })
 }
 
-export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForProject: (id: string) => Promise<string>, terminals=new AiTerminalProcesses(),listProjectRoots?:()=>Promise<{id:string;root:string}[]>) {
+export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForProject: (id: string) => Promise<string>, terminals=new AiTerminalProcesses(),listProjectRoots?:()=>Promise<{id:string;root:string}[]>,mcp?:McpManager) {
   const instructionCache=new WorkspaceInstructionCache()
   const url = new URL(rendererUrl).href
   const store = new CredentialStore(app.getPath('home'))
@@ -769,7 +770,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         const discoveryBudget=Math.min(8192,Math.max(768,Math.floor(connection.context/(connection.kind==='custom'?4:2))))
         observeTerminalOwner(owner)
         const terminal=request.terminalEnabled?{manager:terminals,scope:{owner,threadId:start.threadId,projectId:start.projectId,profileId:start.profileId,runId:start.id}}:undefined
-        const registry=createWorkspaceRegistry(()=>workspaceRoot(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)},discoveryBudget,(alias,signal)=>history.readAttachment(start.threadId,alias,signal),terminal)
+        const registry=createWorkspaceRegistry(()=>workspaceRoot(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)},discoveryBudget,(alias,signal)=>history.readAttachment(start.threadId,alias,signal),terminal,mcp)
         const dispatch:typeof registry.dispatch=async(...args)=>{
           activeDispatches++
           try{return await registry.dispatch(...args)}

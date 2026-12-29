@@ -1,6 +1,10 @@
+import { isMcpFunctionName, maxMcpFunctionNameLength } from '../../../src/shared/mcpNames.ts'
+import { formatToolResultMarkdown } from './resultMarkdown.ts'
+import type { McpManager } from '../../mcp/manager.ts'
 import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { normalizeDiscoveryQuery, rankDiscovery } from './discovery.ts'
+import { discoverySummary, mcpExecUsage } from '../../../src/shared/discoveryPresentation.ts'
 import { DeferredOperation } from './approval.ts'
 import { prepareMutation, type PreparedMutation, type MutationName } from './mutations.ts'
 import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../../src/shared/ai.ts'
@@ -195,8 +199,8 @@ async function search(root: string, args: Record<string, unknown>, signal: Abort
 }
 
 export type CodeModeDispatch = (name: string, args: unknown, signal: AbortSignal, options?: unknown) => Promise<unknown>
-export function createWorkspaceRegistry(rootForProject: () => Promise<string|null>, onReceipt?: (receipt: WorkspaceToolReceipt) => Promise<void>, policy?:WorkspaceMutationPolicy, discoveryBytes=8192, readAttachment?:ReadAttachment, terminal?:{manager:AiTerminalProcesses;scope:TerminalScope}): {dispatch:CodeModeDispatch} {
-  const contracts=policy?[...readContracts,...mutationContracts,...(terminal?terminalContracts:[])]:[...readContracts]
+export function createWorkspaceRegistry(rootForProject: () => Promise<string|null>, onReceipt?: (receipt: WorkspaceToolReceipt) => Promise<void>, policy?:WorkspaceMutationPolicy, discoveryBytes=8192, readAttachment?:ReadAttachment, terminal?:{manager:AiTerminalProcesses;scope:TerminalScope},mcp?:McpManager): {dispatch:CodeModeDispatch} {
+  const builtins=policy?[...readContracts,...mutationContracts,...(terminal?terminalContracts:[])]:[...readContracts]
   // Independent mutations submitted together are queued, not rejected.
   // Publication stays serial; overlapping targets remain a conflict.
   let mutationTail: Promise<void> = Promise.resolve()
@@ -211,6 +215,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       fields(options,['requireApproval'])
       const requestedApproval=bool(options.requireApproval)
       const requiresApproval=policy?.mode==='Approve for me'&&requestedApproval
+      const contracts=(name==='list'||name==='describe')?[...builtins,...(policy&&mcp?mcp.contracts():[])]:builtins
       if (name === 'list') {
         fields(args, ['query', 'category', 'limit', 'cursor'])
         const query = args.query === undefined ? '' : string(args.query, 'query', 256)
@@ -218,9 +223,13 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         const requestedCategory = args.category === undefined ? '' : normalizeDiscoveryQuery(string(args.category, 'category', 64))
         const category = ['file','filesystem','file system','file operation','file operations','file management','directory','folder','project','workspace file','workspace filesystem'].includes(requestedCategory) ? 'workspace' : requestedCategory
         const limit = integer(args.limit, 5, 10)
-        const key = JSON.stringify([normalizedQuery, category, contracts.map(contract=>contract.name)])
+        const available = rankDiscovery(contracts, query, category).map(contract=>({name:contract.name,category:contract.category,description:discoverySummary(contract.name,contract.description,contract.category)}))
+        // Bind a cursor to the actual ranked public page sequence. Unrelated
+        // catalog changes need not invalidate it or serialize large schemas.
+        const hash=createHash('sha256').update(JSON.stringify([normalizedQuery,category]))
+        for(const summary of available)hash.update(JSON.stringify(summary))
+        const key=hash.digest('base64url').slice(0,22)
         const after = cursor(args.cursor, key) ?? 0
-        const available = rankDiscovery(contracts, query, category).map(({name,category,description})=>({name,category,description}))
         if (!Number.isInteger(after) || after < 0 || after > available.length) fail('Invalid cursor.')
         const page: typeof available = []
         const budget = Math.max(256,Math.min(8192,discoveryBytes))
@@ -240,13 +249,48 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       }
       if (name === 'describe') {
         fields(args,['name'])
-        const toolName=string(args.name,'tool name',64)
+        const toolName=string(args.name,'tool name',maxMcpFunctionNameLength)
         const contract=contracts.find(item=>item.name===toolName)
         if(!contract)fail('Unknown or unavailable function. Use list to discover exact names.')
         const availableContract=contract!
-        const result={kind:'tool-description' as const,...availableContract}
-        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Described '+availableContract.name,entries:[availableContract]})
+        // Expose only the callable Code Mode contract. Native names remain
+        // private to the MCP dispatcher and approval receipt.
+        const publicContract='inputSchema' in availableContract
+          ? {name:availableContract.name,category:availableContract.category,usage:mcpExecUsage(availableContract.description,availableContract.inputSchema,availableContract.example.code)}
+          : availableContract
+        if('usage' in publicContract && Buffer.byteLength(publicContract.usage)>16000)fail('This MCP function has too many parameter details for Code Mode.')
+        const result={kind:'tool-description' as const,...publicContract}
+        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Described '+publicContract.name,entries:[publicContract]})
         return result
+      }
+      if(isMcpFunctionName(name)){
+        if(!mcp||!policy)fail('MCP functions are unavailable.')
+        const prepared=mcp!.prepare(name,args)
+        const contract=prepared.contract
+        const previewArgs=JSON.stringify(args,null,2)
+        if(Buffer.byteLength(previewArgs)>128*1024)fail('MCP arguments exceed the review limit.')
+        const review=policy!.mode==='Manual'||requiresApproval
+        if(deferred||reviewPreparing||(review&&mutationCount>0))return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending approval first.'}
+        const preview:MutationPreview={id:randomUUID(),kind:'mcp',path:contract.server+' / '+contract.tool,summary:'Call MCP function',command:previewArgs,files:[],diffs:[]}
+        const run=async(runSignal:AbortSignal)=>{
+          try{
+            if(review&&!await policy!.ask(preview,runSignal)){
+              await onReceipt?.({id:preview.id,kind:'denied',label:'MCP call denied: '+contract.tool,message:'Not run.'})
+              return {status:'denied'}
+            }
+            const result=await prepared.run(runSignal)
+            await onReceipt?.({id:preview.id,kind:'mcp',label:contract.server+': '+contract.tool,server:contract.server,tool:contract.tool,status:result.status,output:formatToolResultMarkdown(JSON.stringify(result)),format:'markdown'})
+            return result
+          }catch(error){
+            runSignal.throwIfAborted()
+            const message='MCP call failed or was disconnected. External effects may already have occurred; verify before retrying.'
+            await onReceipt?.({id:preview.id,kind:'error',label:'MCP failed: '+contract.tool,message})
+            return {status:'error',message}
+          }finally{if(review)deferred=false}
+        }
+        if(review){deferred=true;return new DeferredOperation(preview,run)}
+        mutationCount++
+        try{return await run(signal)}finally{mutationCount--}
       }
       if(name==='terminal'||name==='monitor'||name==='terminate'){
         if(!terminal||!policy)fail('AI terminal is unavailable in this environment.')
@@ -477,7 +521,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
     } catch (error) {
       signal.throwIfAborted()
       const message = workspaceErrorMessage(error, 'Workspace operation failed.')
-      await onReceipt?.({ id: randomUUID(), label: name.charAt(0).toUpperCase()+name.slice(1)+' failed', kind: 'error', message })
+      await onReceipt?.({ id: randomUUID(), label: name.charAt(0).toUpperCase()+name.slice(1)+' failed', kind: 'error', message, ...((name==='list'||name==='describe')?{internalDiscovery:true as const}:{}) })
       return { status: 'error', code: 'TOOL_ERROR', message }
     }
   }

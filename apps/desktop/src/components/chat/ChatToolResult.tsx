@@ -1,3 +1,5 @@
+import { LazyMarkdown as Markdown } from '../../shared/LazyMarkdown'
+import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/components/button/Button'
 import type { TerminalLiveStatus, TerminalToolResult } from '../../shared/ai'
@@ -5,6 +7,7 @@ import { DiffViewer } from '../ui/components/diff-viewer/DiffViewer'
 import type { PreviewFileDiff } from './FileDiffPreview'
 import styles from './ChatActivity.module.css'
 import type { DiscoveryReceiptEntry } from '../../shared/ai'
+import { builtinExecUsage, discoverySummary, mcpExecUsage } from '../../shared/discoveryPresentation'
 
 export type DeletedFile =
   | { kind: 'text'; path: string; before: string; removedLines: number }
@@ -16,6 +19,7 @@ export function deletedFileDiff(file: Extract<DeletedFile, { kind: 'text' }>): P
 
 export type ToolResult =
   | { kind:'terminal'; process:TerminalToolResult; command?:string }
+  | { kind:'mcp'; server:string; tool:string; status:string; output:string; format?:'markdown' }
   | { kind: 'discovery'; entries: DiscoveryReceiptEntry[] }
   | { kind: 'list'; path: string; entries: string[]; limited?: boolean }
   | { kind: 'read'; path: string; startLine: number; endLine: number; text: string }
@@ -41,15 +45,28 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
       <p>Not run.</p>
     </div>
   }
+  if (result.kind === 'mcp') return <div className={styles.result}>
+    {result.format==='markdown'?<Markdown content={result.output.replace(/^## MCP result\r?\n(?:- status: "ok"\r?\n)?/,'')} variant="compact" size="md" className={compactMarkdown.prose} codeOptions={{lineNumbers:false,lightweight:true}} showDiagramSource={false}/>:<pre>{result.output}</pre>}
+  </div>
   if (result.kind === 'terminal') return <TerminalResult result={result} threadId={threadId} />
   if (result.kind === 'discovery') return <div className={styles.result}>
-    {result.entries.length ? <ul className={styles.discoveryListing} aria-label="Tool discovery results">{result.entries.map(entry=><li key={entry.name}>
-      <code>{entry.name}</code>{entry.category && <span> · {entry.category}</span>}
-      {entry.description && <p>{entry.description}</p>}
-      {entry.parameters && <ul aria-label={entry.name + ' parameters'}>{Object.entries(entry.parameters).map(([name,type])=><li key={name}><code>{name}: {type}</code></li>)}</ul>}
-      {entry.result && <p>Result: {entry.result}</p>}
-      {entry.example && <pre aria-label={entry.name + ' example'}>{JSON.stringify(entry.example,null,2)}</pre>}
-    </li>)}</ul> : <p>No matching tools</p>}
+    {result.entries.length ? <ul className={styles.discoveryListing} aria-label="Tool discovery results">{result.entries.map(entry=>{
+      let usage=entry.usage
+      if(!usage&&entry.inputSchema&&entry.example) {
+        try{usage=mcpExecUsage(entry.description??'',entry.inputSchema,entry.example.code)}
+        catch{usage='Parameter details exceed the display limit. Describe the function again.'}
+      }
+      if(!usage&&entry.example&&entry.parameters&&entry.result)usage=builtinExecUsage(entry.description??'',entry.parameters,entry.result,entry.example.code)
+      return <li key={entry.name}>
+        {usage?<pre aria-label={entry.name + ' usage'}>{usage}</pre>:<>
+          <code>{entry.name}</code>
+          {entry.description && <p>{entry.example?entry.description:discoverySummary(entry.name,entry.description,entry.category)}</p>}
+          {entry.parameters && <ul aria-label={entry.name + ' parameters'}>{Object.entries(entry.parameters).map(([name,type])=><li key={name}><code>{name}: {type}</code></li>)}</ul>}
+          {entry.result && <p>Result: {entry.result}</p>}
+          {entry.example && <pre aria-label={entry.name + ' example'}>{entry.example.code}</pre>}
+        </>}
+      </li>
+    })}</ul> : <p>No matching tools</p>}
   </div>
 
   if (result.kind === 'list') return result.entries.length ? <ul className={styles.directoryListing} role="list" aria-label="Directory contents">

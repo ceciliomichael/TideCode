@@ -1,4 +1,4 @@
-import type { AiRunEvent } from './ai'
+import type { AiRunEvent, WorkspaceToolReceipt } from './ai'
 
 /** Offsets into the existing saved reasoning text: keep the chronology without
  * duplicating streamed text or guessing provider summary-part boundaries. */
@@ -76,4 +76,22 @@ export function groupReasoningForDisplay(segments: readonly ReasoningSegment[], 
     groups.set(slot,list)
   })
   return groups
+}
+
+/** Discovery stays in authoritative history but does not occupy a visible
+ * timeline slot. Remap only presentation offsets, preserving text and reasoning
+ * indices/timestamps so neighboring spans merge across hidden calls. */
+export function isVisibleActivityReceipt(receipt:WorkspaceToolReceipt):receipt is Exclude<WorkspaceToolReceipt,{kind:'discovery'}>{
+  return receipt.kind!=='discovery'&&!(receipt.kind==='error'&&(receipt.internalDiscovery||receipt.label==='List failed'||receipt.label==='Describe failed'))
+}
+export function projectVisibleActivity(receipts:readonly WorkspaceToolReceipt[],reasoning:readonly ReasoningSegment[],text:readonly AssistantTextSegment[]){
+  if(receipts.every(isVisibleActivityReceipt))return {receipts,reasoning,text}
+  const visible:Exclude<WorkspaceToolReceipt,{kind:'discovery'}>[]=[]
+  const offsets=[0]
+  for(const receipt of receipts){
+    if(isVisibleActivityReceipt(receipt))visible.push(receipt)
+    offsets.push(visible.length)
+  }
+  const slot=(index:number)=>offsets[Math.max(0,Math.min(receipts.length,index))]
+  return {receipts:visible,reasoning:reasoning.map(segment=>slot(segment.receiptIndex)===segment.receiptIndex?segment:{...segment,receiptIndex:slot(segment.receiptIndex)}),text:text.map(segment=>slot(segment.receiptIndex)===segment.receiptIndex?segment:{...segment,receiptIndex:slot(segment.receiptIndex)})}
 }
