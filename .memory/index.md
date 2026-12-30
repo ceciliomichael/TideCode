@@ -13,6 +13,7 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 - [Workspace redesign](2026-12-16/workspace-redesign.md): editor navigation and history regression fix.
 
 - [Prompt-cache audit](2026-12-30/prompt-cache-audit.md): measurable V2 prefix stability and causes of lost reusable context.
+- [Streaming and tool UX refinements](2026-12-30/streaming-tool-ux.md): measured slow-stream stability and consolidated Read/creation/terminal behavior.
 
 ## Timeline
 
