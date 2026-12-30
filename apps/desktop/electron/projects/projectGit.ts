@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import type { GitActionResult, GitCommitDetails, GitChanges, GitCommit, GitDiffRequest, GitFile, GitSnapshot } from '../../src/shared/projectGit'
+import type { GitActionResult, GitBranchChoice, GitBranchList, GitCommitDetails, GitChanges, GitCommit, GitDiffRequest, GitFile, GitSnapshot } from '../../src/shared/projectGit'
 import { decodeProjectText, inspectProjectTarget, parseProjectReference, readProjectBytes, WorkspaceAccessError } from './projectFilesystem'
 import { captureProjectFile, recycleProjectFile } from './projectTransfer'
 import { findGit, gitRunner } from './projectGitRunner'
@@ -147,6 +147,53 @@ export async function gitBranch(root: string) {
   const repo = await repository(root, 'branch')
   if (repo.kind !== 'repository') return null
   return (repo.refs?.branch ?? await symbolicBranch(repo.run)) || 'Detached HEAD'
+}
+
+async function listBranches(run: Run): Promise<GitBranchList> {
+  const [refs, remotes, current, head] = await Promise.all([
+    run(['for-each-ref', '--sort=refname', '--format=%(refname)%00%(objectname)%00%(symref)', 'refs/heads', 'refs/remotes'], { readOnly: true }),
+    run(['remote'], { readOnly: true }),
+    run(['symbolic-ref', '--quiet', 'HEAD'], { allowFailure: true, readOnly: true }),
+    headOf(run),
+  ])
+  const remoteNames = remotes.text.trim().split(/\r?\n/).filter(Boolean).sort((a, b) => b.length - a.length)
+  const branches: GitBranchChoice[] = []
+  for (const line of refs.text.split(/\r?\n/)) {
+    const [ref, commit, symbolic] = line.split('\0')
+    if (!ref || !objectId.test(commit ?? '') || symbolic) continue
+    if (ref.startsWith('refs/heads/')) {
+      const name = ref.slice('refs/heads/'.length)
+      branches.push({ ref, name, localName: name, commit })
+      continue
+    }
+    if (!ref.startsWith('refs/remotes/')) continue
+    const name = ref.slice('refs/remotes/'.length)
+    const remote = remoteNames.find(candidate => name.startsWith(candidate + '/'))
+    if (remote) branches.push({ ref, name, localName: name.slice(remote.length + 1), commit, remote })
+  }
+  const locals = new Set(branches.filter(branch => !branch.remote).map(branch => branch.localName))
+  return { current: current.text.trim(), head, branches: branches.filter(branch => !branch.remote || !locals.has(branch.localName)) }
+}
+
+export async function gitBranches(root: string): Promise<GitBranchList> {
+  return listBranches(await requireRepository(root))
+}
+
+async function switchBranch(run: Run, action: Extract<import('../../src/shared/projectGit').GitAction, { kind: 'switch-branch' }>): Promise<GitActionResult> {
+  const listed = await listBranches(run)
+  if (action.current !== listed.current || action.head !== listed.head) fail('The current branch changed. Reopen the branch picker.')
+  const target = listed.branches.find(branch => branch.ref === action.ref && branch.commit === action.commit)
+  if (!target) return fail('The selected branch changed or is no longer available. Reopen the branch picker.')
+  if (target.ref === listed.current) return { message: 'Already on ' + target.name + '.', branch: target.localName }
+  // Git itself checks index/worktree conflicts and other worktrees. Never force,
+  // merge, overwrite ignored files, guess a remote, or recursively switch submodules.
+  const options = ['switch', '--no-guess', '--no-overwrite-ignore', '--no-recurse-submodules', '--no-merge']
+  if (target.remote) {
+    await run([...options, '--track', '-c', target.localName, '--', target.ref], { timeout: 60_000 })
+  } else {
+    await run([...options, '--', target.localName], { timeout: 60_000 })
+  }
+  return { message: 'Switched to ' + target.localName + '.', branch: target.localName }
 }
 
 async function history(run: Run, head: string): Promise<GitCommit[]> {
@@ -408,6 +455,7 @@ export async function performGitAction(root: string, request: unknown, trash: (t
   const run = await requireRepository(root)
   const action = request as import('../../src/shared/projectGit').GitAction
   if (action.kind === 'sync') return syncBranch(run, action, syncSignal)
+  if (action.kind === 'switch-branch') return switchBranch(run, action)
   if (action.kind === 'fetch') {
     await run(['fetch', '--all', '--no-recurse-submodules'], { timeout: 60_000, opaqueError: 'Fetch failed. Check remote access and authentication.' })
     return { message: 'Fetched configured remotes.' }

@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('tidecodeMcp',mcp)
 const projects: ProjectWorkspaceBridge = {
   gitSnapshot: (id, knownHistory) => ipcRenderer.invoke('tidecode:projects:git-snapshot', id, knownHistory),
   gitBranch: id => ipcRenderer.invoke('tidecode:projects:git-branch', id),
+  gitBranches: id => ipcRenderer.invoke('tidecode:projects:git-branches', id),
   gitCommitFiles: (id, commit) => ipcRenderer.invoke('tidecode:projects:git-commit-files', id, commit),
   gitDiff: (id, request) => ipcRenderer.invoke('tidecode:projects:git-diff', id, request),
   prepareGitDiscard: (id, paths) => ipcRenderer.invoke('tidecode:projects:git-prepare-discard', id, paths),

@@ -43,7 +43,8 @@ import { ChatDiffTab, SnapshotChatDiffTab, ChatDiffTabHost, ChatFolderRevealHost
 import { ChatWorkspacePanel, type ChatWorkspaceTool } from './ChatWorkspacePanels'
 import type { PreviewFileDiff } from '../chat/FileDiffPreview'
 import { ChatDiffSnapshot } from '../chat/chatDiffSnapshot'
-import type { GitDiffRequest } from '../../shared/projectGit'
+import type { GitBranchChoice, GitBranchList, GitDiffRequest } from '../../shared/projectGit'
+import { BranchPickerDialog } from '../source-control/BranchPickerDialog'
 import type { ProjectReplaceRequest, ProjectSearchMatch } from '../../shared/projectWorkspace'
 import type { editor as Monaco, IPosition } from 'monaco-editor'
 import { getCodeLanguageInfo, resolveCodeLanguage } from '../ui/components/markdown/code/language'
@@ -307,6 +308,7 @@ export function EditorWorkspace({
     gitReader?.subscribe ?? noGitSubscription, gitReader?.getSnapshot ?? noGitSnapshot,
   )
   const gitLabels = useMemo(() => explorerGitLabels(explorerGitSnapshot), [explorerGitSnapshot])
+  const [branchPicker, setBranchPicker] = useState<string>()
   const [branchInfo, setBranchInfo] = useState<{ id: string; name: string | null }>()
   const acceptBranch = useCallback((id: string, name: string | null) => {
     setBranchInfo(previous => previous?.id === id && previous.name === name ? previous : { id, name })
@@ -341,7 +343,12 @@ export function EditorWorkspace({
     document.addEventListener('visibilitychange', whenVisible)
     return () => { current = false; clearInterval(timer); window.removeEventListener('focus', whenVisible); document.removeEventListener('visibilitychange', whenVisible) }
   }, [openProjectId, gitReader, branchFromPanel, covered, acceptBranch])
-  const branchName = branchInfo?.id === openProjectId ? branchInfo.name : null
+  const branchName = openProjectId && explorerGitSnapshot
+    ? explorerGitSnapshot.kind === 'repository' ? explorerGitSnapshot.branch || 'Detached HEAD' : null
+    : branchInfo?.id === openProjectId ? branchInfo.name : null
+  useEffect(() => {
+    if (!enabled || branchPicker !== openProjectId) setBranchPicker(undefined)
+  }, [enabled, branchPicker, openProjectId])
   const [settledGitReader, setSettledGitReader] = useState<ProjectGitReader>()
   const gitPaintReady = !gitReader || !window.tidecodeProjects || Boolean(explorerGitSnapshot) ||
     settledGitReader === gitReader
@@ -622,6 +629,37 @@ export function EditorWorkspace({
   const hasGitDraft = (paths?: readonly string[]) => !!project && file.hasProjectDraft(project.id, paths)
   function refreshAfterGit(paths?: string[]) {
     if (diffProjectId) refreshWorkspaceChanges(diffProjectId, paths)
+  }
+  async function switchGitBranch(branch: GitBranchChoice, listed: GitBranchList) {
+    const id = openProjectId
+    const bridge = window.tidecodeProjects
+    if (!id || !bridge || !gitReader) return { ok: false as const, message: 'Choose a project first.' }
+    if (file.hasProjectDraft(id)) return { ok: false as const, message: 'Finish saving your editor changes before switching branches.' }
+    const unlock = lockPaths([''], true)
+    if (!unlock) return { ok: false as const, message: 'Wait for the current file operation to finish.' }
+    try {
+      const result = await bridge.gitAction(id, {
+        kind: 'switch-branch', ref: branch.ref, commit: branch.commit, current: listed.current, head: listed.head,
+      })
+      if (result.ok) {
+        acceptBranch(id, result.value.branch ?? branch.localName)
+        const removed = new Set(diffTabs.filter(tab => tab.projectId === id && tab.kind === 'git' && tab.request.kind !== 'commit').map(tab => tab.id))
+        setDiffTabs(previous => previous.filter(tab => !removed.has(tab.id)))
+        for (const key of removed) diffStates.current.delete(key)
+        setDiffBytes(previous => {
+          if (!removed.size) return previous
+          const next = { ...previous }
+          for (const key of removed) delete next[key]
+          return next
+        })
+        setActiveDiff(previous => previous && removed.has(previous) ? undefined : previous)
+        selectNextAfterClose([...removed])
+      }
+      // Even a failed command can have reached disk before reporting an error.
+      refreshWorkspaceChanges(id)
+      await gitReader.read(true).catch(() => undefined)
+      return result
+    } finally { unlock() }
   }
   async function applyProjectReplace(request: ProjectReplaceRequest, paths: string[]) {
     const projectId = openProjectId
@@ -1252,13 +1290,16 @@ export function EditorWorkspace({
           </div>)}
     </div>, visualHost)}
     {enabled && <footer className={styles.workspaceStatus} aria-label="Editor status">
-      {branchName && <span className={styles.gitBranch} title={branchName} aria-label={'Git branch: ' + branchName}>
+      {branchName && <button type="button" className={styles.gitBranch} title="Switch branch" aria-label={'Git branch: ' + branchName}
+        aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
         <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>
-      </span>}
+      </button>}
       <EditorDocumentStatus filename={statusFile}
         editor={statusFile && searchEditor?.projectId === openProjectId && searchEditor?.path === statusFile ? searchEditor.editor : undefined}
         retained={statusFile && previewId ? editorModels.position(previewId) : undefined} />
     </footer>}
+      {enabled && branchPicker && branchPicker === openProjectId && <BranchPickerDialog key={branchPicker} projectId={branchPicker}
+        onSwitch={switchGitBranch} onClose={() => setBranchPicker(undefined)} />}
       {confirmReload?.projectId === openProjectId && confirmReload?.relative === active && <Dialog open role="alertdialog" title="Discard local file edits?" size="sm" hideClose
         description="This reloads the current file from disk and discards your unsaved changes."
         onOpenChange={open => { if (!open) setConfirmReload(undefined) }}

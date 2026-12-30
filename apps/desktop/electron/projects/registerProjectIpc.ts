@@ -17,7 +17,7 @@ import { searchProject, type ProjectSearchSnapshot } from './projectSearch'
 import { replaceProjectMatches } from './projectReplace'
 import { createMentionFileFinder } from './projectMentionFiles'
 import { registerTerminalIpc } from '../terminal/registerTerminalIpc'
-import { gitBranch, gitCommitFiles, gitDiff, gitSnapshot, performGitAction, prepareGitDiscard } from './projectGit'
+import { gitBranch, gitBranches, gitCommitFiles, gitDiff, gitSnapshot, performGitAction, prepareGitDiscard } from './projectGit'
 
 interface WatchSlot {
   projectId: string
@@ -255,6 +255,8 @@ export function registerProjectIpc(rendererUrl: string) {
     gitSnapshot(await store.rootFor(id), knownHistory))
   handle('git-branch', 'Could not read the Git branch.', async (_event, id) =>
     gitBranch(await store.rootFor(id)))
+  handle('git-branches', 'Could not list Git branches.', async (_event, id) =>
+    gitBranches(await store.rootFor(id)))
   handle('git-commit-files', 'Could not load the files in this commit.', async (_event, id, commit) =>
     gitCommitFiles(await store.rootFor(id), commit))
   handle('git-diff', 'Could not load this diff.', async (_event, id, request) =>

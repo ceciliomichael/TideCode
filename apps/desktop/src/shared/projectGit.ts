@@ -42,11 +42,25 @@ export interface GitDiscardReview {
 
 export type GitCommitStep = 'commit' | 'push' | 'pull-request'
 
+export interface GitBranchChoice {
+  ref: string
+  name: string
+  localName: string
+  commit: string
+  remote?: string
+}
+export interface GitBranchList {
+  current: string
+  head: string
+  branches: GitBranchChoice[]
+}
+
 export type GitAction =
   | { kind: 'stage' | 'unstage' | 'discard'; paths: string[]; version: string }
   | { kind: 'commit'; message: string; branch: string; step: GitCommitStep; version: string; expectedBranch?: string }
   | { kind: 'fetch' | 'pull' | 'push' }
   | { kind: 'sync'; id: string; branch: string; upstream: string; version: string }
+  | { kind: 'switch-branch'; ref: string; commit: string; current: string; head: string }
 
 export interface GitCommitDetails {
   id?: string
@@ -66,6 +80,7 @@ export interface GitSyncDetails {
 }
 
 export interface GitActionResult {
+  branch?: string
   syncDetails?: GitSyncDetails
   commitDetails?: GitCommitDetails
   message: string

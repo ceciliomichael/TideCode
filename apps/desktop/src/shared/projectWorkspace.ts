@@ -1,6 +1,6 @@
 import type { ProjectImage } from './projectPreview'
 import type { WorkspaceState } from './workspaceState'
-import type { GitAction, GitActionResult, GitCommit, GitDiff, GitDiffRequest, GitDiscardReview, GitFile, GitSnapshot } from './projectGit'
+import type { GitAction, GitActionResult, GitBranchList, GitCommit, GitDiff, GitDiffRequest, GitDiscardReview, GitFile, GitSnapshot } from './projectGit'
 
 export interface WorkspaceProject {
   id: string
@@ -121,6 +121,7 @@ export interface ProjectBatchOutcome { completed: (ProjectBatchEntry & { destina
 export interface ProjectWorkspaceBridge {
   gitSnapshot: (projectId: string, knownHistory?: string) => Promise<WorkspaceResult<GitSnapshot<GitCommit[] | null>>>
   gitBranch: (projectId: string) => Promise<WorkspaceResult<string | null>>
+  gitBranches: (projectId: string) => Promise<WorkspaceResult<GitBranchList>>
   gitCommitFiles: (projectId: string, commit: GitCommit['id']) => Promise<WorkspaceResult<GitFile[]>>
   gitDiff: (projectId: string, request: GitDiffRequest) => Promise<WorkspaceResult<GitDiff>>
   prepareGitDiscard: (projectId: string, paths: string[]) => Promise<WorkspaceResult<GitDiscardReview>>

@@ -29,7 +29,9 @@
   font-size: var(--ss-font-size-small);
   line-height: var(--ss-line-small);
 }
-.gitBranch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; padding-inline: 9px; font-size: var(--ss-font-size-small); color: var(--ss-muted); }
+.gitBranch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding-inline: 9px; font-family: inherit; font-size: var(--ss-font-size-small); color: var(--ss-muted); border: 0; background: transparent; cursor: pointer; }
+.gitBranch:hover, .gitBranch:focus-visible { background: var(--ss-panel-2); color: var(--ss-text); }
+.gitBranch:focus-visible { outline: 1px solid var(--ss-muted); outline-offset: -1px; }
 .gitBranch svg { flex: none; }
 .gitBranch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chatLayout, .editorLayout { --terminal-height: 260px; }

@@ -70,6 +70,17 @@ export function useProjectGit(projectId?: string, onBranchRead?: (id: string, na
     }
   }, [projectId, refresh, invalidateReads])
 
+  // The status-bar branch picker uses the same reader, so a completed
+  // external Source Control action updates a mounted panel immediately.
+  useEffect(() => reader?.subscribe(() => {
+    const next = reader.snapshot
+    if (!next || !projectId || inAction.current || mountedProject.current !== projectId) return
+    invalidateReads()
+    setSnapshot(next)
+    setError('')
+    onBranchRead?.(projectId, next.kind === 'repository' ? next.branch || 'Detached HEAD' : null)
+  }), [reader, projectId, onBranchRead, invalidateReads])
+
   async function run(action: GitAction): Promise<WorkspaceResult<GitActionResult>> {
     if (!projectId || !window.tidecodeProjects || inAction.current) {
       return { ok: false, message: 'Wait for the current Git action to finish.' }
