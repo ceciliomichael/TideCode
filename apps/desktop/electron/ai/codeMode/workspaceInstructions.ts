@@ -36,6 +36,8 @@ export class WorkspaceInstructionCache {
       const before=await inspectProjectTarget(root,[name])
       if(!before.info.isFile())throw new WorkspaceAccessError('Workspace instruction file is unavailable: '+name)
       protectControlRead(before.target)
+      // Empty instruction files provide no model context and need no Read call.
+      if(before.info.size===0)continue
       const fingerprint=signature(before.info)
       const cached=previous?.root===root?previous.files.find(file=>file.name===name&&file.fingerprint===fingerprint):undefined
       if(cached){files.push(cached);totalBytes+=cached.bytes;totalCalls+=cached.calls.length;continue}
@@ -60,7 +62,10 @@ export class WorkspaceInstructionCache {
       }
       const after=await inspectProjectTarget(root,[name])
       if(signature(after.info)!==fingerprint)throw new WorkspaceAccessError('Workspace instruction file changed during Read: '+name+'. Retry.')
-      files.push({name,fingerprint,calls,bytes})
+      // Treat whitespace-only files as absent for provider preflight. Keep the
+      // unchanged fingerprint cached so they are not read on every turn.
+      const hasInstructions=calls.some(call=>(call.result as FilePage).text.trim().length>0)
+      files.push({name,fingerprint,calls:hasInstructions?calls:[],bytes:hasInstructions?bytes:0})
     }
     signal.throwIfAborted()
     if(totalBytes>2_000_000||totalCalls>256)throw new WorkspaceAccessError('Workspace instruction files exceed the request limit. Shorten them before continuing.')

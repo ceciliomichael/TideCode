@@ -52,7 +52,7 @@ export const codeModeExample:CodeModeExample = [{
     'Follow current AGENTS.md instructions from preflight or updates; verify your work.',
     codeModePreWrite,
     codeModeFileData,
-    'Use the provided exec examples; change values only. Batch independent operations, return results, preserve exact formatting and verify. Retry only failed operations, not dummy content. Advice needs no tools.',
+    'Use the provided exec examples; change values only. Batch independent operations; return an array for multiple calls (e.g. return [await tools.read({path:"a.txt"}), await tools.read({path:"b.txt"})]), not a comma expression. Preserve exact formatting and verify. Retry only failed operations, not dummy content. Advice needs no tools.',
     '</instructions>',
   ].join('\n'),
 }]
