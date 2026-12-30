@@ -125,6 +125,7 @@ export interface ProjectWorkspaceBridge {
   gitDiff: (projectId: string, request: GitDiffRequest) => Promise<WorkspaceResult<GitDiff>>
   prepareGitDiscard: (projectId: string, paths: string[]) => Promise<WorkspaceResult<GitDiscardReview>>
   gitAction: (projectId: string, request: GitAction) => Promise<WorkspaceResult<GitActionResult>>
+  cancelGitSync: (projectId: string, request: string) => Promise<void>
   replaceProjectMatches: (projectId: string, request: ProjectReplaceRequest) => Promise<WorkspaceResult<ProjectReplaceOutcome>>
   searchProject: (id: string, request: string, query: string, options: ProjectSearchOptions) => Promise<WorkspaceResult<ProjectSearchResults>>
   cancelSearch: (request: string) => Promise<void>

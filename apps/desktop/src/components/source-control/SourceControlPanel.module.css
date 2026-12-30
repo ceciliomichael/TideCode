@@ -97,6 +97,9 @@
   width: var(--commit-menu-width);
   padding-inline: 0;
 }
+.commitActions button.syncButton { min-width: 116px; height: 28px; min-height: 28px; padding: 3px 8px; box-shadow: none; }
+.commitActions .syncButton[data-syncing="true"]:disabled { opacity: 1; background: var(--ss-red-bg); color: var(--ss-red); }
+.syncCount { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
 .commitMenu :global([role="menu"][data-ss-floating]) { min-width: 144px; --ss-menu-radius: 9px; }
 .commitMenu :global([role="menu"] > [role="presentation"]) { padding: 4px; gap: 2px; }
 .commitMenu :global([role="menuitem"]) { min-height: 28px; padding: 4px 8px; font-size: 12px; }

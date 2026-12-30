@@ -195,6 +195,14 @@ async function branchInfo(run: Run, knownBranch?: string) {
   return { branch, remote, upstreamBranch, remotes, github }
 }
 
+async function divergence(run: Run, local: string, remote: string) {
+  const result = await run(['rev-list', '--left-right', '--count', local + '...' + remote, '--'], { allowFailure: true, readOnly: true })
+  const match = /^(\d+)\s+(\d+)$/.exec(result.text.trim())
+  if (!result.ok || !match) return undefined
+  const [ahead, behind] = match.slice(1).map(Number)
+  return Number.isSafeInteger(ahead) && Number.isSafeInteger(behind) ? { ahead, behind } : undefined
+}
+
 export async function gitSnapshot(root: string, knownHistory?: unknown): Promise<GitSnapshot<GitCommit[] | null>> {
   const repo = await repository(root, 'history')
   if (repo.kind !== 'repository') return repo
@@ -207,7 +215,8 @@ export async function gitSnapshot(root: string, knownHistory?: unknown): Promise
   const historyKey = ordinary ? head : undefined
   const [info, current, commits] = await Promise.all([branchInfo(run, repo.refs?.branch), changes(run, head),
     historyKey && historyKey === knownHistory ? null : history(run, head)])
-  return { kind: 'repository', ...current, branch: info.branch, head, hasRemote: !!info.remotes.length,
+  const counts = head && info.upstreamBranch ? await divergence(run, 'HEAD', '@{upstream}') : undefined
+  return { kind: 'repository', ...current, ...(counts ?? { ahead: 0, behind: 0 }), branch: info.branch, head, hasRemote: !!info.remotes.length,
     upstream: info.upstreamBranch ? info.remote + '/' + info.upstreamBranch : '',
     canPush: safeRef(info.branch) && !!info.remote, canOpenPullRequest: !!info.github, historyKey, history: commits }
 }
@@ -349,10 +358,56 @@ async function push(run: Run, publish = false) {
   return { ...info, target }
 }
 
-export async function performGitAction(root: string, request: unknown, trash: (target: string) => Promise<void>): Promise<GitActionResult> {
+async function syncBranch(run: Run, action: Extract<import('../../src/shared/projectGit').GitAction, { kind: 'sync' }>, signal?: AbortSignal): Promise<GitActionResult> {
+  const head = await headOf(run)
+  const inspect = async () => {
+    const [info, current, currentHead] = await Promise.all([branchInfo(run), changes(run, head), headOf(run)])
+    if (!head || !safeRef(info.branch) || !info.upstreamBranch) fail('Configure an upstream branch before synchronizing.')
+    if (action.branch !== info.branch || action.upstream !== info.remote + '/' + info.upstreamBranch || currentHead !== head || action.version !== current.version)
+      fail('The repository changed. Refresh Source Control and review the branch before synchronizing.')
+    if (current.staged.length || current.unstaged.length || current.limited) fail('Commit or stash working changes before synchronizing.')
+    return info
+  }
+  const info = await inspect()
+  const details = { branch: info.branch, upstream: info.remote + '/' + info.upstreamBranch, pulled: 0, pushed: 0, stopped: false }
+  const stopped = (): GitActionResult => ({ message: 'Synchronization stopped before the next Git step. Completed steps were kept.', syncDetails: { ...details, stopped: true } })
+  if (signal?.aborted) return stopped()
+  // Refresh the exact configured upstream on demand, not through a background
+  // network request. Use the actual fetched commit, never a stale remote ref.
+  await run(['fetch', '--no-tags', '--no-recurse-submodules', info.remote, 'refs/heads/' + info.upstreamBranch], {
+    timeout: 60_000, opaqueError: 'Fetch failed. Check remote access and authentication.',
+  })
+  if (signal?.aborted) return stopped()
+  await inspect()
+  const fetched = (await run(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], { readOnly: true })).text.trim()
+  if (!objectId.test(fetched)) fail('The upstream commit could not be resolved.')
+  const counts = await divergence(run, head, fetched)
+  if (!counts) return fail('Could not compare the current branch with its upstream.')
+  if (counts.ahead && counts.behind) fail('Local and remote histories have diverged. Resolve the branches outside TideCode before synchronizing.')
+  if (signal?.aborted) return stopped()
+  // No implicit merge commit, rebase, auto-stash or force push. The fetch may
+  // have made the branch current, in which case no remote write is necessary.
+  await inspect()
+  if (signal?.aborted) return stopped()
+  if (counts.behind) {
+    await run(['-c', 'merge.autostash=false', '-c', 'submodule.recurse=false', 'merge', '--ff-only', '--no-edit', '--no-overwrite-ignore', fetched], {
+      timeout: 60_000, opaqueError: 'Fast-forward failed. Check local working changes. No merge commit or rebase was attempted.',
+    })
+    details.pulled = counts.behind
+  } else if (counts.ahead) {
+    await run(['push', '--no-force', '--no-follow-tags', '--recurse-submodules=no', info.remote, head + ':refs/heads/' + info.upstreamBranch], {
+      timeout: 60_000, opaqueError: 'Push failed. Check authentication and remote history. No force push was attempted.',
+    })
+    details.pushed = counts.ahead
+  }
+  return { message: 'Synchronized ' + details.upstream + '.', syncDetails: details }
+}
+
+export async function performGitAction(root: string, request: unknown, trash: (target: string) => Promise<void>, syncSignal?: AbortSignal): Promise<GitActionResult> {
   if (!request || typeof request !== 'object' || typeof (request as { kind?: unknown }).kind !== 'string') fail('Invalid Source Control action.')
   const run = await requireRepository(root)
   const action = request as import('../../src/shared/projectGit').GitAction
+  if (action.kind === 'sync') return syncBranch(run, action, syncSignal)
   if (action.kind === 'fetch') {
     await run(['fetch', '--all', '--no-recurse-submodules'], { timeout: 60_000, opaqueError: 'Fetch failed. Check remote access and authentication.' })
     return { message: 'Fetched configured remotes.' }

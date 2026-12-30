@@ -119,11 +119,15 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   const [notice, setNotice] = useState('')
   const [generating, setGenerating] = useState(false)
   const [committing, setCommitting] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [stoppingSync, setStoppingSync] = useState(false)
+  const sync = useRef<{ id: string; projectId: string } | undefined>(undefined)
+  const [syncResult, setSyncResult] = useState<GitActionResult>()
   const commitPending = useRef(false)
   const generation = useRef<{ id: string; cancelled: boolean } | undefined>(undefined)
   const hasDraftRef = useRef(hasDraft)
   hasDraftRef.current = hasDraft
-  const busy = gitBusy || generating || committing
+  const busy = gitBusy || generating || committing || syncing
   useEffect(() => () => {
     // Activity hides/unmounts this panel on project or view navigation.
     // Do not finish a remote-assisted commit in a now-abandoned panel.
@@ -134,6 +138,17 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     void window.tidecodeAi?.cancelGitMessage(task.id).catch(() => undefined)
     setGenerating(false)
     setNotice('')
+  }, [projectId])
+  useEffect(() => {
+    setSyncing(false)
+    setStoppingSync(false)
+    setSyncResult(undefined)
+    return () => {
+      const task = sync.current
+      if (!task) return
+      sync.current = undefined
+      void window.tidecodeProjects?.cancelGitSync(task.projectId, task.id).catch(() => undefined)
+    }
   }, [projectId])
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [commitResult, setCommitResult] = useState<GitActionResult>()
@@ -183,7 +198,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   }
 
   async function execute(action: GitAction) {
-    if (gitBusy || generation.current || commitPending.current) return
+    if (gitBusy || generation.current || commitPending.current || sync.current) return
     const affected = 'paths' in action ? action.paths : action.kind === 'commit' ? stagedFiles.map(file => file.path) : undefined
     if ((action.kind === 'pull' || action.kind === 'commit' || action.kind === 'stage' || action.kind === 'discard') &&
         hasDraftRef.current?.(action.kind === 'pull' || (action.kind === 'commit' && action.branch) ? undefined : affected)) {
@@ -282,6 +297,39 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     </section>
   }
 
+  const showSync = clean && !!repo?.upstream && (repo.ahead > 0 || repo.behind > 0)
+  async function syncChanges() {
+    if (!showSync || !repo || !projectId || busy || sync.current) return
+    if (hasDraftRef.current?.()) { setNotice('Save or resolve the open editor changes before synchronizing.'); return }
+    const task = { id: crypto.randomUUID(), projectId }
+    sync.current = task
+    setSyncing(true)
+    setStoppingSync(false)
+    setNotice('')
+    try {
+      const result = await run({ kind: 'sync', id: task.id, branch: repo.branch, upstream: repo.upstream, version: repo.version })
+      if (sync.current !== task) return
+      if (!result.ok) { setNotice(result.message); return }
+      if (result.value.syncDetails?.pulled) onFilesChanged?.()
+      setSyncResult(result.value)
+    } catch {
+      if (sync.current === task) setNotice('Could not synchronize this branch.')
+    } finally {
+      if (sync.current === task) {
+        sync.current = undefined
+        setSyncing(false)
+        setStoppingSync(false)
+      }
+    }
+  }
+  function stopSync() {
+    const task = sync.current
+    if (!task || stoppingSync) return
+    setStoppingSync(true)
+    void window.tidecodeProjects?.cancelGitSync(task.projectId, task.id).catch(() => {
+      if (sync.current === task) setStoppingSync(false)
+    })
+  }
   const canCommit = !!repo && !repo.limited && stagedFiles.length > 0 && !unstagedFiles.some(file => file.status === 'U')
   const canGenerate = !!gitTaskModel && !!projectId && !!window.tidecodeAi
   const messagePlaceholder = canGenerate ? 'Commit message (leave blank to generate)' : 'Commit message'
@@ -358,7 +406,17 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
             <Textarea variant="outline" className={commitStyles.commitField} rows={3} aria-label="Commit message"
               placeholder={messagePlaceholder} disabled={busy} value={message} onValueChange={setMessage} />
             <div className={styles.commitActions} data-committing={committing}>
-              <div className={styles.split} data-generating={generating}>
+              {showSync || syncing ? <Button size="sm" variant={syncing ? 'destructive' : 'primary'} className={styles.syncButton}
+                aria-label={syncing ? (stoppingSync ? 'Stopping synchronization' : 'Stop synchronization') : 'Sync Changes'}
+                aria-description={syncing ? undefined : `${repo?.behind ?? 0} incoming commits, ${repo?.ahead ?? 0} outgoing commits`}
+                title={syncing ? 'Stop before the next Git step. Completed steps are kept.' : 'Sync with ' + repo?.upstream}
+                data-syncing={syncing || undefined}
+                disabled={syncing ? stoppingSync : busy} onClick={() => syncing ? stopSync() : void syncChanges()}>
+                {syncing ? (stoppingSync ? 'Stopping…' : 'Stop') : <>Sync Changes
+                  {!!repo?.behind && <span className={styles.syncCount} aria-label={`${repo.behind} incoming commits`}><ArrowDownToLine size={12} />{repo.behind}</span>}
+                  {!!repo?.ahead && <span className={styles.syncCount} aria-label={`${repo.ahead} outgoing commits`}><ArrowUpToLine size={12} />{repo.ahead}</span>}
+                </>}
+              </Button> : <><div className={styles.split} data-generating={generating}>
                 <Button size="sm" variant={generating ? "destructive" : "primary"} disabled={generating ? committing : (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
                 {!generating && <DropdownMenu label="Commit actions" align="end" iconOnly className={styles.commitMenu} disabled={busy || !canCommit || (!message.trim() && !canGenerate)}
                   triggerProps={{ size: 'sm', variant: 'primary' }}
@@ -368,7 +426,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
                     ...(repo?.canPush ? [{ id: 'push', label: 'Commit and push', onSelect: () => commit('push') }] : []),
                   ]} />}
               </div>
-              <Button size="sm" variant="primary" disabled={busy || !canCommit} onClick={() => { setNotice(''); setAdvancedOpen(true) }}>Advanced</Button>
+              <Button size="sm" variant="primary" disabled={busy || !canCommit} onClick={() => { setNotice(''); setAdvancedOpen(true) }}>Advanced</Button></>}
             </div>
           </div>
           {repo && <div ref={changesList} onScroll={event => { if (viewState) viewState.changesTop = event.currentTarget.scrollTop; syncStickySection(event.currentTarget) }} className={styles.files} data-workspace-edge-fade data-clean={clean}>
@@ -448,6 +506,16 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       canPush={!!repo?.hasRemote} canOpenPullRequest={!!repo?.canOpenPullRequest} notice={notice}
       onClose={() => { if (!busy) setAdvancedOpen(false) }} onCommit={commit} />}
     {commitResult && <CommitResultDialog result={commitResult} onClose={() => setCommitResult(undefined)} />}
+    {syncResult?.syncDetails && <Dialog open title={syncResult.syncDetails.stopped ? 'Sync stopped' : 'Sync successful'} description={syncResult.message} className={commitStyles.resultDialog}
+      data-sync-result hideClose onOpenChange={open => { if (!open) setSyncResult(undefined) }}
+      actions={<Button variant="primary" autoFocus onClick={() => setSyncResult(undefined)}>Done</Button>}>
+      <dl className={commitStyles.receipt}>
+        <dt>Branch</dt><dd>{syncResult.syncDetails.branch}</dd>
+        <dt>Upstream</dt><dd>{syncResult.syncDetails.upstream}</dd>
+        <dt>Incoming commits</dt><dd>{syncResult.syncDetails.pulled}</dd>
+        <dt>Outgoing commits</dt><dd>{syncResult.syncDetails.pushed}</dd>
+      </dl>
+    </Dialog>}
     <Dialog open={!!discard} onOpenChange={open => { if (!open) setDiscard(undefined) }} title="Discard working changes?" size="sm" role="alertdialog" hideClose
       description={discard ? 'This discards working changes in ' + discard.paths.length +
         (discard.paths.length === 1 ? ' file.' : ' files.') + ' Staged changes stay intact. Untracked files go to the Recycle Bin.' : undefined}

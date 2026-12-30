@@ -58,6 +58,7 @@ export function registerProjectIpc(rendererUrl: string) {
   const fileMutations = new Set<string>()
   const folderMutations = new Set<string>()
   const gitMutations = new Set<string>()
+  const gitSyncs = new Map<string, { owner: WebContents; request: string; controller: AbortController }>()
 
   function within(key: string, branch: string) { return key === branch || key.startsWith(branch + '/') }
 
@@ -82,6 +83,7 @@ export function registerProjectIpc(rendererUrl: string) {
     observed.add(owner)
     function reset() {
       stopWatching(owner)
+      for (const sync of gitSyncs.values()) if (sync.owner === owner) sync.controller.abort()
       mentions.get(owner)?.controller.abort()
       mentions.delete(owner)
       searches.get(owner)?.controller.abort()
@@ -261,23 +263,36 @@ export function registerProjectIpc(rendererUrl: string) {
     prepareGitDiscard(await store.rootFor(id), paths))
   handle('git-action', 'Could not complete this Git action.', async (event, id, request) => {
     if (typeof id !== 'string') throw new WorkspaceAccessError('Choose a saved project.')
-    const root = await store.rootFor(id)
     if (gitMutations.has(id) || transferring.has(event.sender) ||
       [...documentSaves.keys(), ...fileMutations, ...folderMutations].some(key => key.startsWith(id + ':'))) {
       throw new WorkspaceAccessError('Wait for the other project operation to finish.')
     }
     trustedWindow(event)
+    const action = request as { kind?: unknown; id?: unknown } | undefined
+    const syncRequest = action?.kind === 'sync' ? action.id : undefined
+    const sync = action?.kind === 'sync' ? { owner: event.sender, request: String(syncRequest), controller: new AbortController() } : undefined
+    if (sync && (typeof syncRequest !== 'string' || !/^[0-9a-f-]{36}$/i.test(syncRequest))) throw new WorkspaceAccessError('Invalid Git synchronization request.')
     gitMutations.add(id)
+    if (sync) gitSyncs.set(id, sync)
     try {
-      const result = await performGitAction(root, request, target => shell.trashItem(target))
+      const root = await store.rootFor(id)
+      const result = await performGitAction(root, request, target => shell.trashItem(target), sync?.controller.signal)
       if (result.pullRequest) {
         try { await shell.openExternal(result.pullRequest) }
         catch { return { ...result, message: result.message + ' Could not open the GitHub compare page.' } }
       }
       return result
     } finally {
+      if (sync && gitSyncs.get(id) === sync) gitSyncs.delete(id)
       gitMutations.delete(id)
     }
+  })
+
+  handle('cancel-git-sync', 'Could not stop Git synchronization.', async (event, id, request) => {
+    trustedWindow(event)
+    if (typeof id !== 'string' || typeof request !== 'string') return
+    const sync = gitSyncs.get(id)
+    if (sync?.owner === event.sender && sync.request === request) sync.controller.abort()
   })
 
   handle('copy-path', 'Could not copy this path.', async (event, id, reference, relative) => {

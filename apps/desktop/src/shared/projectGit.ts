@@ -24,7 +24,7 @@ export interface GitChanges {
 export type GitSnapshot<History = GitCommit[]> =
   | { kind: 'not-repository' | 'git-unavailable' }
   | ({ kind: 'repository'; branch: string; head: string; hasRemote: boolean; upstream: string;
-      canPush: boolean; canOpenPullRequest: boolean; historyKey?: string; history: History } & GitChanges)
+      canPush: boolean; canOpenPullRequest: boolean; ahead: number; behind: number; historyKey?: string; history: History } & GitChanges)
 
 export type GitDiffRequest =
   | { kind: 'staged' | 'unstaged'; path: string }
@@ -46,6 +46,7 @@ export type GitAction =
   | { kind: 'stage' | 'unstage' | 'discard'; paths: string[]; version: string }
   | { kind: 'commit'; message: string; branch: string; step: GitCommitStep; version: string; expectedBranch?: string }
   | { kind: 'fetch' | 'pull' | 'push' }
+  | { kind: 'sync'; id: string; branch: string; upstream: string; version: string }
 
 export interface GitCommitDetails {
   id?: string
@@ -56,7 +57,16 @@ export interface GitCommitDetails {
   destination?: string
 }
 
+export interface GitSyncDetails {
+  branch: string
+  upstream: string
+  pulled: number
+  pushed: number
+  stopped: boolean
+}
+
 export interface GitActionResult {
+  syncDetails?: GitSyncDetails
   commitDetails?: GitCommitDetails
   message: string
   committed?: boolean
