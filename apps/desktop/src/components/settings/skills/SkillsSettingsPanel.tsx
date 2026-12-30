@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, FolderOpen, Plus, Search, Settings2, Upload } from 'lucide-react'
+import { BookOpen, Eye, FolderOpen, Plus, Search, Settings2, Upload } from 'lucide-react'
 import { Button, IconButton } from '../../ui/components/button/Button'
 import { Checkbox } from '../../ui/components/checkbox/Checkbox'
 import { Card } from '../../ui/components/card/Card'
@@ -7,7 +7,7 @@ import { Input } from '../../ui/components/input/Input'
 import { Tooltip } from '../../ui/components/tooltip/Tooltip'
 import { SettingsPanel } from '../shared/SettingsPanel'
 import { SkillDialog } from './SkillDialog'
-import type { SkillDraft, SkillsState } from '../../../shared/skills'
+import { globalSkillSourceLabels, type SkillDraft, type SkillsState } from '../../../shared/skills'
 import type { AiResult } from '../../../shared/ai'
 import compact from '../../../shared/CompactField.module.css'
 import catalog from '../models/ModelsSettingsPanel.module.css'
@@ -45,7 +45,8 @@ export function SkillsSettingsPanel(){
     finally{setBusy(false)}
   }
   const skills=state?.skills??[]
-  const filtered=skills.filter(skill=>(skill.name+' '+skill.description).toLowerCase().includes(query.trim().toLowerCase()))
+  const sourceLabel=(skill:SkillsState['skills'][number])=>skill.source?globalSkillSourceLabels[skill.source]:'TideCode V2'
+  const filtered=skills.filter(skill=>(skill.name+' '+skill.description+' '+sourceLabel(skill)+' '+(skill.sourcePath??'')).toLowerCase().includes(query.trim().toLowerCase()))
   // Refresh only on Settings focus, without a background watcher/polling loop.
   useEffect(()=>{
     if(!api||busy||dialog)return
@@ -67,17 +68,23 @@ export function SkillsSettingsPanel(){
       </div>
       <Card variant="outline" className={catalog.list} role="region" aria-label="Skill catalog">
         {filtered.length?<><div className={catalog.columns+' '+styles.columns}><span>Skill</span><span aria-hidden="true"/><span>Enabled</span></div>
-          {filtered.map(skill=><div key={skill.name} className={catalog.row+' '+styles.columns} data-skill-row data-disabled={busy||undefined} onClick={event=>{
-            if(!api||busy||!(event.target instanceof Element)||event.target.closest('label,input,button,a'))return
-            void update(()=>api.toggle(skill.name,!skill.enabled))
-          }}>
-            <div className={catalog.identity}><span className={catalog.logo} aria-hidden="true"><BookOpen/></span><div className={catalog.copy}><h3>{skill.name}</h3><p>{skill.description}</p></div></div>
-            <div className={styles.rowActions}>
-              <Tooltip content="Open skill folder"><IconButton size="sm" variant="ghost" label={'Open folder for '+skill.name} disabled={busy} onClick={()=>void openFolder(skill.name)}><FolderOpen size={15}/></IconButton></Tooltip>
-              <Tooltip content="Edit skill"><IconButton size="sm" variant="ghost" label={'Edit '+skill.name} disabled={busy} onClick={()=>void edit(skill.name)}><Settings2 size={14}/></IconButton></Tooltip>
+          {filtered.map(skill=>{
+            const id=skill.id??skill.name
+            const accessibleName=skill.source?skill.name+' from '+sourceLabel(skill)+(skill.sourcePath!==skill.name?' ('+skill.sourcePath+')':''):skill.name
+            return <div key={id} className={catalog.row+' '+styles.columns} data-skill-row data-skill-id={id} data-disabled={busy||undefined} onClick={event=>{
+              if(!api||busy||!(event.target instanceof Element)||event.target.closest('label,input,button,a'))return
+              void update(()=>api.toggle(id,!skill.enabled))
+            }}>
+              <div className={catalog.identity}><span className={catalog.logo} aria-hidden="true"><BookOpen/></span>
+                <div className={catalog.copy}><h3>{skill.name}</h3><p>{sourceLabel(skill)}{' · '}{skill.sourcePath&&skill.sourcePath!==skill.name?skill.sourcePath+' · ':''}{skill.description}</p></div>
+              </div>
+              <div className={styles.rowActions}>
+                <Tooltip content="Open skill folder"><IconButton size="sm" variant="ghost" label={'Open folder for '+accessibleName} disabled={busy} onClick={()=>void openFolder(id)}><FolderOpen size={15}/></IconButton></Tooltip>
+                <Tooltip content={skill.source?'View skill':'Edit skill'}><IconButton size="sm" variant="ghost" label={(skill.source?'View ':'Edit ')+accessibleName} disabled={busy} onClick={()=>void edit(id)}>{skill.source?<Eye size={14}/>:<Settings2 size={14}/>}</IconButton></Tooltip>
+              </div>
+              <div className={catalog.picker}><Checkbox label="" aria-label={'Enable '+accessibleName} checked={skill.enabled} disabled={busy} onCheckedChange={enabled=>{if(api)void update(()=>api.toggle(id,enabled))}}/></div>
             </div>
-            <div className={catalog.picker}><Checkbox label="" aria-label={'Enable '+skill.name} checked={skill.enabled} disabled={busy} onCheckedChange={enabled=>{if(api)void update(()=>api.toggle(skill.name,enabled))}}/></div>
-          </div>)}</>:<div className={catalog.emptyState+' '+styles.emptyState}>
+          })}</>:<div className={catalog.emptyState+' '+styles.emptyState}>
             <h3>{!api?'Skills are unavailable':!state?'Loading skills…':skills.length?'No matching skills':'No skills yet'}</h3>
             <p>{skills.length?'Try a different search.':'Add a skill or import a folder containing SKILL.md.'}</p>
           </div>}

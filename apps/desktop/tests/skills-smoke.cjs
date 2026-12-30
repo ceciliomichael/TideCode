@@ -36,14 +36,14 @@ global.fetch=async(input,init)=>{
     return exec('find-skill','return await tools.skill_list({query:"brand"})')
   }
   if(count===2){
-    assert.match(json,/brand-design/);assert.doesNotMatch(json,/BRAND_INSTRUCTION|BRAND_PALETTE/)
-    return exec('load-skill','return await tools.skill_load({name:"brand-design"})')
+    assert.match(json,/codex--brand-design/);assert.doesNotMatch(json,/GLOBAL_INSTRUCTION|GLOBAL_PALETTE/)
+    return exec('load-skill','return await tools.skill_load({name:"codex--brand-design"})')
   }
   if(count===3){
-    assert.match(json,/BRAND_INSTRUCTION/);assert.doesNotMatch(json,/BRAND_PALETTE/)
-    return exec('read-resource','return await tools.read({path:"@skills/brand-design/references/colors.md"})')
+    assert.match(json,/GLOBAL_INSTRUCTION/);assert.doesNotMatch(json,/GLOBAL_PALETTE/)
+    return exec('read-resource','return await tools.read({path:"@skills/codex--brand-design/references/colors.md"})')
   }
-  assert.equal(count,4);assert.match(json,/BRAND_PALETTE: midnight blue/)
+  assert.equal(count,4);assert.match(json,/GLOBAL_PALETTE: midnight blue/)
   return stream({content:'I will use midnight blue.'},'stop')
 }
 async function until(fn,label){const end=performance.now()+20000;while(performance.now()<end){const result=await fn();if(result)return result;await wait(60)}throw Error('Timed out: '+label)}
@@ -91,6 +91,27 @@ app.whenReady().then(async()=>{
  const layout=await js(()=>{const main=document.querySelector('main[aria-label="Settings content"]'),card=document.querySelector('[aria-label="Skill catalog"]');return {overflow:getComputedStyle(main).overflowY,cardOverflow:getComputedStyle(card).overflowY,cardHeight:card.getBoundingClientRect().height,mainHeight:main.getBoundingClientRect().height}})
  assert.equal(layout.overflow,'hidden');assert.equal(layout.cardOverflow,'auto');assert.ok(layout.cardHeight>100&&layout.cardHeight<layout.mainHeight)
 
+ // Simulate packages installed by other applications after the library opened.
+ const globalLocations=[['.tidecode','skills','brand-design'],['.codex','skills','brand-design'],['.agents','skills','brand-design'],['.claude','skills','group','brand-design']]
+ for(const parts of globalLocations){
+   const dir=path.join(home,...parts);fs.mkdirSync(path.join(dir,'references'),{recursive:true})
+   fs.writeFileSync(path.join(dir,'SKILL.md'),'---\nname: brand-design\ndescription: Global design skill.\n---\nFollow GLOBAL_INSTRUCTION in references/colors.md.\n')
+   fs.writeFileSync(path.join(dir,'references','colors.md'),'GLOBAL_PALETTE: midnight blue.\n')
+ }
+ await nav('General');await nav('Skills')
+ await until(()=>js(()=>document.querySelectorAll('[data-skill-row]').length===6),'global sources discovered')
+ const globalState=await state();assert.equal(globalState.skills.filter(s=>s.source&&!s.enabled).length,4)
+ await fill('Search skills','Codex');await until(()=>js(()=>document.querySelectorAll('[data-skill-row]').length===1),'source search')
+ await label('View brand-design from Codex')
+ await until(()=>js(()=>document.querySelector('dialog[open]')?.textContent.includes('View skill')),'read-only view')
+ assert.ok(await js(()=>document.querySelector('[aria-label="Skill instructions"]').readOnly&&!Array.from(document.querySelectorAll('dialog[open] button')).some(b=>b.textContent.trim()==='Save changes')))
+ await click('dialog[open] button','Close')
+ await label('Open folder for brand-design from Codex');await until(()=>opened.length===3,'global native folder')
+ assert.equal(opened[2],path.join(home,'.codex','skills','brand-design'))
+ await click('[aria-label="Enable brand-design from Codex"]')
+ await until(async()=> (await state()).skills.find(s=>s.id==='codex--brand-design').enabled,'enabled global skill')
+ assert.equal((await state()).skills.filter(s=>s.source&&s.enabled).length,1)
+ await fill('Search skills','');await until(()=>js(()=>document.querySelectorAll('[data-skill-row]').length===6),'all sources')
  // The real backend receives the same skills through a regular custom-provider turn.
  await js(async model=>{
    const result=await window.tidecodeAi.saveCustomProvider({name:'Skills fixture',baseURL:'http://127.0.0.1:18451/v1',apiKey:'',discovery:'manual',models:[model]})
@@ -109,7 +130,7 @@ app.whenReady().then(async()=>{
  assert.equal(requests.length,4)
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Send message"]')),'turn completed')
  const receipts=await js(async()=>{const list=await window.tidecodeChatHistory.list();const data=await window.tidecodeChatHistory.read(list.value[0].id);return data.value.flatMap(m=>m.live?.toolReceipts??[])})
- assert.ok(receipts.some(r=>r.kind==='skill-list'));assert.ok(receipts.some(r=>r.kind==='skill-loaded'&&r.name==='brand-design'));assert.ok(receipts.some(r=>r.kind==='read'&&r.path==='@skills/brand-design/references/colors.md'))
- console.log('PASS: Skills UI, add/edit, whole folder import, search, enable, native folder path, and full custom-provider Code Mode loop.')
+ assert.ok(receipts.some(r=>r.kind==='skill-list'));assert.ok(receipts.some(r=>r.kind==='skill-loaded'&&r.name==='codex--brand-design'));assert.ok(receipts.some(r=>r.kind==='read'&&r.path==='@skills/codex--brand-design/references/colors.md'))
+ console.log('PASS: Skills UI, add/edit, whole folder import, search, enable, global sources, read-only view, native folder path, and full custom-provider Code Mode loop.')
  app.exit(0)
 }).catch(error=>{console.error(error);app.exit(1)})

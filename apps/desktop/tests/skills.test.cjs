@@ -93,3 +93,64 @@ test('actual Code Mode dispatch preflight, discovery, load and read aliases with
   assert.equal((await dispatch('skill_load',{name:'website-design'},signal())).status,'error')
   assert.equal((await dispatch('read',{path:'@skills/website-design/references/design.md'},signal())).status,'error')
 })
+test('global user skills use original folders and independent source-qualified enablement',async t=>{
+  const {home,store,project,SkillsStore}=await fixture(t)
+  const locations={
+    'v1--brand-design':['.tidecode','skills','brand-design'],
+    'codex--brand-design':['.codex','skills','brand-design'],
+    'agents--brand-design':['.agents','skills','brand-design'],
+    'claude--group%2Fbrand-design':['.claude','skills','group','brand-design']
+  }
+  for(const [id,parts] of Object.entries(locations)){
+    const folder=path.join(home,...parts)
+    await fs.mkdir(folder,{recursive:true});await sourceSkill(folder,'brand-design')
+    await fs.writeFile(path.join(folder,'references','design.md'),id+' instructions.\n')
+  }
+  const v1File=path.join(home,...locations['v1--brand-design'],'SKILL.md')
+  await fs.writeFile(v1File,'---\nname: Brand Design\ndescription: Design: legacy V1 format.\n---\nLegacy instructions.\n')
+  const hidden=path.join(home,'.codex','skills','.system','private-fixture')
+  await fs.mkdir(hidden,{recursive:true});await sourceSkill(hidden,'private-fixture')
+  const linked=path.join(home,'.agents','skills','linked')
+  await fs.symlink(path.join(home,...locations['codex--brand-design']),linked,process.platform==='win32'?'junction':'dir')
+  await store.save({name:'brand-design',description:'Local brand design',content:'Local instructions.'})
+  const state=await store.state()
+  assert.equal(state.skills.length,5)
+  assert.deepEqual(new Set(state.skills.filter(s=>s.source).map(s=>s.id)),new Set(Object.keys(locations)))
+  assert.ok(state.skills.filter(s=>s.source).every(s=>!s.enabled))
+  await assert.rejects(store.toggle('codex--.system%2Fprivate-fixture',true),/Invalid global skill folder/)
+  await assert.rejects(store.toggle('agents--linked',true),/Links|link/)
+  for(const id of Object.keys(locations))await store.toggle(id,true)
+  const revived=new SkillsStore(home)
+  const catalog=await revived.list('brand design',10,undefined,signal())
+  assert.equal(catalog.skills.length,5)
+  for(const [id,parts] of Object.entries(locations)){
+    const folder=path.join(home,...parts),original=await fs.readFile(path.join(folder,'SKILL.md'),'utf8')
+    assert.equal(await revived.folder(id),folder)
+    assert.equal((await revived.detail(id)).name,id.startsWith('v1--')?'Brand Design':'brand-design')
+    const loaded=await revived.load(id,1,signal())
+    assert.equal(loaded.path,'@skills/'+id)
+    assert.equal((await revived.resolveAlias(loaded.path+'/references/design.md')).root,folder)
+    await assert.rejects(revived.save({name:'brand-design',description:'Changed',content:'Different'},id),/Global skills are read-only/)
+    assert.equal(await fs.readFile(path.join(folder,'SKILL.md'),'utf8'),original)
+  }
+  await revived.toggle('codex--brand-design',false)
+  assert.equal((await revived.list('brand design',10,undefined,signal())).skills.length,4)
+  await assert.rejects(revived.resolveAlias('@skills/codex--brand-design/references/design.md'),/disabled/)
+  assert.equal((await revived.load('brand-design',1,signal())).instructions,'Local instructions.')
+  const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
+  const {executeCodeMode}=await import('../electron/ai/codeMode/executor.ts')
+  const dispatch=createWorkspaceRegistry(async()=>project,undefined,{mode:'Manual',ask:async()=>{throw Error('read approval')},apply:async()=>{throw Error('write')},recycle:async()=>{throw Error('delete')}},8192,undefined,undefined,undefined,revived).dispatch
+  const loaded=await executeCodeMode('return await tools.skill_load({name:"claude--group%2Fbrand-design"})',dispatch,signal())
+  assert.match(JSON.stringify(loaded),/claude--group%2Fbrand-design/)
+  const resource=await dispatch('read',{path:'@skills/claude--group%2Fbrand-design/references/design.md'},signal())
+  assert.equal(resource.text,'claude--group%2Fbrand-design instructions.\n')
+  assert.equal((await dispatch('edit_file',{path:'@skills/claude--group%2Fbrand-design/SKILL.md',oldText:'x',newText:'y'},signal())).status,'error')
+  await assert.rejects(revived.toggle('claude--%2E%2E%2Fgroup',true))
+  const plain=path.join(home,'.tidecode','skills','plain-legacy')
+  await fs.mkdir(plain);await fs.writeFile(path.join(plain,'SKILL.md'),'# Legacy\nUse short steps.\n')
+  const discovered=(await revived.state()).skills.find(s=>s.id==='v1--plain-legacy')
+  assert.equal(discovered.description,'Use short steps.');assert.equal(discovered.enabled,false)
+  await revived.toggle(discovered.id,true)
+  assert.match((await revived.load(discovered.id,1,signal())).instructions,/Use short steps/)
+
+})

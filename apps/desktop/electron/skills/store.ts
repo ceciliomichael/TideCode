@@ -3,6 +3,8 @@ import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntry } from '../projects/projectFilesystem.ts'
+import { discoverGlobalSkillFolders, globalSkillReference, globalSkillRoot, globalSkillSources } from './globalSkills.ts'
+import { globalSkillSourceLabels } from '../../src/shared/skills.ts'
 import type { SkillDraft, SkillsState, LoadedSkillResult, SkillCatalogResult } from '../../src/shared/skills.ts'
 
 // A standard YAML parser, restricted to data-only JSON-schema scalar/collection types.
@@ -20,17 +22,43 @@ function validName(name:unknown):string {
   parseProjectReference(name)
   return name
 }
+function validId(value:unknown):string{
+  if(globalSkillReference(value))return value as string
+  return validName(value)
+}
 function validDescription(value:unknown):string{
   if(typeof value!=='string'||!value.trim()||value.length>maxDescription||value.includes('\0'))throw new Error('Add a description of up to 1024 characters.')
   return value.trim()
 }
-function parseDocument(raw:string, name?:string) {
+function parseDocument(raw:string, name?:string,legacyName?:string) {
   const text=raw.replace(/^\uFEFF/,'')
   const frontmatter=text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  if(!frontmatter)throw new Error('SKILL.md needs YAML name and description at the top.')
+  const legacyDescription=(body:string)=>body.split(/\r?\n/).map(line=>line.trim()).find(line=>line&&!line.startsWith('#'))?.slice(0,maxDescription)??'Legacy skill instructions.'
+  const legacyDisplayName=(value:unknown)=>{
+    const label=typeof value==='string'&&value.trim()?value.trim():legacyName!
+    if(label.length>128||/[\x00-\x1f\x7f]/.test(label))throw new Error('Invalid legacy skill name.')
+    return label
+  }
+  if(!frontmatter){
+    if(!legacyName||!text.trim())throw new Error('SKILL.md needs YAML name and description at the top.')
+    return {name:legacyDisplayName(undefined),description:legacyDescription(text),content:text,revision:digest(raw),metadata:{}}
+  }
   // JSON schema disallows executable/custom tags. Bound the parsed graph
   // before serialization so aliases cannot expand or introduce cycles.
-  const metadata=yaml.load(frontmatter[1],{schema:yaml.JSON_SCHEMA})
+  let metadata:unknown
+  try{metadata=yaml.load(frontmatter[1],{schema:yaml.JSON_SCHEMA})}
+  catch(error){
+    // V1 wrote name and description as unquoted, single-line strings. Some
+    // legitimate values (e.g. colons) are malformed YAML. Read only those
+    // two legacy fields literally, retaining V1's original body.
+    if(!legacyName)throw error
+    const fields:Record<string,string>={}
+    for(const line of frontmatter[1].split(/\r?\n/)){
+      const match=/^(name|description):\s*(.*)$/.exec(line)
+      if(match)fields[match[1]]=match[2]
+    }
+    metadata=fields
+  }
   if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw new Error('Invalid SKILL.md metadata.')
   const seen=new Set<object>();let nodes=0
   function check(value:unknown,depth:number){
@@ -46,10 +74,10 @@ function parseDocument(raw:string, name?:string) {
   }
   check(metadata,0)
   const data=metadata as Record<string,unknown>
-  const skillName=validName(data.name)
+  const skillName=legacyName?legacyDisplayName(data.name):validName(data.name)
   if(name&&skillName!==name)throw new Error('Skill name must match its installed folder.')
-  const description=validDescription(data.description)
   const content=text.slice(frontmatter[0].length)
+  const description=legacyName&&!(typeof data.description==='string'&&data.description.trim())?legacyDescription(content):validDescription(data.description)
   if(!content.trim())throw new Error('SKILL.md is missing instructions.')
   return {name:skillName,description,content,revision:digest(raw),metadata:data}
 }
@@ -94,20 +122,28 @@ export class SkillsStore {
   }
   private async enabled(root:string):Promise<Set<string>>{
     try{
-      const {bytes}=await readProjectBytes(root,'.enabled.json',64*1024)
+      const {bytes}=await readProjectBytes(root,'.enabled.json',2*1024*1024)
       const parsed:unknown=JSON.parse(decode(bytes))
-      if(!Array.isArray(parsed)||parsed.length>maxSkills)throw new Error('Invalid skill selections.')
-      return new Set(parsed.map(validName))
+      if(!Array.isArray(parsed)||parsed.length>4096)throw new Error('Invalid skill selections.')
+      return new Set(parsed.map(validId))
     }catch(error){if(missing(error))return new Set();throw error}
   }
-  private async read(root:string,name:string){
-    validName(name)
-    const checked=await inspectProjectTarget(root,[name])
+  private async read(root:string,name:string,expected?:string,legacyName?:string){
+    const parts=parseProjectReference(name)
+    const checked=await inspectProjectTarget(root,parts)
     if(!checked.info.isDirectory())throw new Error('Skill folder is unavailable.')
-    const file=await inspectProjectTarget(root,[name,'SKILL.md'])
+    const file=await inspectProjectTarget(root,[...parts,'SKILL.md'])
     if(!file.info.isFile()||file.info.nlink>1)throw new Error('SKILL.md must be a regular, independent file.')
     const {bytes}=await readProjectBytes(root,name+'/SKILL.md',maxDocumentBytes)
-    return parseDocument(decode(bytes),name)
+    return {...parseDocument(decode(bytes),expected,legacyName),folder:checked.target}
+  }
+  private async readById(id:string){
+    const reference=globalSkillReference(id)
+    if(!reference){const name=validName(id);return this.read(await this.root(),name,name)}
+    const root=await globalSkillRoot(this.home,reference.source)
+    if(!root)throw new Error('Global skill source is unavailable.')
+    const detail=await this.read(root,reference.relative,undefined,reference.source==='v1'?path.basename(reference.relative):undefined)
+    return {...detail,id,source:reference.source}
   }
   async state(signal?:AbortSignal):Promise<SkillsState>{
     const root=await this.root(),enabled=await this.enabled(root)
@@ -122,37 +158,61 @@ export class SkillsStore {
     const skills:SkillsState['skills']=[]
     for(const name of names.sort()){
       signal?.throwIfAborted()
-      try{const detail=await this.read(root,name);skills.push({name:detail.name,description:detail.description,enabled:enabled.has(name)})}
+      try{const detail=await this.read(root,name,name);skills.push({name:detail.name,description:detail.description,enabled:enabled.has(name)})}
       catch(error){problems.push(name+': '+(error instanceof Error?error.message.slice(0,180):'Invalid skill.'))}
+    }
+    for(const source of globalSkillSources){
+      signal?.throwIfAborted()
+      try{
+        const sourceRoot=await globalSkillRoot(this.home,source)
+        if(!sourceRoot)continue
+        const found=await discoverGlobalSkillFolders(sourceRoot,source,signal)
+        if(found.limited)problems.push(globalSkillSourceLabels[source]+': discovery limit reached.')
+        for(const id of found.ids){
+          signal?.throwIfAborted()
+          const reference=globalSkillReference(id)!
+          try{
+            const detail=await this.read(sourceRoot,reference.relative,undefined,source==='v1'?path.basename(reference.relative):undefined)
+            skills.push({id,source,sourcePath:reference.relative,name:detail.name,description:detail.description,enabled:enabled.has(id)})
+          }catch(error){problems.push(globalSkillSourceLabels[source]+'/'+reference.relative+': '+(error instanceof Error?error.message.slice(0,160):'Invalid skill.'))}
+        }
+      }catch(error){
+        signal?.throwIfAborted()
+        problems.push(globalSkillSourceLabels[source]+': '+(error instanceof Error?error.message.slice(0,160):'Unavailable.'))
+      }
     }
     return {skills,problems}
   }
   async detail(name:string):Promise<SkillDraft>{
-    const {metadata:_,...detail}=await this.read(await this.root(),name)
+    const {metadata:_,folder:__,...detail}=await this.readById(validId(name))
     return detail
   }
   async folder(name?:string,enabledOnly=false){
     const root=await this.root()
     if(name===undefined&&!enabledOnly)return root
-    const exact=validName(name)
+    const exact=validId(name)
     if(enabledOnly&&!(await this.enabled(root)).has(exact))throw new Error('Skill is disabled or unavailable. Use skill_list.')
-    await this.read(root,exact)
-    return (await inspectProjectTarget(root,[exact])).target
+    return (await this.readById(exact)).folder
   }
   async toggle(name:string,enabled:boolean){
     return this.exclusive(async()=>{
       if(typeof enabled!=='boolean')throw new Error('Invalid selection.')
       const root=await this.root()
-      await this.read(root,name)
+      const id=validId(name)
+      await this.readById(id)
       const names=await this.enabled(root)
-      if(enabled)names.add(name);else names.delete(name)
+      if(enabled)names.add(id);else names.delete(id)
+      if(names.size>4096)throw new Error('Too many selected skills.')
       await atomicText(path.join(root,'.enabled.json'),JSON.stringify([...names].sort()))
       return this.state()
     })
   }
   private async createDirectory(root:string,name:string,produce:(dest:string)=>Promise<void>){
     const dest=path.join(root,validName(name))
-    if((await this.state()).skills.length>=maxSkills)throw new Error('The skill library is full.')
+    let folders=0
+    for await(const entry of await opendir(root)){
+      if(entry.isDirectory()&&!entry.name.startsWith('.')&&++folders>=maxSkills)throw new Error('The skill library is full.')
+    }
     // Exclusive creation prevents collisions, including an existing empty directory.
     try{await mkdir(dest)}catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')throw new Error('A skill folder with that name already exists.');throw error}
     const initial=(await inspectProjectTarget(root,[name])).info
@@ -168,8 +228,9 @@ export class SkillsStore {
       if(!draft||typeof draft!=='object')throw new Error('Invalid skill.')
       const root=await this.root(),name=validName(draft.name)
       if(original!==undefined){
+        if(globalSkillReference(original))throw new Error('Global skills are read-only. Import a copy to edit it.')
         if(name!==validName(original))throw new Error('Skill names cannot be changed after creation.')
-        const detail=await this.read(root,name)
+        const detail=await this.read(root,name,name)
         if(detail.revision!==draft.revision)throw new Error('SKILL.md changed on disk. Reopen the skill before saving.')
         await atomicText(path.join(root,name,'SKILL.md'),encodeDraft(draft,detail.metadata))
       }else{
@@ -230,12 +291,26 @@ export class SkillsStore {
     const tokenize=(value:string)=>value.toLowerCase().match(/[\p{L}\p{N}]+/gu)??[]
     const ignored=new Set(['a','an','the','to','of','for','and','or','in','on','with','use','find','search','skill','skills','please','me','my'])
     const terms=[...new Set(tokenize(query).filter(term=>!ignored.has(term)))]
-    const {skills}=await this.state(signal);signal.throwIfAborted()
+    // The agent needs only selected skills. Never rescan or parse disabled
+    // external packages for every skill_list call; Settings owns discovery.
+    const selected=await this.enabled(await this.root())
+    const skills:SkillsState['skills']=[]
+    for(const id of selected){
+      signal.throwIfAborted()
+      try{
+        const detail=await this.readById(id)
+        const reference=globalSkillReference(id)
+        skills.push({id:reference?id:undefined,name:detail.name,description:detail.description,enabled:true,source:reference?.source})
+      }catch{signal.throwIfAborted()}
+    }
+    signal.throwIfAborted()
     const match=(words:string[],term:string)=>words.some(word=>word===term||(term.length>=4&&(word===term+'s'||term===word+'s'||word.startsWith(term))))
-    const results=skills.filter(skill=>skill.enabled).map(({name,description})=>{
-      const names=tokenize(name),details=tokenize(description)
-      const score=(name===query.trim().toLowerCase()?100:0)+terms.reduce((sum,term)=>sum+(match(names,term)?5:match(details,term)?1:0),0)
-      return {name,description,score}
+    const results=skills.filter(skill=>skill.enabled).map(({id,name,description,source})=>{
+      const key=id??name
+      const names=tokenize(name+' '+(source?globalSkillSourceLabels[source]:''))
+      const details=tokenize(description)
+      const score=(key===query.trim()||name===query.trim().toLowerCase()?100:0)+terms.reduce((sum,term)=>sum+(match(names,term)?5:match(details,term)?1:0),0)
+      return {name:key,description:source?name+' ('+globalSkillSourceLabels[source]+'): '+description:description,score}
     }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description})=>({name,description}))
     const key=digest(JSON.stringify([query,results])).slice(0,20)
     let offset=0
@@ -253,10 +328,10 @@ export class SkillsStore {
     return {kind:'skill-list',skills:page,nextCursor:offset+page.length<results.length?key+':'+(offset+page.length):null}
   }
   async load(name:unknown,startLine:unknown=1,signal:AbortSignal):Promise<LoadedSkillResult>{
-    const exact=validName(name)
+    const exact=validId(name)
     const root=await this.root()
     if(!(await this.enabled(root)).has(exact))throw new Error('Skill is disabled or unavailable. Use skill_list.')
-    const detail=await this.read(root,exact);signal.throwIfAborted()
+    const detail=await this.readById(exact);signal.throwIfAborted()
     // Page only unusually large instructions, never silently truncate. Escapes
     // also count toward the exec result byte limit.
     const lines=detail.content.replace(/\r\n?/g,'\n').split('\n')
@@ -274,7 +349,7 @@ export class SkillsStore {
   async resolveAlias(value:string){
     if(!/^@skills[\\/]/i.test(value))throw new Error('Use @skills/<name>/<path>.')
     const parts=value.replace(/\\/g,'/').split('/')
-    const name=validName(parts[1])
+    const name=validId(parts[1])
     const relative=parts.slice(2).join('/')
     parseProjectReference(relative)
     const root=await this.folder(name,true)
