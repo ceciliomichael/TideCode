@@ -59,6 +59,16 @@ app.whenReady().then(async()=>{
  const state=async()=>{const r=await js(()=>window.tidecodeSkills.state());assert.ok(r.ok,JSON.stringify(r));return r.value}
  await label('Settings');await nav('Skills')
  await until(()=>js(()=>document.body.innerText.includes('No skills yet')),'skill empty state')
+ const assertCentered=async()=>{
+   const geometry=await js(()=>{
+     const card=document.querySelector('[aria-label="Skill catalog"]')
+     const title=card.querySelector('h3').getBoundingClientRect(),subtitle=card.querySelector('p').getBoundingClientRect(),bounds=card.getBoundingClientRect()
+     return {offset:Math.abs((title.top+subtitle.bottom)/2-(bounds.top+bounds.bottom)/2),height:bounds.height}
+   })
+   assert.ok(geometry.height>100&&geometry.offset<2,'Empty content vertically centered: '+JSON.stringify(geometry))
+ }
+ await assertCentered()
+
  await click('button','Add skill');await fill('Skill name','writing');await fill('Skill description','Write clear text.');await fill('Skill instructions','Use short sentences.\n')
  await click('dialog[open] button','Add skill')
  await until(()=>js(()=>!document.querySelector('dialog[open]')&&document.querySelectorAll('[data-skill-row]').length===1),'created skill')
@@ -66,6 +76,7 @@ app.whenReady().then(async()=>{
  picked=source;await click('button','Import folder')
  await until(()=>js(()=>document.querySelectorAll('[data-skill-row]').length===2),'imported skill')
  assert.equal((await state()).skills.find(s=>s.name==='brand-design').enabled,false)
+ await fill('Search skills','no-match-fixture');await until(()=>js(()=>document.body.innerText.includes('No matching skills')),'empty filter');await assertCentered()
  await fill('Search skills','brand');await until(()=>js(()=>document.querySelectorAll('[data-skill-row]').length===1&&document.querySelector('[data-skill-row]').textContent.includes('brand-design')),'search filter')
  await label('Edit brand-design');await until(()=>js(()=>document.querySelector('dialog[open]')?.textContent.includes('Edit skill')),'edit skill')
  await fill('Skill description','Brand design and graphics.')

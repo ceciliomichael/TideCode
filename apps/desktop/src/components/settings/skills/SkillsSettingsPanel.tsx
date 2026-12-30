@@ -77,7 +77,7 @@ export function SkillsSettingsPanel(){
               <Tooltip content="Edit skill"><IconButton size="sm" variant="ghost" label={'Edit '+skill.name} disabled={busy} onClick={()=>void edit(skill.name)}><Settings2 size={14}/></IconButton></Tooltip>
             </div>
             <div className={catalog.picker}><Checkbox label="" aria-label={'Enable '+skill.name} checked={skill.enabled} disabled={busy} onCheckedChange={enabled=>{if(api)void update(()=>api.toggle(skill.name,enabled))}}/></div>
-          </div>)}</>:<div className={catalog.emptyState}>
+          </div>)}</>:<div className={catalog.emptyState+' '+styles.emptyState}>
             <h3>{!api?'Skills are unavailable':!state?'Loading skills…':skills.length?'No matching skills':'No skills yet'}</h3>
             <p>{skills.length?'Try a different search.':'Add a skill or import a folder containing SKILL.md.'}</p>
           </div>}
