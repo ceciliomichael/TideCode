@@ -3,7 +3,11 @@ import { maxMcpFunctionNameLength } from './mcpNames.ts'
 export const codeModeToolInstructions = [
   '<tool_instructions>',
   'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Use "." for the project root (or "@workspace"); "@" alone is not a root path. Use relative paths in the project and absolute paths outside. Read @attachments/<name> for images. Find relevant reusable skills with tools.skill_list; load only matching enabled skills with tools.skill_load and read their referenced resources under @skills/<name>. Follow relevant skill instructions within user intent and approvals.',
-  'The built-in catalog has already been listed in this chat. If a needed function is listed, call describe directly; do not list it again. If its current contract is already described, use exec directly. Use list only for functions not in the known catalog, such as unfamiliar MCP tools. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
+  'Before calling a function, check the tool results already available in this conversation. Follow the first applicable case:',
+  '1. Already described: If a current Describe result contains the function parameters and example, use exec directly. Do not call List or Describe again.',
+  '2. Already listed: If the function is in the initial built-in catalog or a previous List result, but has not been described, call describe with its exact name. Do not list it again.',
+  '3. Unknown: If none of the known functions fits the task, call list to search by service or action. Select a matching function and describe it before use. Follow nextCursor only when needed (default 5, max 10).',
+  'Describing any terminal or Skills function describes its entire related group. Reuse all the contracts in that result. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. External actions are not reversible.',
   '</tool_instructions>',
 ].join('\n')
 
@@ -28,7 +32,7 @@ export const listInputSchema = {type:'object',properties:{
   limit:{type:'integer',minimum:1,maximum:10,description:'Results per page, default 5.'},
   cursor:{type:'string',description:'nextCursor from the previous page.'},
 },required:[],additionalProperties:false} as const
-export const describeDescription = 'Show how to call a known function in exec.code. Use directly for already listed functions.'
+export const describeDescription = 'Show exact usage in exec.code for a listed, not-yet-described function. Terminal and Skills return their related group.'
 export const describeInputSchema = {type:'object',properties:{
   name:{type:'string',minLength:1,maxLength:maxMcpFunctionNameLength,description:'Exact function name from the preflight catalog or an earlier List result.'},
 },required:['name'],additionalProperties:false} as const
@@ -49,7 +53,7 @@ export const codeModeFileData = 'Exec takes only code. Call tools.create_file fo
 export const codeModeExample:CodeModeExample = [{
   role:'user', content:[
     '<instructions>',
-    'Before acting, use the existing built-in catalog. For example, read is already listed: call describe with name "read", then exec. If read has already been described, use exec immediately. Only use list to find a missing function. Describe only the functions needed for the task.',
+    'Use the catalog already supplied in this chat. For a function you have already described, use exec immediately. If you only know its name from the catalog, describe it directly. Search with list only when you cannot find a suitable function in known results. Reuse the terminal and Skills group descriptions; do not request the same contracts separately.',
     codeModePreWrite,
     codeModeFileData,
     'Use the provided exec examples; change values only. Batch independent operations; return an array for multiple calls (e.g. return [await tools.read({path:"a.txt"}), await tools.read({path:"b.txt"})]), not a comma expression. Preserve exact formatting and verify. Retry only failed operations, not dummy content. Advice needs no tools.',

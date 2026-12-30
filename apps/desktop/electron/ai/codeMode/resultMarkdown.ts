@@ -73,6 +73,12 @@ function format(value: unknown, depth = 0): string {
       ...(value.nextCursor!==null?[field('nextCursor',value.nextCursor)]:[])
     ].join('\n') || 'No matching functions.'
   }
+  if(value.kind==='tool-descriptions'&&(value.category==='terminal'||value.category==='skills')&&
+      hasOnly(value,['kind','category','tools'])&&Array.isArray(value.tools)&&value.tools.length>0&&value.tools.length<=4&&
+      value.tools.every(tool=>record(tool)&&tool.kind==='tool-description'&&tool.category===value.category)) {
+    return ['These '+value.category+' functions are now described. Use only the functions you need; do not describe them again.',
+      ...value.tools.map(tool=>format(tool,depth+1))].join('\n\n')
+  }
   if(value.kind==='tool-description'&&value.category==='mcp'){
     if(typeof value.usage==='string')return fenced(value.usage,'js')
     // Compact older saved descriptions on outbound copies, without changing history.

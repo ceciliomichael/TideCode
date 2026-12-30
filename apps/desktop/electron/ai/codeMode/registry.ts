@@ -255,6 +255,14 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         const contract=contracts.find(item=>item.name===toolName)
         if(!contract)fail('Unknown or unavailable function. Use list to discover exact names.')
         const availableContract=contract!
+        // Related built-ins work as a workflow, not independent capabilities.
+        // Only return contracts that are actually enabled in this registry.
+        const group=availableContract.category
+        if(group==='terminal'||group==='skills'){
+          const entries=builtins.filter(item=>item.category===group)
+          await onReceipt?.({id:randomUUID(),kind:'discovery',label:group==='terminal'?'Described terminal functions':'Described skill functions',entries})
+          return {kind:'tool-descriptions' as const,category:group,tools:entries.map(item=>({kind:'tool-description' as const,...item}))}
+        }
         // Expose only the callable Code Mode contract. Native names remain
         // private to the MCP dispatcher and approval receipt.
         const publicContract='inputSchema' in availableContract

@@ -262,7 +262,11 @@ test('compact primer and actual preflight list require on-demand executable cont
   for(const contract of [...workspaceContracts,...terminalContracts]){
     assert.ok(!codeModePrompt.includes('tools.'+contract.name+'('))
     assert.ok(!codeModeExample[0].content.includes(JSON.stringify(contract.example)))
-    assert.deepEqual((await hidden.dispatch('describe',{name:contract.name},abort())).example,contract.example)
+    const description=await hidden.dispatch('describe',{name:contract.name},abort())
+    if(contract.category==='terminal'){
+      assert.equal(description.kind,'tool-descriptions')
+      assert.deepEqual(description.tools.map(({kind,...tool})=>tool),terminalContracts)
+    }else assert.deepEqual(description.example,contract.example)
   }
   const reg=createWorkspaceRegistry(async()=>root,undefined,{
     mode:'Full access',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>{throw Error('Unexpected approval')},
@@ -592,7 +596,9 @@ test('native discovery is structured, read-only, exact, visible and scoped to av
   const policy={mode:'Full access',recycle:async()=>{throw Error('never called')},ask:async()=>{throw Error('never called')},apply:async()=>{throw Error('never called')}}
   const terminal=createWorkspaceRegistry(async()=>{throw Error('never called')},undefined,policy,8192,undefined,{manager:{},scope:{}}).dispatch
   assert.deepEqual((await terminal('list',{category:'terminal'},abort())).tools.map(tool=>tool.name),['terminal','monitor','terminal_input','terminate'])
-  assert.equal((await terminal('describe',{name:'terminal'},abort())).parameters.command,'string')
+  const terminalDescription=await terminal('describe',{name:'terminal'},abort())
+  assert.equal(terminalDescription.kind,'tool-descriptions')
+  assert.equal(terminalDescription.tools.find(tool=>tool.name==='terminal').parameters.command,'string')
 })
 
 test('old matched discovery history can continue with only exec declared',async()=>{
@@ -796,4 +802,31 @@ test('custom output allowance uses remaining model context rather than a 4096-to
   assert.ok(estimates.some(e=>e.usedTokens===exactInputs[1]),'Continuation reconciles the exact serialized request, not a double count')
   assert.ok(estimates.at(-1).usedTokens>exactInputs[1],'Completed reply remains in the estimate')
   assert.equal(await readFile(path.join(root,'landing.html'),'utf8'),html)
+})
+
+test('Describe returns complete enabled terminal and Skills groups while workspace remains individual',async t=>{
+  const root=await fixture(t)
+  const {createWorkspaceRegistry}=await registry
+  const {terminalContracts}=await import('../src/shared/workspaceFunctions.ts')
+  const {skillContracts}=await import('../src/shared/skillFunctions.ts')
+  const {formatToolResultMarkdown}=await import('../electron/ai/codeMode/resultMarkdown.ts')
+  const receipts=[]
+  const policy={mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()}
+  const {dispatch}=createWorkspaceRegistry(async()=>root,async receipt=>receipts.push(receipt),policy,8192,undefined,{manager:{},scope:{}},undefined,{})
+  for(const group of [terminalContracts,skillContracts]){
+    for(const contract of group){
+      const result=await dispatch('describe',{name:contract.name},abort())
+      assert.equal(result.kind,'tool-descriptions')
+      assert.equal(result.category,contract.category)
+      assert.deepEqual(result.tools.map(({kind,...entry})=>entry),group)
+      assert.deepEqual(receipts.at(-1).entries,group)
+      const markdown=formatToolResultMarkdown(JSON.stringify(result))
+      assert.match(markdown,/now described/)
+      for(const entry of group)assert.ok(markdown.includes(entry.example.code))
+      assert.ok(!markdown.includes('inputSchema'))
+    }
+  }
+  assert.equal((await dispatch('describe',{name:'read'},abort())).kind,'tool-description')
+  const restricted=createWorkspaceRegistry(async()=>root,undefined,policy).dispatch
+  for(const name of ['terminal','monitor','skill_list','skill_load'])assert.equal((await restricted('describe',{name},abort())).status,'error')
 })
