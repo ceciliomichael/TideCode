@@ -1,7 +1,7 @@
 import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
-import { describePreflight, preflightMessages } from './codeMode/preflight'
+import { describePreflight } from './codeMode/preflight'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
 import { captureSnapshot, snapshotHash, planRollback, executeRollback, planRedo, rollbackDisplayPath, type RollbackSession } from './codeMode/rollback'
 import type { ModelMessage } from 'ai'
@@ -806,8 +806,11 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         },discoveryBudget,undefined,terminal)
         const described=await describePreflight(hiddenRegistry.dispatch,Boolean(terminal),controller.signal)
         const instructions=await instructionCache.read(start.threadId,instructionRoot,controller.signal)
-        request.codeModePreflight=preflightMessages([...described,...instructions])
         if(instructionRoot!==await workspaceRoot(start.projectId))throw new WorkspaceAccessError('The project location changed while reading workspace instructions.')
+        controller.signal.throwIfAborted()
+        const preflight=await history.prepareProviderPreflight(request.id,described,instructions)
+        request.codeModePreflight=preflight.initial
+        codeModeHistory.push(...preflight.update)
         controller.signal.throwIfAborted()
         const usage = await runCodeMode(request, connection.context, connection.kind === 'custom', controller.signal, emit, dispatch,
           async (stepRequest, signal, deliverStep, step) => connection.kind === 'custom'
@@ -817,7 +820,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           async()=>history.prioritizeSteering(request.id,controller.signal),{
             saveImage:(bytes,mediaType,signal)=>history.saveReadImage(start.threadId,bytes,mediaType,signal),
             readImage:(id,signal)=>history.readReadImage(start.threadId,id,signal),
-          },connection.kind==='custom'&&connection.profile.preset==='deepseek'?{preserveEveryResponse:true,maxOutputTokens:connection.model.maxOutputTokens,multipartToolImages:true}:undefined)
+          },connection.kind==='custom'&&connection.profile.preset==='deepseek'?{maxOutputTokens:connection.model.maxOutputTokens,multipartToolImages:true}:undefined)
         // If no tool boundary remained, the steering message still becomes
         // the next actual turn rather than being silently left behind.
         const steered=await history.prioritizeSteering(request.id,controller.signal)

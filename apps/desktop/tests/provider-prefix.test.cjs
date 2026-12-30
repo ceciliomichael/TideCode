@@ -1,0 +1,129 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { registerHooks } = require('node:module')
+const path = require('node:path')
+const { mkdtemp, realpath, mkdir, writeFile, utimes, unlink, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+registerHooks({ resolve(specifier, context, next) {
+  try { return next(specifier, context) } catch (error) {
+    if (error.code === 'ERR_MODULE_NOT_FOUND' && specifier.startsWith('.') && !path.extname(specifier)) return next(specifier + '.ts', context)
+    throw error
+  }
+} })
+
+// Mock the remote inference only; use actual provider SDK, SQLite, guarded Read
+// and Code Mode orchestration. Compare the actual provider-facing messages.
+const stream = events => new Response(events.map(event => 'data: '+JSON.stringify(event)+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}})
+const code = JSON.stringify({code:'return await tools.read({path:"hello.txt"})'})
+function compatible(round, model, tool) {
+  const envelope={id:'response_'+round,model,object:'chat.completion.chunk',created:1}
+  const delta=tool?{tool_calls:[{index:0,id:'call_'+round,type:'function',function:{name:'exec',arguments:code}}]}:{content:'Answer '+round}
+  return stream([
+    {...envelope,choices:[{index:0,delta:{reasoning_content:'Reason '+round},finish_reason:null}]},
+    {...envelope,choices:[{index:0,delta,finish_reason:null}]},
+    {...envelope,choices:[{index:0,delta:{},finish_reason:tool?'tool_calls':'stop'}],usage:{prompt_tokens:1000,completion_tokens:80,total_tokens:1080}}
+  ])
+}
+function responses(round, model, tool) {
+  const response={id:'resp_'+round,created_at:1,model}
+  const reasoning={id:'rs_'+round,type:'reasoning',summary:[{type:'summary_text',text:'Reason '+round}],encrypted_content:'opaque-fixture-'+round}
+  const events=[
+    {type:'response.created',response},
+    {type:'response.output_item.added',output_index:0,item:{...reasoning,summary:[]}},
+    {type:'response.reasoning_summary_text.delta',item_id:reasoning.id,output_index:0,summary_index:0,delta:'Reason '+round},
+    {type:'response.output_item.done',output_index:0,item:reasoning}
+  ]
+  if(tool){
+    const item={type:'function_call',id:'fc_'+round,call_id:'call_'+round,name:'exec',arguments:code,status:'completed'}
+    events.push({type:'response.output_item.added',output_index:1,item:{...item,arguments:''}},
+      {type:'response.function_call_arguments.delta',item_id:item.id,output_index:1,delta:item.arguments},
+      {type:'response.function_call_arguments.done',item_id:item.id,output_index:1,arguments:item.arguments},
+      {type:'response.output_item.done',output_index:1,item})
+  }else{
+    const item={type:'message',id:'m_'+round,role:'assistant',status:'completed',content:[{type:'output_text',text:'Answer '+round,annotations:[]}]}
+    events.push({type:'response.output_item.added',output_index:1,item:{...item,content:[],status:'in_progress'}},
+      {type:'response.output_text.delta',item_id:item.id,output_index:1,delta:item.content[0].text},
+      {type:'response.output_item.done',output_index:1,item})
+  }
+  events.push({type:'response.completed',response:{...response,usage:{input_tokens:1000,output_tokens:80,total_tokens:1080}}})
+  return stream(events)
+}
+const messages = body => body.input??body.messages
+function assertPrefix(previous,next,label) {
+  assert.equal(JSON.stringify(next.tools),JSON.stringify(previous.tools),label+' tools')
+  assert.equal(JSON.stringify(messages(next).slice(0,messages(previous).length)),JSON.stringify(messages(previous)),label+' exact message prefix')
+}
+
+for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preserves the wire prefix through tool loops, plain answers, reload, and instruction changes',async t=>{
+  const [{ChatStore},{runCodeMode},{streamCustomChat},{streamChat},{WorkspaceInstructionCache},{describePreflight},{createWorkspaceRegistry},{parseDeepSeekModels}]=await Promise.all([
+    import('../electron/chat/chatStore.ts'),import('../electron/ai/codeMode/loop.ts'),import('../electron/ai/providers/custom/client.ts'),
+    import('../electron/ai/providers/chatgpt/client.ts'),import('../electron/ai/codeMode/workspaceInstructions.ts'),import('../electron/ai/codeMode/preflight.ts'),
+    import('../electron/ai/codeMode/registry.ts'),import('../electron/ai/providers/deepseek/configuration.ts')
+  ])
+  const parent=await realpath(tmpdir()), scratch=await mkdtemp(path.join(parent,'tidecode-prefix-'))
+  const home=path.join(scratch,'home'),root=path.join(scratch,'workspace'),agents=path.join(root,'AGENTS.md')
+  await mkdir(home);await mkdir(root);await writeFile(path.join(root,'hello.txt'),'Hello '.repeat(700))
+  await writeFile(agents,'FIRST RULE\n')
+  let store=new ChatStore(home),cache=new WorkspaceInstructionCache()
+  t.after(async()=>{await store.close();assert.equal(path.dirname(await realpath(scratch)),parent);assert.ok(path.basename(scratch).startsWith('tidecode-prefix-'));await rm(scratch,{recursive:true,force:true})})
+  const signal=new AbortController().signal, deepseek=provider==='deepseek', openai=provider==='chatgpt'
+  const model=deepseek?{...parseDeepSeekModels([{id:'deepseek-flash',effort:{supported_levels:['low','high','max'],default_level:'high'}}])[0],enabled:true}:
+    {id:openai?'gpt-6.1-sol':'fixture-model',name:'Fixture',enabled:true,contextWindowTokens:65536,reasoning:{type:'effort',parameter:'reasoning_effort',efforts:'none, high',defaultValue:'high'}}
+  const profile={id:'profile',name:'Fixture',baseURL:deepseek?'https://api.deepseek.com':'http://localhost:1234/v1',apiKey:'fixture',discovery:'automatic',models:[model],...(deepseek?{preset:'deepseek'}:{})}
+  const registry=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()})
+  const captures=[]
+  let round=0
+  const run=async(id,text,{tool=false,threadId='thread',approvalMode='Full access',replace}={})=>{
+    const trace=[]
+    const history=await store.begin({id,threadId,projectId:'project',title:'Fixture',profileId:profile.id,model:model.id,text,approvalMode,replace},signal,undefined,trace)
+    const current=await store.prepareProviderPreflight(id,await describePreflight(registry.dispatch,false,signal),await cache.read(threadId,root,signal))
+    trace.push(...current.update)
+    let stepIndex=0,answer=''
+    const send=(req,signal,emit,step)=>{
+      const transport=async(_,init)=>{
+        const body=JSON.parse(init.body)
+        captures.push(body);round++;stepIndex++
+        return openai?responses(round,model.id,tool&&stepIndex===1):compatible(round,model.id,tool&&stepIndex===1)
+      }
+      return openai?streamChat('fixture',req,signal,emit,transport,step):streamCustomChat(profile,model,req,signal,emit,transport,step)
+    }
+    const usage=await runCodeMode({id,profileId:profile.id,model:model.id,effort:deepseek?'medium':'high',messages:history,codeModeHistory:trace,codeModePreflight:current.initial},deepseek?1048576:65536,!openai,signal,event=>{if(event.type==='text')answer+=event.delta},registry.dispatch,send,actual=>store.saveProviderHistory(id,profile.id,actual),undefined,undefined,deepseek?{maxOutputTokens:model.maxOutputTokens,multipartToolImages:true}:undefined)
+    await store.checkpoint(id,answer,'',2,null,{id,type:'completed',usage})
+    return current
+  }
+  await run('one','Read hello',{tool:true})
+  await run('two','Ordinary answer')
+  await store.close();store=new ChatStore(home);cache=new WorkspaceInstructionCache()
+  const newer=new Date(Date.now()+3000);await utimes(agents,newer,newer)
+  assert.deepEqual((await run('three','After reload',{approvalMode:'Approve for me'})).update,[])
+  // A no-tool response contains real reasoning, which used to disappear in
+  // ChatGPT/generic compatible history. It must now survive reload too.
+  assert.match(JSON.stringify(messages(captures[3])),openai?/opaque-fixture-3/:/Reason 3/)
+  await writeFile(agents,'SECOND RULE\n')
+  const update=await run('four','After instruction edit')
+  assert.match(JSON.stringify(update.update),/SECOND RULE/)
+  assert.match(JSON.stringify(update.update),/earlier versions are superseded/)
+  await unlink(agents)
+  const remove=await run('five','After instruction removal')
+  assert.match(JSON.stringify(remove.update),/no longer available/)
+  await writeFile(agents,'THIRD RULE')
+  await run('six','After adding instructions again')
+  for(let i=1;i<captures.length;i++)assertPrefix(captures[i-1],captures[i],provider+' step '+i)
+  const initial=JSON.stringify(messages(captures[0]))
+  const last=JSON.stringify(messages(captures.at(-1)))
+  assert.match(initial,/FIRST RULE/);assert.match(last,/FIRST RULE/);assert.match(last,/SECOND RULE/);assert.match(last,/THIRD RULE/)
+  // Branching an earlier answer keeps only its historical instruction state,
+  // then appends current AGENTS rather than copying future tool results.
+  const branch=await store.branch('thread','three')
+  const branchUpdate=await run('branched','Branch follow-up',{threadId:branch.id})
+  assert.match(JSON.stringify(branchUpdate.update),/THIRD RULE/)
+  const branchBody=captures.at(-1)
+  assertPrefix(captures[3],branchBody,'branch retains original prefix')
+  assert.doesNotMatch(JSON.stringify(messages(branchBody)),/SECOND RULE|After instruction removal/)
+  // Replacing the final source turn removes its own appended checkpoint;
+  // the new turn receives the actual latest file, without duplicated updates.
+  await run('replacement','Replacement',{replace:{turnId:'six',expectedTailId:'six'}})
+  const replay=JSON.stringify(messages(captures.at(-1)))
+  assert.doesNotMatch(replay,/After adding instructions again/)
+  assert.equal((replay.match(/THIRD RULE/g)||[]).length,1)
+})

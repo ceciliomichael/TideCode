@@ -5,6 +5,7 @@ import path from 'node:path'
 import { inspectProjectTarget, parseProjectReference, readProjectBytes } from '../projects/projectFilesystem.ts'
 import { profileDirectory, isMissing } from '../projects/profileStorage.ts'
 import type { ModelMessage } from 'ai'
+import { nextPreflightCheckpoint, parsePreflightCheckpoint, type PreflightCall } from '../ai/codeMode/preflight.ts'
 import type { AiRunEvent, AiTextMessage, AiContextEstimate, WorkspaceToolReceipt, MutationPreview, WorkspaceDiff } from '../../src/shared/ai'
 import type { FollowUpEntry, ChatStartRequest, ChatThreadMetadata, ChatThreadPatch, StoredChatMessage } from '../../src/shared/chatHistory'
 import { ChatAttachments, ChatAttachmentError, isAttachmentAlias } from './chatAttachments.ts'
@@ -51,7 +52,7 @@ export class ChatStore {
       db.exec('PRAGMA busy_timeout=1500; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;')
       db.exec('BEGIN IMMEDIATE')
       const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-      if (version > 8) throw new Error('Chat database belongs to a newer TideCode version.')
+      if (version > 9) throw new Error('Chat database belongs to a newer TideCode version.')
       db.exec(`
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,title TEXT NOT NULL,project_id TEXT NOT NULL,profile_id TEXT NOT NULL,updated_at INTEGER NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS threads_project_history ON threads(project_id,archived,pinned,updated_at DESC);
@@ -67,7 +68,7 @@ export class ChatStore {
       // provider text; saved references never depend on today's project root.
       if (!db.prepare('PRAGMA table_info(turns)').all().some(column => column.name === 'draft_relative_text')) db.exec('ALTER TABLE turns ADD COLUMN draft_relative_text TEXT')
       if (!db.prepare('PRAGMA table_info(turns)').all().some(column => column.name === 'provider_json')) db.exec('ALTER TABLE turns ADD COLUMN provider_json TEXT')
-      for (const column of ['tool_receipts_json', 'context_json', 'reasoning_segments_json', 'text_segments_json', 'approval_option']) {
+      for (const column of ['tool_receipts_json', 'context_json', 'reasoning_segments_json', 'text_segments_json', 'approval_option', 'preflight_json']) {
         if (!db.prepare('PRAGMA table_info(turns)').all().some(info => info.name === column)) db.exec('ALTER TABLE turns ADD COLUMN ' + column + ' TEXT')
       }
       db.exec("CREATE TABLE IF NOT EXISTS code_mutations(run_id TEXT NOT NULL REFERENCES turns(run_id) ON DELETE CASCADE,id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('started','applied','unchanged','uncertain')),root TEXT NOT NULL,before_hash TEXT,after_hash TEXT,preview_json TEXT NOT NULL,PRIMARY KEY(run_id,id)); PRAGMA user_version=4;")
@@ -90,7 +91,7 @@ export class ChatStore {
       INSERT INTO code_reverts_v8 SELECT id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid,draft_json FROM code_reverts;
       DROP TABLE code_reverts;
       ALTER TABLE code_reverts_v8 RENAME TO code_reverts;`)
-      db.exec('CREATE INDEX IF NOT EXISTS code_reverts_project ON code_reverts(project_id); PRAGMA user_version=8;')
+      db.exec('CREATE INDEX IF NOT EXISTS code_reverts_project ON code_reverts(project_id); PRAGMA user_version=9;')
       db.exec(`CREATE TABLE IF NOT EXISTS chat_followups(
         id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         run_id TEXT NOT NULL, position INTEGER NOT NULL, behavior TEXT NOT NULL CHECK(behavior IN ('queue','steer')),
@@ -320,7 +321,7 @@ export class ChatStore {
         db.prepare('DELETE FROM chat_followups WHERE id=?').run(request.followUpId)
       }
       db.prepare("INSERT INTO turns(run_id,thread_id,user_text,model,status,owner_pid,started_at,draft_json,draft_relative_text,replacement,approval_option) VALUES(?,?,?,?,'running',?,?,?,?,?,?)").run(request.id,request.threadId,text,request.model,process.pid,now,draft ? JSON.stringify(draft) : null,draft && absoluteText !== undefined ? request.text : null,+!!replace,request.approvalMode==='Approve for me'?'1':'0')
-      const rows = db.prepare('SELECT user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option FROM turns WHERE thread_id=? ORDER BY seq').all(request.threadId) as (Pick<TurnRow,'user_text' | 'assistant_text' | 'status'> & { provider_json: string | null;tool_receipts_json:string|null;approval_option:string|null })[]
+      const rows = db.prepare('SELECT user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option,preflight_json FROM turns WHERE thread_id=? ORDER BY seq').all(request.threadId) as (Pick<TurnRow,'user_text' | 'assistant_text' | 'status'> & { provider_json: string | null;tool_receipts_json:string|null;approval_option:string|null;preflight_json:string|null })[]
       const history: AiTextMessage[] = []
       for (const row of rows) { if (row.user_text.trim()) history.push({role:'user',content:row.user_text}); if (row.status === 'completed' && row.assistant_text.trim()) history.push({role:'assistant',content:row.assistant_text}) }
       if (providerHistory) {
@@ -334,6 +335,10 @@ export class ChatStore {
             : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
           if (row.user_text.trim()) providerHistory.push({role:'user',content:row.user_text+update})
           previousOption = option
+          if(row.preflight_json){
+            const preflight=parsePreflightCheckpoint(row.preflight_json)
+            if(!preflight.initial)providerHistory.push(...preflight.messages)
+          }
           if (row.provider_json) {
             // Provider history is host-generated, never renderer-supplied.
             const trace = JSON.parse(row.provider_json) as { profileId: string; messages: ModelMessage[] }
@@ -578,6 +583,28 @@ export class ChatStore {
   async clearRollback(id:string){
     const db=await this.db();db.prepare('DELETE FROM code_reverts WHERE id=?').run(id)
   }
+  async prepareProviderPreflight(id:string,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]) {
+    const db=await this.db()
+    const current=db.prepare("SELECT thread_id,seq,preflight_json FROM turns WHERE run_id=? AND owner_pid=? AND status='running'").get(id,process.pid)
+    if(!current||current.preflight_json)throw new Error('Workspace context checkpoint is unavailable.')
+    // Only fetch the initial snapshot and latest checkpoint, not every
+    // historical instruction file again. Sequence is stable on a branched prefix.
+    const args=[current.thread_id!,current.seq!] as const
+    const count=Number(db.prepare('SELECT count(*) AS count FROM turns WHERE thread_id=? AND seq<? AND preflight_json IS NOT NULL').get(...args)?.count??0)
+    const firstRow=count?db.prepare('SELECT preflight_json FROM turns WHERE thread_id=? AND seq<? AND preflight_json IS NOT NULL ORDER BY seq LIMIT 1').get(...args):undefined
+    const first=firstRow?parsePreflightCheckpoint(String(firstRow.preflight_json)):undefined
+    const lastRow=count>1?db.prepare('SELECT preflight_json FROM turns WHERE thread_id=? AND seq<? AND preflight_json IS NOT NULL ORDER BY seq DESC LIMIT 1').get(...args):undefined
+    const previous=lastRow?parsePreflightCheckpoint(String(lastRow.preflight_json)):first
+    if(first&&!first.initial)throw new Error('Initial workspace context is missing.')
+    const checkpoint=nextPreflightCheckpoint(previous,count,descriptions,instructions)
+    if(checkpoint){
+      const serialized=JSON.stringify(checkpoint)
+      if(serialized.length>2_100_000)throw new Error('Workspace context is too large to save.')
+      const result=db.prepare("UPDATE turns SET preflight_json=? WHERE run_id=? AND owner_pid=? AND status='running' AND preflight_json IS NULL").run(serialized,id,process.pid)
+      if(!result.changes)throw new Error('Workspace context checkpoint no longer exists.')
+    }
+    return {initial:first?.messages??checkpoint?.messages??[],update:checkpoint&&!checkpoint.initial?checkpoint.messages:[]}
+  }
   async saveProviderHistory(id: string, profileId: string, messages: ModelMessage[]) {
     const serialized = JSON.stringify({profileId,messages})
     if (serialized.length > 2_000_000) throw new Error('Code Mode history is too large to save.')
@@ -607,7 +634,7 @@ export class ChatStore {
     const available=await this.attachments.list(threadId)
     const scanPrefix=()=>{
       const hash=createHash('sha256'),aliases=new Set<string>(),ids=new Set<string>()
-      const rows=db.prepare('SELECT run_id,status,user_text,draft_json,assistant_text,provider_json FROM turns WHERE thread_id=? AND seq<=? ORDER BY seq').iterate(threadId,targetSnapshot.seq)
+      const rows=db.prepare('SELECT run_id,status,user_text,draft_json,assistant_text,provider_json,preflight_json FROM turns WHERE thread_id=? AND seq<=? ORDER BY seq').iterate(threadId,targetSnapshot.seq)
       for(const row of rows){
         hash.update(JSON.stringify(row))
         for(const item of available)if([row.user_text,row.draft_json,row.assistant_text,row.provider_json].some(value=>typeof value==='string'&&value.includes(item.path)))aliases.add(item.path)
@@ -647,8 +674,8 @@ export class ChatStore {
       const now = Date.now(), title = 'Branch · ' + source.title.slice(0,491)
       const example = codeModeExample
       db.prepare('INSERT INTO threads(id,title,project_id,profile_id,updated_at,example_json) VALUES(?,?,?,?,?,?)').run(id,title,source.project_id,source.profile_id,now,JSON.stringify(example))
-      const copy = db.prepare(`INSERT INTO turns(run_id,thread_id,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,replacement,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option)
-        SELECT ?,?,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,0,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option FROM turns WHERE run_id=? AND thread_id=?`)
+      const copy = db.prepare(`INSERT INTO turns(run_id,thread_id,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,replacement,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option,preflight_json)
+        SELECT ?,?,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,0,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option,preflight_json FROM turns WHERE run_id=? AND thread_id=?`)
       const copyArtifacts=db.prepare("INSERT INTO code_mutations(run_id,id,state,root,before_hash,after_hash,preview_json,owned) SELECT ?,id,state,root,before_hash,after_hash,preview_json,0 FROM code_mutations WHERE run_id=? AND state='applied'")
       for (const turn of prefix) { const runId=randomUUID();copy.run(runId,id,turn.run_id,threadId);copyArtifacts.run(runId,turn.run_id) }
       db.exec('COMMIT')

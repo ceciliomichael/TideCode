@@ -119,7 +119,7 @@ test('real hidden preflight arrives as matched tool-call/results before a model 
   const hidden=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>{throw Error('approval')},apply:async()=>{throw Error('write')},recycle:async()=>{throw Error('delete')}})
   const reads=await new WorkspaceInstructionCache().read('thread',root,abort())
   const codeModePreflight=preflightMessages([...await describePreflight(hidden.dispatch,false,abort()),...reads])
-  let requests=0,calls=0,saved=0
+  let requests=0,calls=0,saved=[]
   await runCodeMode({...req,codeModePreflight},16384,true,abort(),()=>{},async()=>{calls++;return null},
     (r,s,e,step)=>streamCustomChat(profile,model,r,s,e,async(_url,init)=>{
       requests++
@@ -135,8 +135,10 @@ test('real hidden preflight arrives as matched tool-call/results before a model 
       assert.match(results[6].content,/PRELOADED PROJECT RULE/)
       assert.equal(payload.messages.at(-1).content,req.messages[0].content)
       return customSSE([[{content:'Done.'}],[{},'stop']])
-    },step),async()=>{saved++})
-  assert.equal(requests,1);assert.equal(calls,0);assert.equal(saved,0,'Preflight is not saved as genuine provider history')
+    },step),async messages=>{saved.push(structuredClone(messages))})
+  assert.equal(requests,1);assert.equal(calls,0);assert.equal(saved.length,1,'Completed no-tool response is saved')
+  assert.ok(saved[0].every(message=>message.role==='assistant'))
+  assert.doesNotMatch(JSON.stringify(saved),/call_tidecode_preflight|PRELOADED PROJECT RULE/)
 })
 
 test('plain text resembling a tool invocation executes nothing; too large request refused before transport', async () => {

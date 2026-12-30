@@ -91,7 +91,7 @@ test('native reasoning payloads, complete Code Mode continuations and reasoning 
   const {preflightMessages}=await import('../electron/ai/codeMode/preflight.ts')
   const preflight=preflightMessages([{toolName:'describe',input:{name:'read'},result:{kind:'test'}}])
   const req=template(profile)
-  const options={preserveEveryResponse:true,maxOutputTokens:model.maxOutputTokens,multipartToolImages:true}
+  const options={maxOutputTokens:model.maxOutputTokens,multipartToolImages:true}
   const run=async(request)=>runCodeMode({...request,codeModePreflight:preflight},model.contextWindowTokens,true,signal(),e=>emitted.push(e),async(name,args)=>{dispatches.push([name,args]);return 'hello'},stream,async trace=>saved.push(structuredClone(trace)),undefined,undefined,options)
   assert.deepEqual(await run(req),{inputTokens:18,outputTokens:4})
   assert.deepEqual(dispatches,[['read',{path:'hello.txt'}]])
@@ -141,7 +141,7 @@ test('DeepSeek Flash receives actual image inside matching tool result and Pro r
     assert.ok(!body.messages.filter(m=>m.role==='user').some(m=>JSON.stringify(m).includes('data:image')))
     return response([[{content:'Seen.'},null],[{},'stop']])
   },step)
-  await runCodeMode(template(profile,'none'),model.contextWindowTokens,true,signal(),()=>{},async()=>new ImageRead('photo.png',bytes,'image/png'),stream,undefined,undefined,storage,{multipartToolImages:true,maxOutputTokens:model.maxOutputTokens,preserveEveryResponse:true})
+  await runCodeMode(template(profile,'none'),model.contextWindowTokens,true,signal(),()=>{},async()=>new ImageRead('photo.png',bytes,'image/png'),stream,undefined,undefined,storage,{multipartToolImages:true,maxOutputTokens:model.maxOutputTokens})
   assert.equal(captures.length,2)
   await assert.rejects(streamCustomChat(profile,profile.models[1],{...template(profile),model:'deepseek-v4-pro'},signal(),()=>{},()=>assert.fail('No pixels sent to Pro'),{imageCount:1,messages:[],admit:async body=>body,complete:()=>{}}),/does not accept images/)
 })

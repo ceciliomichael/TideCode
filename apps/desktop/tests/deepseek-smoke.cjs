@@ -12,6 +12,8 @@ const scratch=fs.mkdtempSync(path.join(tempRoot,'tidecode-deepseek-'))
 const home=path.join(scratch,'home'),profile=path.join(scratch,'profile'),project=path.join(scratch,'Alpha')
 for(const folder of [home,profile,project])fs.mkdirSync(folder)
 fs.writeFileSync(path.join(project,'hello.txt'),'Hello from DeepSeek fixture.\n')
+const instructionsPath=path.join(project,'AGENTS.md')
+fs.writeFileSync(instructionsPath,'Initial native instruction.')
 app.setPath('home',home);app.setPath('userData',profile)
 dialog.showOpenDialog=async()=>({canceled:false,filePaths:[project]})
 const key='fixture-deepseek-key'
@@ -35,7 +37,15 @@ global.fetch=async(input,init)=>{
   assert.equal(body.stream_options?.include_usage,true)
   assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
   const count=captures.length
+  if(count>1){
+    const previous=captures[count-2]
+    assert.equal(JSON.stringify(body.tools),JSON.stringify(previous.tools),'Stable native tool schemas')
+    assert.equal(JSON.stringify(body.messages.slice(0,previous.messages.length)),JSON.stringify(previous.messages),'Exact previous wire prefix')
+  }
+  if(count<5)assert.doesNotMatch(JSON.stringify(body.messages),/Updated native instruction/)
+  else assert.match(JSON.stringify(body.messages),/Updated native instruction/)
   if(count===1){
+    assert.match(JSON.stringify(body.messages),/Initial native instruction/)
     assert.equal(body.model,'deepseek-flash')
     assert.deepEqual(body.thinking,{type:'enabled'});assert.equal(body.reasoning_effort,'high')
     return response(body.model,[[{reasoning_content:'Synthetic thinking one.'},null],[{tool_calls:[{index:0,id:'fixture-read',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return await tools.read({path:"hello.txt"})'})}}]},null],[{},'tool_calls',{prompt_tokens:100,completion_tokens:8,total_tokens:108}]])
@@ -141,12 +151,15 @@ app.whenReady().then(async()=>{
 
   await effort('Low')
   await turn('Reply without tools','Second answer.')
+  const touched=new Date(Date.now()+2000);fs.utimesSync(instructionsPath,touched,touched)
   await win.webContents.reload()
   await until(()=>js(()=>[...document.querySelectorAll('[aria-label="Conversation"]')].some(el=>el.getClientRects().length&&el.innerText.includes('Second answer.'))),'DeepSeek restored from local history')
   await effort('Max')
   await turn('Continue after reload','Third answer.')
+  fs.writeFileSync(instructionsPath,'Updated native instruction.')
   await effort('None')
   await turn('Now without thinking','Non-thinking answer.')
+  assert.equal(await js(()=>[...document.querySelectorAll('[aria-label="Conversation"]')].some(el=>el.getClientRects().length&&el.innerText.includes('Updated native instruction.'))),false,'Hidden update remains invisible')
   assert.equal(captures.length,5)
   snapshot=await state()
   const toggle=await js((profileId)=>window.tidecodeAi.setModelEnabled('deepseek-v4-pro',false,profileId),account.id);assert.ok(toggle.ok)

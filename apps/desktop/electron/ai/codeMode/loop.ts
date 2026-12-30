@@ -59,7 +59,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   saveStep?: (messages: ModelMessage[]) => Promise<void>,
   yieldForSteering?: () => Promise<boolean>,
   imageStorage?: CodeModeImageStorage,
-  options?:{preserveEveryResponse?:boolean;maxOutputTokens?:number;multipartToolImages?:boolean},
+  options?:{maxOutputTokens?:number;multipartToolImages?:boolean},
 ) {
   // The provider adapters check the actual serialized payload immediately
   // before transmission. This estimate is deliberately conservative.
@@ -68,8 +68,8 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const example = request.codeModeExample ?? codeModeExample
   const preflight=request.codeModePreflight??[]
   const formattedPreflight=(await materializeReadImages(preflight,custom&&!options?.multipartToolImages,undefined,signal)).messages
-  const reserved=new Set(preflight.flatMap(message=>message.role==='assistant'&&Array.isArray(message.content)?message.content.flatMap(part=>part.type==='tool-call'?[part.toolCallId]:[]):[]))
   const messages: ModelMessage[] = [...example, ...preflight, ...(request.codeModeHistory ?? request.messages)]
+  const reserved=new Set(messages.flatMap(message=>message.role==='assistant'&&Array.isArray(message.content)?message.content.flatMap(part=>part.type==='tool-call'&&part.toolCallId.startsWith('call_tidecode_preflight_')?[part.toolCallId]:[]):[]))
   const seen = new Set<string>()
   const steps: ModelMessage[] = []
   let usage: Usage | undefined
@@ -121,7 +121,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     if (!calls.length) {
       if (finishReason !== 'stop') throw new Error('The provider stopped before completing the response.')
       steps.push(...response)
-      if (seen.size||options?.preserveEveryResponse) await saveStep?.(steps)
+      await saveStep?.(steps)
       return usage
     }
     // Never execute a partial stream, unknown provider-owned function, or

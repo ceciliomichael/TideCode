@@ -1,4 +1,5 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart } from 'ai'
+import { createHash } from 'node:crypto'
 import { codeModeToolName, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { workspaceContracts, terminalContracts } from '../../../src/shared/workspaceFunctions.ts'
 import type { CodeModeDispatch } from './registry.ts'
@@ -22,13 +23,53 @@ export async function describePreflight(dispatch:CodeModeDispatch,terminalEnable
 
 /** Hidden provider protocol only. We ran these calls locally; never claim the
  * model requested them or insert this prefix into genuine persisted history. */
-export function preflightMessages(calls:readonly PreflightCall[]):ModelMessage[] {
+export function preflightMessages(calls:readonly PreflightCall[], generation=0):ModelMessage[] {
   if(!calls.length)return []
   const assistant:ToolCallPart[]=[],tool:ToolResultPart[]=[]
   for(const [index,call] of calls.entries()){
-    const toolCallId='call_tidecode_preflight_'+index
+    const toolCallId='call_tidecode_preflight_'+(generation?generation+'_':'')+index
     assistant.push({type:'tool-call',toolCallId,toolName:call.toolName,input:call.input})
     tool.push({type:'tool-result',toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(call.result)}})
   }
   return [{role:'assistant',content:assistant},{role:'tool',content:tool}]
+}
+
+/** A durable record belongs to the turn where this hidden context actually
+ * entered the request. The initial batch is replayed before the history;
+ * subsequent changes are replayed at their original turn boundary. */
+export type PreflightCheckpoint = {
+  initial:boolean
+  descriptionsHash:string
+  instructionsHash:string
+  messages:ModelMessage[]
+}
+
+const hash = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,generation:number,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]):PreflightCheckpoint|undefined {
+  const descriptionsHash=hash(descriptions)
+  // Read revisions deliberately include filesystem identity and timestamps for
+  // mutation safety. Only path/content/coverage matters to instruction context.
+  const instructionsHash=hash(instructions.map(call=>{
+    const result=call.result as {revision?:unknown}
+    const {revision:_,...content}=result
+    return {...call,result:content}
+  }))
+  if(!previous)return {initial:true,descriptionsHash,instructionsHash,messages:preflightMessages([...descriptions,...instructions])}
+  const contractsChanged=descriptionsHash!==previous.descriptionsHash
+  const instructionsChanged=instructionsHash!==previous.instructionsHash
+  if(!contractsChanged&&!instructionsChanged)return undefined
+  const notice=[
+    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current described contracts below; earlier descriptions are superseded.']:[]),
+    ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. Follow the current complete Read results below; earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
+  ].join(' ')
+  const calls=[...(contractsChanged?descriptions:[]),...(instructionsChanged?instructions:[])]
+  return {initial:false,descriptionsHash,instructionsHash,messages:[{role:'user',content:'<workspace_context_update>\n'+notice+'\n</workspace_context_update>'},...preflightMessages(calls,generation)]}
+}
+
+export function parsePreflightCheckpoint(raw:string):PreflightCheckpoint {
+  const saved=JSON.parse(raw) as PreflightCheckpoint
+  if(!saved||typeof saved.initial!=='boolean'||typeof saved.descriptionsHash!=='string'||typeof saved.instructionsHash!=='string'||!Array.isArray(saved.messages))
+    throw new Error('Invalid saved workspace context.')
+  return saved
 }
