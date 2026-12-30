@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Plus, Server } from 'lucide-react'
-import type { CustomProvider } from '../../../shared/customProviders'
+import { deepSeekBaseURL, type CustomProvider } from '../../../shared/customProviders'
 import { CustomProviderDialog } from './CustomProviderDialog'
 import { DeepSeekProviderDialog } from './DeepSeekProviderDialog'
 import { BsOpenai } from 'react-icons/bs'
@@ -73,7 +73,7 @@ export function ProvidersSettingsPanel({ ai }: SettingsPageProps) {
     {ai.error && <p role="alert" className={styles.status}>{ai.error}</p>}
     {ai.signingIn && <p role="status" className={styles.status}>Complete sign-in and consent in your browser.</p>}
   </ProviderCard>
-  const deepSeekCard = <ProviderCard key="deepseek" id="deepseek" name="DeepSeek" description={deepSeek?.baseURL??'https://api.deepseek.com'} icon={<SiDeepseek />} actions={<>
+  const deepSeekCard = <ProviderCard key="deepseek" id="deepseek" name="DeepSeek" description={(deepSeek?.baseURL??deepSeekBaseURL)+(deepSeek?' · '+deepSeek.models.length+' models':'')} icon={<SiDeepseek />} actions={<>
     <Badge tone={deepSeek?'success':'neutral'}>{deepSeek?'Connected':'Not connected'}</Badge>
     {deepSeek?<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>:<Button size="sm" variant="primary" disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>Connect</Button>}
   </>} />

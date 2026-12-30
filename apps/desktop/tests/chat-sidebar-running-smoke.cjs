@@ -18,8 +18,8 @@ const pending=[]
 global.fetch=async(input,init)=>{
   const url=String(input)
   assert.equal(new Headers(init.headers).get('authorization'),'Bearer '+key)
-  if(url==='https://api.deepseek.com/models')return new Response(JSON.stringify({object:'list',data:[{id:'deepseek-flash',name:'DeepSeek-V4.1-Flash',context_window:1048576,max_output_tokens:393216,input_modalities:['text','image'],output_modalities:['text'],effort:{supported_levels:['low','high','max'],default_level:'high'}}]}),{headers:{'content-type':'application/json'}})
-  assert.equal(url,'https://api.deepseek.com/chat/completions')
+  if(url==='https://api.deepseek.com/v1/models')return new Response(JSON.stringify({object:'list',data:[{id:'deepseek-flash',name:'DeepSeek-V4.1-Flash',context_window:1048576,max_output_tokens:393216,input_modalities:['text','image'],output_modalities:['text'],effort:{supported_levels:['low','high','max'],default_level:'high'}}]}),{headers:{'content-type':'application/json'}})
+  assert.equal(url,'https://api.deepseek.com/v1/chat/completions')
   const body=JSON.parse(init.body)
   return new Promise((resolve,reject)=>{
     init.signal?.addEventListener('abort',()=>reject(init.signal.reason),{once:true})

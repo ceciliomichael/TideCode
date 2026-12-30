@@ -1,4 +1,5 @@
 export const defaultCustomContextWindowTokens = 16_384
+export const deepSeekBaseURL = 'https://api.deepseek.com/v1'
 export type ProviderPreset = 'deepseek'
 
 export type ReasoningType = 'provider-default' | 'toggle' | 'effort' | 'budget' | 'always' | 'none'

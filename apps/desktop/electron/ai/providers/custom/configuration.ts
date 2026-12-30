@@ -4,6 +4,13 @@ import { deepSeekBaseURL } from '../deepseek/configuration.ts'
 
 export interface CustomProfile extends Omit<CustomProvider,'hasApiKey'> { apiKey: string }
 
+/** Normalize only the original first-party preset URL. Never redirect a
+ * custom provider or change a profile's identity, credentials or models. */
+export function migrateDeepSeekProfile(profile:CustomProfile):CustomProfile {
+  return profile.preset==='deepseek'&&profile.baseURL==='https://api.deepseek.com'
+    ? {...profile,baseURL:deepSeekBaseURL}:profile
+}
+
 const types = new Set(['provider-default','toggle','effort','budget','always','none'])
 const protectedRoots = new Set(['model','messages','input','prompt','stream','stream_options','tools','tool_choice','functions','function_call','response_format','n','user','api_key','headers','authorization','base_url','max_tokens','max_completion_tokens','max_output_tokens','temperature','top_p','stop','seed'])
 const invalidSegments = new Set(['__proto__','prototype','constructor'])

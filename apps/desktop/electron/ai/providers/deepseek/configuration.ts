@@ -2,7 +2,7 @@ import { defaultReasoningDraft, type CustomModel, type CustomReasoningDraft } fr
 
 import { gitTaskContextLimit } from '../../../../src/shared/ai.ts'
 
-export const deepSeekBaseURL = 'https://api.deepseek.com'
+export { deepSeekBaseURL } from '../../../../src/shared/customProviders.ts'
 const known: Record<string,{name:string;vision:boolean}> = {
   'deepseek-flash': {name:'DeepSeek-V4.1-Flash',vision:true},
   'deepseek-v4-pro': {name:'DeepSeek-V4-Pro',vision:false},

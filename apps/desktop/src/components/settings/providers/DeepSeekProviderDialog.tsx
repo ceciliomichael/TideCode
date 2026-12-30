@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CustomProviderInput } from '../../../shared/customProviders'
+import { deepSeekBaseURL, type CustomProviderInput } from '../../../shared/customProviders'
 import { Button } from '../../ui/components/button/Button'
 import { Dialog } from '../../ui/components/dialog/Dialog'
 import { Input } from '../../ui/components/input/Input'
@@ -16,7 +16,7 @@ export function DeepSeekProviderDialog({busy,error,onSave,onClose}:{
   async function save(){
     if(!canSave)return
     setAttempted(true)
-    if(await onSave({preset:'deepseek',name:'DeepSeek',baseURL:'https://api.deepseek.com',apiKey,discovery:'automatic',models:[]}))onClose()
+    if(await onSave({preset:'deepseek',name:'DeepSeek',baseURL:deepSeekBaseURL,apiKey,discovery:'automatic',models:[]}))onClose()
   }
   return <Dialog open busy={busy} onOpenChange={open=>{if(!open&&!busy)onClose()}} title="Connect DeepSeek" size="sm" actions={<>
     <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>

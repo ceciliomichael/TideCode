@@ -69,7 +69,7 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   const signal=new AbortController().signal, deepseek=provider==='deepseek', openai=provider==='chatgpt'
   const model=deepseek?{...parseDeepSeekModels([{id:'deepseek-flash',effort:{supported_levels:['low','high','max'],default_level:'high'}}])[0],enabled:true}:
     {id:openai?'gpt-6.1-sol':'fixture-model',name:'Fixture',enabled:true,contextWindowTokens:65536,reasoning:{type:'effort',parameter:'reasoning_effort',efforts:'none, high',defaultValue:'high'}}
-  const profile={id:'profile',name:'Fixture',baseURL:deepseek?'https://api.deepseek.com':'http://localhost:1234/v1',apiKey:'fixture',discovery:'automatic',models:[model],...(deepseek?{preset:'deepseek'}:{})}
+  const profile={id:'profile',name:'Fixture',baseURL:deepseek?'https://api.deepseek.com/v1':'http://localhost:1234/v1',apiKey:'fixture',discovery:'automatic',models:[model],...(deepseek?{preset:'deepseek'}:{})}
   const registry=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()})
   const captures=[]
   let round=0

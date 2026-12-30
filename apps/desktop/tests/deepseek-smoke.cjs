@@ -25,12 +25,12 @@ const response=(name,chunks)=>new Response(chunks.map(([delta,finish_reason,usag
 global.fetch=async(input,init)=>{
   const url=String(input),auth=new Headers(init?.headers).get('authorization')
   assert.equal(init.redirect,'error')
-  if(url==='https://api.deepseek.com/models'){
+  if(url==='https://api.deepseek.com/v1/models'){
     catalogReads++
     if(auth!=='Bearer '+key)return new Response('{}',{status:401})
     return new Response(JSON.stringify(catalog),{headers:{'content-type':'application/json'}})
   }
-  assert.equal(url,'https://api.deepseek.com/chat/completions','No external endpoint is used')
+  assert.equal(url,'https://api.deepseek.com/v1/chat/completions','No external endpoint is used')
   assert.equal(auth,'Bearer '+key)
   const body=JSON.parse(init.body);captures.push(body)
   assert.ok(body.max_tokens<=393216)
@@ -118,7 +118,7 @@ app.whenReady().then(async()=>{
   await fill('DeepSeek API key',key);await click('dialog[open] button','Connect')
   await until(()=>js(()=>!document.querySelector('dialog[open]')&&document.querySelector('[data-provider="deepseek"]')?.innerText.includes('Connected')),'DeepSeek connected')
   assert.deepEqual(await js(()=>[...document.querySelectorAll('[data-provider="deepseek"] button')].map(button=>button.textContent.trim())),['Disconnect'])
-  assert.equal(await js(()=>document.querySelector('[data-provider="deepseek"] p')?.textContent),'https://api.deepseek.com','Provider shows the fixed endpoint rather than a model count')
+  assert.equal(await js(()=>document.querySelector('[data-provider="deepseek"] p')?.textContent),'https://api.deepseek.com/v1 · 2 models','Provider shows the fixed endpoint and model count')
   assert.deepEqual(await js(()=>[...document.querySelectorAll('[data-provider]')].map(card=>card.dataset.provider)),['deepseek','openai','anthropic','google'],'Connected providers precede unconfigured providers')
   let snapshot=await state()
   const account=snapshot.customProviders.find(item=>item.preset==='deepseek')
@@ -188,7 +188,7 @@ app.whenReady().then(async()=>{
   const refused=await js((id)=>window.tidecodeAi.saveCustomProvider({id,preset:'deepseek',name:'DeepSeek',baseURL:'https://evil.invalid',apiKey:'',discovery:'automatic',models:[]}),account.id)
   assert.ok(!refused.ok)
   const readsBeforeEdit=catalogReads
-  const editRefused=await js(id=>window.tidecodeAi.saveCustomProvider({id,preset:'deepseek',name:'DeepSeek',baseURL:'https://api.deepseek.com',apiKey:'replacement-key',discovery:'automatic',models:[]}),account.id)
+  const editRefused=await js(id=>window.tidecodeAi.saveCustomProvider({id,preset:'deepseek',name:'DeepSeek',baseURL:'https://api.deepseek.com/v1',apiKey:'replacement-key',discovery:'automatic',models:[]}),account.id)
   assert.ok(!editRefused.ok,'Connected DeepSeek cannot be edited through IPC')
   assert.equal(catalogReads,readsBeforeEdit,'No request with replacement key')
   await label('Settings');await nav('Providers')
@@ -196,7 +196,7 @@ app.whenReady().then(async()=>{
   await click('dialog[open] button','Disconnect')
   await until(()=>js(()=>document.querySelector('[data-provider="deepseek"]')?.innerText.includes('Not connected')),'Disconnected')
   assert.ok(!(await state()).models.some(m=>m.profileId===account.id))
-  assert.equal(await js(()=>document.querySelector('[data-provider="deepseek"] p')?.textContent),'https://api.deepseek.com')
+  assert.equal(await js(()=>document.querySelector('[data-provider="deepseek"] p')?.textContent),'https://api.deepseek.com/v1')
   assert.deepEqual(await js(()=>[...document.querySelectorAll('[data-provider]')].map(card=>card.dataset.provider)),['openai','deepseek','anthropic','google'],'Disconnected provider returns to its unconfigured group')
   const chats=await js(()=>window.tidecodeChatHistory.list())
   assert.ok(chats.ok&&chats.value.some(thread=>thread.providerProfileId===account.id),'Disconnect retained real local chat history')

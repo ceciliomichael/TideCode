@@ -9,7 +9,7 @@ registerHooks({resolve(specifier,context,next){
     throw error
   }
 }})
-const base='https://api.deepseek.com'
+const base='https://api.deepseek.com/v1'
 const reasoningMetadata={supported_levels:['minimal','low','medium','high','xhigh','max','ultra'],default_level:'high'}
 const rows=[
   {id:'deepseek-flash',name:'DeepSeek-V4.1-Flash',context_window:1048576,max_output_tokens:393216,input_modalities:['text','image'],output_modalities:['text'],effort:reasoningMetadata},
@@ -31,9 +31,13 @@ const response=(chunks,model='deepseek-flash')=>new Response(chunks.map(([delta,
 const call=(id,code)=>({tool_calls:[{index:0,id,type:'function',function:{name:'exec',arguments:JSON.stringify({code})}}]})
 
 test('official catalog metadata, canonical effort mapping, fixed endpoint and protected key',async()=>{
-  const [{parseDeepSeekModels,deepSeekBody},{discoverCustomModels},{validateCustomInput,publicModel,publicProvider}]=await Promise.all([meta,custom,config])
+  const [{parseDeepSeekModels,deepSeekBody},{discoverCustomModels},{validateCustomInput,publicModel,publicProvider,migrateDeepSeekProfile}]=await Promise.all([meta,custom,config])
   const profile=await fixture()
   assert.deepEqual(profile.models.map(m=>m.id),['deepseek-flash','deepseek-v4-pro'])
+  const previous={...profile,baseURL:'https://api.deepseek.com'}
+  assert.deepEqual(migrateDeepSeekProfile(previous),profile)
+  const generic={...previous,preset:undefined};assert.equal(migrateDeepSeekProfile(generic),generic)
+  const untrusted={...profile,baseURL:'https://evil.example'};assert.equal(migrateDeepSeekProfile(untrusted),untrusted)
   assert.equal(profile.models[0].contextWindowTokens,1048576)
   assert.equal(profile.models[0].maxOutputTokens,393216)
   assert.equal(profile.models[0].supportsImage,true);assert.equal(profile.models[1].supportsImage,false)

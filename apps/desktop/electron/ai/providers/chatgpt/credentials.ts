@@ -1,5 +1,5 @@
 import type { AiModel } from '../../../../src/shared/ai'
-import type { CustomProfile } from '../custom/configuration'
+import { migrateDeepSeekProfile, type CustomProfile } from '../custom/configuration'
 import lockfile from 'proper-lockfile'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -38,6 +38,7 @@ export class CredentialStore {
       const decrypted = await safeStorage.decryptStringAsync(await readFile(this.file))
       const data = JSON.parse(decrypted.result) as AccountData
       if (data.version !== 1 || !data.hostId || !Array.isArray(data.profiles) || (data.customProviders !== undefined && !Array.isArray(data.customProviders))) throw new Error('Invalid credential store.')
+      if(data.customProviders)data.customProviders=data.customProviders.map(migrateDeepSeekProfile)
       return data
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Could not read protected AI credentials.')
