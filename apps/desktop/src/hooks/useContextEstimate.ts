@@ -44,8 +44,7 @@ export function useContextEstimate(conversationId: string | undefined, model: st
   if (!model) return {systemTokens:0,preflightTokens:0}
   if(legacyHistory&&preview?.key===previewKey&&preview.counts.conversationTokens!==undefined){
     const {systemTokens,preflightTokens,conversationTokens}=preview.counts
-    const lastInputTokens=latest?.live?.status==='completed'?latest.live.usage?.inputTokens:undefined
-    return {systemTokens,preflightTokens,conversationTokens,usedTokens:systemTokens+preflightTokens+conversationTokens,lastInputTokens}
+    return {systemTokens,preflightTokens,conversationTokens,usedTokens:systemTokens+preflightTokens+conversationTokens}
   }
   const prefix=measured?.canonicalSystemEstimate
     ? measured.preflightTokens!==undefined
@@ -59,8 +58,7 @@ export function useContextEstimate(conversationId: string | undefined, model: st
     // total estimate, but classify it against the current canonical prefix.
     const legacyCustom = model !== rawModel && !measured.characterEstimate
     const total=Math.max(fixed,legacyCustom?tokensForCharacters(measured.usedTokens):measured.usedTokens)
-    const lastInputTokens = latest?.live?.status==='completed' && scope?.sameProvider ? latest.live.usage?.inputTokens : undefined
-    return { ...measured, ...prefix, conversationTokens:total-fixed, usedTokens:total, ...(lastInputTokens!==undefined?{lastInputTokens}:{}) }
+    return { ...measured, ...prefix, conversationTokens:total-fixed, usedTokens:total }
   }
   return {usedTokens:fixed+estimatedHistory,conversationTokens:estimatedHistory,...prefix}
 }

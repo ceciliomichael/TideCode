@@ -17,7 +17,7 @@ const reason='Unfinished reasoning '+('R'.repeat(6000))+' '
 const answer='Completed answer '+('T'.repeat(2000))+' '
 const requests=[]
 let release,started
-const encode=chunks=>new TextEncoder().encode(chunks.map(([delta,finish_reason])=>'data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model,choices:[{index:0,delta,finish_reason}]})+'\n\n').join(''))
+const encode=chunks=>new TextEncoder().encode(chunks.map(([delta,finish_reason])=>'data: '+JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model,choices:[{index:0,delta,finish_reason}],...(finish_reason?{usage:{prompt_tokens:1000,completion_tokens:80,total_tokens:1080}}:{})})+'\n\n').join(''))
 const done=new TextEncoder().encode('data: [DONE]\n\n')
 const headers={'content-type':'text/event-stream'}
 global.fetch=async(input,init)=>{
@@ -83,6 +83,15 @@ app.whenReady().then(async()=>{
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Send message"]')),'first turn complete')
  const completed=await count()
  assert.ok(completed>first.usedTokens+900)
+ const firstSaved=await js(async()=>{const list=await window.tidecodeChatHistory.list();return window.tidecodeChatHistory.read(list.value[0].id)})
+ assert.equal(firstSaved.value.at(-1).live.usage.inputTokens,1000,'Provider usage remains recorded internally')
+ const rect=await js(()=>{const n=[...document.querySelectorAll('[data-context-indicator]')].find(el=>el.getClientRects().length),r=n.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})
+ if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+ await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',...rect,button:'none',buttons:0})
+ const tooltip=await until(()=>js(()=>{const el=[...document.querySelectorAll('[role=tooltip]')].find(el=>el.matches(':popover-open')&&el.querySelector('[data-context-breakdown]'));return el&&{rows:[...el.querySelector('[data-context-breakdown]').children].map(row=>row.firstElementChild.textContent),text:el.textContent}}),'Context estimate tooltip')
+ assert.deepEqual(tooltip.rows,['Chat history','System','Preflight'])
+ assert.doesNotMatch(tooltip.text,/Last API input/)
+ await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1,button:'none',buttons:0})
  const second=await begin('Stop unfinished response',2)
  await until(async()=>await count()>second.usedTokens+1300,'Live unfinished reasoning counted')
  await label('Stop response')

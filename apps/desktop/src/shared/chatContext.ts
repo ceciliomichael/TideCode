@@ -21,7 +21,6 @@ export interface ContextEstimate {
   systemTokens?: number
   preflightTokens?: number
   contextWindowTokens?: number
-  lastInputTokens?: number
 }
 
 export function quickConversationEstimate(messages: readonly AiTextMessage[]) {
