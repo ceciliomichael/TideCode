@@ -5,7 +5,7 @@ import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import type { ApprovalDecision } from './ChatApproval'
 import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../shared/ai'
-import { ChatToolResult, deletedFileDiff, type ToolResult } from './ChatToolResult'
+import { ChatToolResult, CompactionTokenChange, deletedFileDiff, type ToolResult } from './ChatToolResult'
 import { ChatUserMessage } from './ChatUserMessage'
 import { ChatDiffTabHost } from './ChatDiffTab'
 import { groupReasoningForDisplay, isVisibleActivityReceipt, projectVisibleActivity } from '../../shared/reasoningTimeline'
@@ -26,7 +26,7 @@ export interface MockActivity {
 }
 
 function Disclosure({ label, active = false, kind, rejected = false, children, collapsedChildren }: {
-  label: string; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery' | 'compaction'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode
+  label: ReactNode; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery' | 'compaction'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode
 }) {
   const [choice, setChoice] = useState<{ open: boolean; active: boolean }>()
   const open = choice?.active === active ? choice.open : active
@@ -160,7 +160,7 @@ function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,
       continue
     }
     activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':receipt.kind==='compaction'?'compaction':undefined}
-      label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.kind==='compaction'?receipt.label+' · '+receipt.beforeTokens.toLocaleString()+' → '+receipt.afterTokens.toLocaleString()+' tokens':receipt.label}>
+      label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.kind==='compaction'?<>{receipt.label+' · '}<CompactionTokenChange beforeTokens={receipt.beforeTokens} afterTokens={receipt.afterTokens} /></>:receipt.label}>
       {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt} threadId={threadId}/>}
       {receipt.limited&&<div className={styles.result}><p>Limited result</p></div>}
     </Disclosure>)

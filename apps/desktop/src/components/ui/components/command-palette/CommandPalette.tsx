@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog } from "../dialog/Dialog";
 import { Input } from "../input/Input";
 import { cx } from "../../utilities/classes";
+import { Arrow } from "../../utilities/Arrow";
 import { useControllableState } from "../../utilities/useControllableState";
 import { useMergedRef } from "../../utilities/useMergedRef";
 import { groupCommands, searchCommands } from "./internal/commandSearch";
@@ -196,39 +197,19 @@ export function CommandPalette({
             aria-hidden="true"
           >
             <span>
-              <kbd>
-                <svg
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M8 12V4m-3 3 3-3 3 3" />
-                </svg>
+              <kbd aria-label="Up">
+                <Arrow direction="up" />
               </kbd>
-              <kbd>
-                <svg
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M8 4v8m-3-3 3 3 3-3" />
-                </svg>
+              <kbd aria-label="Down">
+                <Arrow direction="down" />
               </kbd>{" "}
               Navigate
             </span>
             <span>
-              <kbd>Enter</kbd> Select
+              <kbd><span className={s.keyLabel}>Enter</span></kbd> Select
             </span>
             <span>
-              <kbd>Esc</kbd> Close
+              <kbd><span className={s.keyLabel}>Esc</span></kbd> Close
             </span>
           </footer>
         )}

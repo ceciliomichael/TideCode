@@ -1,5 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref, type MouseEvent, type ReactNode } from 'react'
-import { ArrowDown, Check, Copy, GitBranch, Undo2 } from 'lucide-react'
+import { Check, Copy, GitBranch, Undo2 } from 'lucide-react'
+import { Arrow } from '../ui/utilities/Arrow'
 import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
@@ -314,7 +315,7 @@ export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, lo
     activeReview?.demo ? <ChatApprovalDock ref={approvalDock} key={activeReview.demo.id} changes={reviewFiles} composerMenuOpen={composerMenuOpen} presentation={approvalState?.presentation} initialOpen={restoringReview}
       onDecision={decision => onDecision(activeReview.demo!.id, decision)} /> :
     visible && !following && !atLatest && messages.length > 0 && <Button size="sm" variant="secondary" className={styles.jump} onClick={jumpToLatest}>
-      <ArrowDown size={14} aria-hidden="true" /> Jump to latest
+      <Arrow direction="down" size={14} /> Jump to latest
     </Button>}
     </div>
   )

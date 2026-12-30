@@ -1,4 +1,4 @@
-const {app, BrowserWindow, dialog, ipcMain}=require('electron')
+const {app, BrowserWindow, dialog, ipcMain, nativeImage}=require('electron')
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
 const os=require('node:os')
@@ -70,6 +70,7 @@ app.whenReady().then(async()=>{
     setter.call(node,value);node.dispatchEvent(new Event('input',{bubbles:true}));return true
   },name,value),name)
   await label('Settings')
+  await until(()=>js(()=>[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Back to app')?.querySelector('svg[data-directional-arrow="left"]')?.getAttribute('viewBox')==='0 0 16 16'),'Back to app uses shared directional arrow')
   await until(()=>js(()=>{
     const item=[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Providers')&&el.getClientRects().length)
     if(!item)return false;item.click();return true
@@ -122,12 +123,71 @@ app.whenReady().then(async()=>{
   await until(()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')??'{}').contextCompaction?.thresholdTokens===8192),'settings persisted after reload')
   await label('Add project')
   await until(()=>js(()=>document.querySelector('[aria-label="Conversation"]')?.innerText.includes('Start a conversation in Alpha')),'project selected')
-  await fill('Message','Compaction UI fixture');await label('Send message')
+  // Measure actual command footer ink at browser zooms in both application themes.
+  await label('New chat')
+  await until(()=>js(()=>document.querySelectorAll('dialog[open] [data-command-footer] kbd').length===4),'palette footer')
+  const theme=await js(()=>document.documentElement.dataset.theme)
+  const keycapResults=[]
+  try {
+    for(const mode of ['light','dark']) for(const zoom of [1,1.25,1.5]){
+      await js(mode=>document.documentElement.dataset.theme=mode,mode)
+      win.webContents.setZoomFactor(zoom)
+      await wait(180)
+      // A hidden Electron window can delay the entry transform; measure its
+      // finished state, not an in-flight 0.985 scale.
+      await js(()=>{for(const animation of document.querySelector('dialog[open]').getAnimations({subtree:true}))if(Number.isFinite(animation.effect.getComputedTiming().endTime))animation.finish()})
+      const geometry=await js(()=>({
+        viewport:innerWidth,
+        keys:[...document.querySelectorAll('dialog[open] [data-command-footer] kbd')].map(key=>({
+          rect:key.getBoundingClientRect().toJSON(),
+          child:key.firstElementChild?.getBoundingClientRect().toJSON(),
+          direction:key.querySelector('svg')?.dataset.directionalArrow,
+          label:key.textContent.trim()
+        }))
+      }))
+      let img
+      try { img=await win.webContents.capturePage(undefined,{stayHidden:true,stayAwake:true}) }
+      catch(error) {
+        if(!String(error).includes('UnknownVizError'))throw error
+        if(!win.webContents.debugger.isAttached())win.webContents.debugger.attach('1.3')
+        const {data}=await win.webContents.debugger.sendCommand('Page.captureScreenshot',{format:'png',fromSurface:true})
+        img=nativeImage.createFromBuffer(Buffer.from(data,'base64'))
+      }
+      const {width,height}=img.getSize(), pixels=img.toBitmap(),scale=width/geometry.viewport
+      assert.equal(geometry.keys.length,4)
+      assert.deepEqual(geometry.keys.slice(0,2).map(key=>key.direction),['up','down'])
+      for(const {rect,child,direction,label} of geometry.keys) {
+        assert.ok(Math.abs(rect.height-geometry.keys[0].rect.height)<0.1&&Math.abs(rect.top-geometry.keys[0].rect.top)<0.1,'Equal keycap height and alignment: '+JSON.stringify({mode,zoom,geometry}))
+        assert.ok(Math.abs(child.x+child.width/2-(rect.x+rect.width/2))<0.2&&Math.abs(child.y+child.height/2-(rect.y+rect.height/2))<0.2,'Key content has the same geometric center')
+        if(direction)assert.ok(Math.abs(child.width-rect.height*2/3)<0.1&&Math.abs(child.height-rect.height*2/3)<0.1&&Math.abs(rect.width-rect.height)<0.1,'Uniform arrow size')
+        const x0=Math.max(0,Math.ceil((rect.x+2)*scale)),x1=Math.min(width,Math.floor((rect.right-2)*scale))
+        const y0=Math.max(0,Math.ceil((rect.y+2)*scale)),y1=Math.min(height,Math.floor((rect.bottom-2)*scale))
+        const palette=new Map()
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const p=4*(y*width+x),color=pixels[p]|pixels[p+1]<<8|pixels[p+2]<<16;palette.set(color,(palette.get(color)||0)+1)}
+        const bg=[...palette].sort((a,b)=>b[1]-a[1])[0][0]
+        let top=y1,bottom=-1,left=x1,right=-1
+        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const p=4*(y*width+x);if(Math.abs(pixels[p]-(bg&255))+Math.abs(pixels[p+1]-((bg>>8)&255))+Math.abs(pixels[p+2]-((bg>>16)&255))>85){top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);right=Math.max(right,x)}}
+        assert.ok(bottom>=top&&right>=left,'Key has visible painted ink')
+        const dx=(left+right+1)/(2*scale)-(rect.x+rect.width/2),dy=(top+bottom+1)/(2*scale)-(rect.y+rect.height/2)
+        keycapResults.push({mode,zoom,key:direction??label,dx:Number(dx.toFixed(2)),dy:Number(dy.toFixed(2))})
+        assert.ok(Math.abs(dx)<=1.5&&Math.abs(dy)<=1.5,'Painted key center: '+JSON.stringify(keycapResults.at(-1)))
+      }
+    }
+  } finally {
+    win.webContents.setZoomFactor(1)
+    await js(theme=>{if(theme==null)delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme},theme)
+  }
+  console.log('Command keycap ink alignment:',JSON.stringify(keycapResults))
+  await win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
+  await until(()=>js(()=>!document.querySelector('dialog[open]')),'Escape closes palette')
+  await fill('Message','Compaction UI fixture')
+  assert.equal(await js(()=>document.querySelector('button[aria-label="Send message"] svg[data-directional-arrow="up"]')?.getAttribute('viewBox')),'0 0 16 16','Send uses shared arrow')
+  await label('Send message')
   await until(()=>starts.length===1,'first start captured')
   assert.deepEqual(starts[0].contextCompaction,original)
   const send=(request,type,fields={},at=Date.now())=>win.webContents.send('tidecode:ai:run-event',{id:request.id,type,at,...fields})
   const request=starts[0], started=Date.now()
-  const estimate=usedTokens=>({usedTokens,conversationTokens:usedTokens-1200,systemTokens:1200,contextWindowTokens:16384,characterEstimate:true,canonicalSystemEstimate:true})
+  const estimate=usedTokens=>({usedTokens,conversationTokens:usedTokens-1200,systemTokens:400,preflightTokens:800,contextWindowTokens:16384,characterEstimate:true,canonicalSystemEstimate:true,...(usedTokens===3500?{compacted:true}:{})})
   const context=async(tokens)=>until(()=>js(tokens=>[...document.querySelectorAll('[data-context-indicator]')].some(el=>el.getClientRects().length&&Number(el.dataset.contextUsed)===tokens),tokens),'context ring '+tokens)
   send(request,'context',{estimate:estimate(12000)});await context(12000)
   send(request,'reasoning',{delta:'First thinking segment.'},started+10)
@@ -147,6 +207,13 @@ app.whenReady().then(async()=>{
   await until(()=>js(()=>!document.querySelector('[data-compacting-context]')&&!!document.querySelector('[data-activity-kind="compaction"]')),'summary receipt replaces loading status')
   await click('[data-activity-kind="compaction"] button')
   await until(()=>js(()=>document.querySelector('[aria-label="Compaction summary"]')?.innerText.includes('Older workspace facts preserved.')),'expand summary')
+  const compactArrows=await js(()=>[...document.querySelectorAll('[data-activity-kind="compaction"] [data-directional-arrow="right"]')].map(arrow=>{
+    const rect=arrow.getBoundingClientRect(),parent=arrow.parentElement.getBoundingClientRect()
+    return {viewBox:arrow.getAttribute('viewBox'),path:arrow.querySelector('path')?.getAttribute('d'),dy:rect.y+rect.height/2-(parent.y+parent.height/2),text:arrow.parentElement.textContent}
+  }))
+  assert.equal(compactArrows.length,2,'Collapsed label and expanded summary both use shared right arrow')
+  assert.ok(compactArrows.every(arrow=>arrow.viewBox==='0 0 16 16'&&arrow.path==='M4 8h8m-3-3 3 3-3 3'&&Math.abs(arrow.dy)<0.2&&arrow.text.includes('12,000')&&arrow.text.includes('3,500')),'Aligned compaction arrows retain token labels: '+JSON.stringify(compactArrows))
+
   send(request,'reasoning',{delta:'Second thinking segment.'},started+1100)
   await until(()=>js(()=>[...document.querySelectorAll('[data-worked-steps] > [data-activity-kind]')].map(el=>el.dataset.activityKind).join(',')==='reasoning,compaction,reasoning'),'exact chronological activity boundaries')
   send(request,'text',{delta:'Compaction fixture complete.'},started+1200)

@@ -170,7 +170,7 @@
   box-shadow: none;
 }
 .jump.jump:is(:hover, :focus-visible) { box-shadow: none; }
-.jump.jump svg { width: 12px; height: 12px; }
+.jump.jump svg { width: 14px; height: 14px; }
 .assistantMessage :is(h1, h2, h3) { font-size: 17px; line-height: 1.35; }
 .assistantMessage [role="note"] { font-size: var(--chat-message-font-size); }
 

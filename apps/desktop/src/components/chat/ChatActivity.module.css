@@ -184,3 +184,8 @@
 .commandApproval p:first-child { display:flex; gap:6px; align-items:center; font-weight:600; }
 .commandApproval p:last-child { color:var(--ss-muted); }
 .commandApproval pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; padding:6px; margin:0; background:var(--ss-bg); border-radius:4px; user-select:text; }
+
+/* Token count is a text label, with the shared arrow aligned to its line. */
+.tokenChange { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; vertical-align: baseline; }
+.tokenChange > svg { flex: none; }
+.tokenChangeText { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

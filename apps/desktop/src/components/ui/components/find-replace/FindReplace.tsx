@@ -8,6 +8,7 @@ import { Tooltip } from "../tooltip/Tooltip";
 import { ButtonGroup } from "../button-group/ButtonGroup";
 import { Separator } from "../separator/Separator";
 import { CloseIcon } from "../../utilities/CloseIcon";
+import { Arrow } from "../../utilities/Arrow";
 import { cx } from "../../utilities/classes";
 import { useControllableState } from "../../utilities/useControllableState";
 import type {
@@ -67,11 +68,11 @@ function Glyph({ name }: { name: FindReplaceIcon }) {
   if (name === "preserveCase") return <VscPreserveCase />;
   if (name === "replace") return <VscReplace />;
   if (name === "replaceAll") return <VscReplaceAll />;
+  if (name === "previous") return <Arrow direction="up" />;
+  if (name === "next") return <Arrow direction="down" />;
   const paths = {
     expand: "m6 4 4 4-4 4",
     collapse: "m4 6 4 4 4-4",
-    previous: "M8 13V3m-4 4 4-4 4 4",
-    next: "M8 3v10m-4-4 4 4 4-4",
   };
   return (
     <svg

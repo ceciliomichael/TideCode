@@ -2,6 +2,7 @@ import { StreamingMarkdown as Markdown } from '../../shared/StreamingMarkdown'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/components/button/Button'
+import { Arrow } from '../ui/utilities/Arrow'
 import type { TerminalLiveStatus, TerminalToolResult } from '../../shared/ai'
 import { DiffViewer } from '../ui/components/diff-viewer/DiffViewer'
 import type { PreviewFileDiff } from './FileDiffPreview'
@@ -30,6 +31,13 @@ export type ToolResult =
   | ({ kind: 'delete'; summary: string; path: string } &
     ({ folder: true; entries: DeletedFile[] } | { folder?: false; file: DeletedFile }))
 
+export function CompactionTokenChange({ beforeTokens, afterTokens }: { beforeTokens: number; afterTokens: number }) {
+  return <span className={styles.tokenChange}>
+    {beforeTokens.toLocaleString()}<span className={styles.tokenChangeText}>{' → '}</span>
+    <Arrow direction="right" size={14} />{afterTokens.toLocaleString()} tokens
+  </span>
+}
+
 export function ChatToolResult({ result, rejected = false, completed = false, onOpenDeletedFile, threadId }: {
   result: ToolResult
   threadId?:string
@@ -48,7 +56,7 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
   }
   if (result.kind === 'compaction') return <div className={styles.result} aria-label="Compaction summary">
     <p>Summary model: {result.model}</p>
-    <p>{result.beforeTokens.toLocaleString()} → {result.afterTokens.toLocaleString()} tokens</p>
+    <p><CompactionTokenChange beforeTokens={result.beforeTokens} afterTokens={result.afterTokens} /></p>
     <Markdown content={result.summary} variant="compact" size="md" className={compactMarkdown.prose} lineNumbers={false} />
   </div>
   if (result.kind === 'mcp') return <div className={styles.result}>

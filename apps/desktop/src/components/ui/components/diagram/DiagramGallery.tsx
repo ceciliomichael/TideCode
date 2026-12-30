@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { IconButton } from "../button/Button";
+import { Arrow } from "../../utilities/Arrow";
 import { Tooltip } from "../tooltip/Tooltip";
 import styles from "./DiagramGallery.module.css";
 import type { DiagramImageFilename } from "./DiagramSaveDialog";
@@ -169,17 +170,7 @@ export function DiagramGalleryNavigation({
           disabled={!previous}
           onClick={() => select(-1)}
         >
-          <svg
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="var(--ss-stroke-width, 1.5px)"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m10.5 3-5 5 5 5" />
-          </svg>
+          <Arrow direction="left" />
         </IconButton>
       </Tooltip>
       <output
@@ -200,17 +191,7 @@ export function DiagramGalleryNavigation({
           disabled={!next}
           onClick={() => select(1)}
         >
-          <svg
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="var(--ss-stroke-width, 1.5px)"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m5.5 3 5 5-5 5" />
-          </svg>
+          <Arrow direction="right" />
         </IconButton>
       </Tooltip>
     </nav>

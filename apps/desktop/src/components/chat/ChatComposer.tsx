@@ -1,5 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react'
-import { ArrowUp, ChevronDown, Ellipsis, Paperclip, Square } from 'lucide-react'
+import { ChevronDown, Ellipsis, Paperclip, Square } from 'lucide-react'
+import { Arrow } from '../ui/utilities/Arrow'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { FileMentionInput } from './FileMentionInput'
 import { blankComposer, messageWithFilePaths, type ComposerDraft } from '../../shared/composerMentions'
@@ -338,7 +339,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
               onClick={stopPrimary ? onStop : undefined}
               disabled={!stopPrimary && !canSend}
             >
-              {stopPrimary ? <Square size={14} strokeWidth={2.5} fill="currentColor" /> : <ArrowUp size={16} strokeWidth={2} />}
+              {stopPrimary ? <Square size={14} strokeWidth={2.5} fill="currentColor" /> : <Arrow direction="up" size={16} />}
             </IconButton>
           </Tooltip>
         </div>
