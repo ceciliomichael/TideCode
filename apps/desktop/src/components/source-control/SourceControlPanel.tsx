@@ -427,7 +427,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
                   {!!repo?.behind && <span className={styles.syncCount} aria-label={`${repo.behind} incoming commits`}><ArrowDownToLine size={12} />{repo.behind}</span>}
                   {!!repo?.ahead && <span className={styles.syncCount} aria-label={`${repo.ahead} outgoing commits`}><ArrowUpToLine size={12} />{repo.ahead}</span>}
                 </>}
-              </Button> : <><div className={styles.split} data-generating={generating}>
+              </Button> : <div className={styles.split} data-generating={generating}>
                 <Button size="sm" variant={generating ? "destructive" : "primary"} disabled={generating ? committing : (busy || !canCommit || (!message.trim() && !canGenerate))} onClick={() => generating ? stopGeneration() : void commit()}>{generating ? 'Stop' : 'Commit'}</Button>
                 {!generating && <DropdownMenu label="Commit actions" align="end" iconOnly className={styles.commitMenu} disabled={busy || !canCommit || (!message.trim() && !canGenerate)}
                   triggerProps={{ size: 'sm', variant: 'primary' }}
@@ -436,8 +436,8 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
                     { id: 'commit', label: 'Commit', onSelect: () => commit() },
                     ...(repo?.canPush ? [{ id: 'push', label: 'Commit and push', onSelect: () => commit('push') }] : []),
                   ]} />}
-              </div>
-              <Button size="sm" variant="primary" disabled={busy || !canCommit} onClick={() => { setNotice(''); setAdvancedOpen(true) }}>Advanced</Button></>}
+              </div>}
+              <Button size="sm" variant="primary" disabled={busy || !canCommit} onClick={() => { setNotice(''); setAdvancedOpen(true) }}>Advanced</Button>
             </div>
           </div>
           {repo && <div ref={changesList} onScroll={event => { if (viewState) viewState.changesTop = event.currentTarget.scrollTop; syncStickySection(event.currentTarget) }} className={styles.files} data-workspace-edge-fade data-clean={clean}>

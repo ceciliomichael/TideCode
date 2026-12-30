@@ -52,6 +52,9 @@ app.whenReady().then(async()=>{
  assert.match(count,/Sync Changes.*1/)
  const height=await js(()=>getComputedStyle(document.querySelector('button[aria-label="Sync Changes"]')).height)
  assert.equal(height,'28px','Compact button CSS height')
+ const advanced=()=>js(()=>{const b=[...document.querySelectorAll('section[aria-label="Source Control"] button')].find(el=>el.getClientRects().length&&el.textContent.trim()==='Advanced');return b&&{disabled:b.disabled,height:getComputedStyle(b).height}})
+ assert.deepEqual(await advanced(),{disabled:true,height:'28px'},'Advanced stays visible and disabled without staged changes')
+
  assert.equal(await js(()=>!!document.querySelector('button[aria-label="Commit actions"]')),false)
  await label('Sync Changes');await expectDialog('Sync successful');assert.equal(tip(project),remoteTip());await click('dialog[open] button','Done')
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Commit actions"]')),'Normal commit split restored')
@@ -63,7 +66,7 @@ app.whenReady().then(async()=>{
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Commit actions"]')&&!document.querySelector('button[aria-label="Sync Changes"]')),'Dirty tree keeps commit action')
  git(project,'restore','base.txt');await refresh();await awaitSync()
  const before=remoteTip();holdFetch=true;await label('Sync Changes')
- await until(()=>!!releaseFetch,'real fetch held');await label('Stop synchronization');await until(()=>js(()=>!!document.querySelector('button[aria-label="Stopping synchronization"]')),'Stop visible')
+ await until(()=>!!releaseFetch,'real fetch held');assert.deepEqual(await advanced(),{disabled:true,height:'28px'},'Advanced stays visible while syncing');await label('Stop synchronization');await until(()=>js(()=>!!document.querySelector('button[aria-label="Stopping synchronization"]')),'Stop visible')
  holdFetch=false;releaseFetch();await expectDialog('Sync stopped');assert.equal(remoteTip(),before,'Stop prevents push');await click('dialog[open] button','Done')
  // Now diverge. Both directions appear; backend must refuse rather than merge.
  commit(other,'remote-side.txt','remote-new');git(other,'push','-q');git(project,'fetch','-q');await refresh();await awaitSync()
@@ -83,7 +86,7 @@ app.whenReady().then(async()=>{
  await click('[aria-label="Project files"] button','base.txt')
  await until(()=>js(()=>document.querySelector('main .monaco-editor .view-lines')?.textContent.includes('base')),'Existing file open in Editor')
  commit(other,'base.txt','SYNC_EDITOR_REFRESH_MARKER');git(other,'push','-q');git(project,'fetch','-q')
- await label('Source Control');await refresh();await awaitSync();await label('Sync Changes');await expectDialog('Sync successful');assert.equal(fs.readFileSync(path.join(project,'base.txt'),'utf8'),'SYNC_EDITOR_REFRESH_MARKER');await click('dialog[open] button','Done')
+ await label('Source Control');await refresh();await awaitSync();assert.deepEqual(await advanced(),{disabled:true,height:'28px'},'Editor retains Advanced next to Sync');await label('Sync Changes');await expectDialog('Sync successful');assert.equal(fs.readFileSync(path.join(project,'base.txt'),'utf8'),'SYNC_EDITOR_REFRESH_MARKER');await click('dialog[open] button','Done')
  const monacoAsset=fs.readdirSync(path.join(__dirname,'../dist/assets')).find(name=>/^vs-.*\.js$/.test(name));assert.ok(monacoAsset)
  await until(()=>js(async asset=>{const monaco=await import(new URL('./assets/'+asset,location.href).href);return monaco.editor.getModels().some(model=>model.getValue()==='SYNC_EDITOR_REFRESH_MARKER')},monacoAsset),'Fast-forward refreshes exact existing Monaco model bytes')
  console.log('PASS: native Chat and Editor View Sync Changes, compact button and counters, ahead push, behind fast-forward, commit split while dirty, cooperative Stop before push, divergence notice, no-upstream behavior, and refreshed existing file model.')
