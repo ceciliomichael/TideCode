@@ -194,3 +194,125 @@ test('Full access runs with an external cwd and unbound Chat can supply an absol
    assert.ok(text(result).includes(root),text(result))
  }
 })
+
+
+async function waitFor(manager,scope,result,expected){
+  let combined=text(result)
+  for(let attempt=0;attempt<25;attempt++){
+    if(expected.test(combined+'\n'+(result.screen??'')))return {result,combined}
+    if(!['starting','running'].includes(result.status)&&!result.hasMore)break
+    result=await manager.monitor(scope,result.id,result.nextCursor,300,signal)
+    combined+=text(result)
+  }
+  assert.fail('Expected '+expected+' in '+JSON.stringify({state:result.status,combined,screen:result.screen}))
+}
+
+test('interactive ConPTY handles Y/N, Enter and Unicode text through QuickJS',windows,async t=>{
+  const root=await fixture(t)
+  const {AiTerminalProcesses}=await import('../electron/ai/terminal/processes.ts')
+  const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
+  const {executeCodeMode}=await import('../electron/ai/codeMode/executor.ts')
+  const manager=new AiTerminalProcesses();t.after(()=>manager.close())
+  const scope={owner:{},threadId:'interactive',projectId:'p',profileId:'p',runId:'turn'}
+  const receipts=[];const policy={mode:'Full access',recycle:async()=>assert.fail(),apply:async()=>assert.fail(),ask:async()=>assert.fail()}
+  const {dispatch}=createWorkspaceRegistry(async()=>root,async receipt=>{receipts.push(receipt)},policy,8192,undefined,{manager,scope})
+  await writeFile(path.join(root,'prompts.cjs'),`const readline=require('node:readline/promises');(async()=>{const rl=readline.createInterface({input:process.stdin,output:process.stdout});console.log('TTY:'+process.stdin.isTTY);const answer=await rl.question('Continue? (y/n) ');console.log('Answer:'+answer);await rl.question('Press Enter to continue ');const unicode=await rl.question('Your Unicode text: ');console.log('Unicode:'+unicode);rl.close()})()`)
+  const call=(name,args)=>executeCodeMode('return await tools.'+name+'('+JSON.stringify(args)+')',dispatch,signal)
+  let r=await call('terminal',{command:'node prompts.cjs',waitMs:50})
+  let p=await waitFor(manager,scope,r,/Continue\? \(y\/n\)/);r=p.result
+  assert.match(p.combined+'\n'+r.screen,/TTY:true/)
+  r=await call('terminal_input',{id:r.id,text:'y',key:'Enter',cursor:r.nextCursor,waitMs:300})
+  p=await waitFor(manager,scope,r,/Press Enter to continue/);r=p.result
+  assert.match(p.combined+'\n'+r.screen,/Answer:y/)
+  r=await call('terminal_input',{id:r.id,key:'Enter',cursor:r.nextCursor})
+  p=await waitFor(manager,scope,r,/Your Unicode text:/);r=p.result
+  r=await call('terminal_input',{id:r.id,text:'h\u00e9llo \u4e16\u754c',key:'Enter',cursor:r.nextCursor})
+  p=await waitFor(manager,scope,r,/Unicode:h\u00e9llo \u4e16\u754c/);r=p.result
+  for(let i=0;i<20&&r.status==='running';i++)r=await manager.monitor(scope,r.id,r.nextCursor,250,signal)
+  assert.equal(r.status,'exited');assert.equal(r.exitCode,0)
+  assert.equal(receipts.filter(r=>r.kind==='terminal'&&r.label==='Sent terminal input').length,3)
+  assert.ok(receipts.filter(r=>r.label==='Sent terminal input').every(r=>!r.command))
+})
+
+test('real alternate terminal screen follows arrow menu redraw and Ctrl+C interrupts',windows,async t=>{
+  const root=await fixture(t)
+  const {AiTerminalProcesses}=await import('../electron/ai/terminal/processes.ts')
+  const manager=new AiTerminalProcesses();t.after(()=>manager.close())
+  const scope={owner:{},threadId:'menu',projectId:'p',profileId:'p',runId:'turn'}
+  const script="process.stdin.setRawMode(true);process.stdin.resume();process.stdout.write('\\x1b[?1049h\\x1b[2J\\x1b[HMenu: first');process.stdin.on('data',b=>{if(b.toString().includes('\\x1b[B'))process.stdout.write('\\x1b[H\\x1b[KMenu: second');if(b.includes(3)){process.stdout.write('\\x1b[?1049lInterrupted\\r\\n');process.exit(0)}})"
+  await writeFile(path.join(root,'menu.cjs'),script)
+  let r=await manager.start(scope,'node menu.cjs',root,50,signal)
+  r=(await waitFor(manager,scope,r,/Menu: first/)).result
+  assert.match(r.screen,/Menu: first/)
+  r=await manager.input(scope,r.id,undefined,'ArrowDown',r.nextCursor,500,signal)
+  r=(await waitFor(manager,scope,r,/Menu: second/)).result
+  assert.match(r.screen,/Menu: second/);assert.doesNotMatch(r.screen,/Menu: first/)
+  r=await manager.input(scope,r.id,undefined,'Ctrl+C',r.nextCursor,500,signal)
+  r=(await waitFor(manager,scope,r,/Interrupted/)).result
+  for(let i=0;i<20&&r.status==='running';i++)r=await manager.monitor(scope,r.id,r.nextCursor,250,signal)
+  assert.equal(r.status,'exited')
+})
+
+test('interactive input enforces scope, cancellation, cursor, named key and approval parity',windows,async t=>{
+  const root=await fixture(t)
+  const {AiTerminalProcesses}=await import('../electron/ai/terminal/processes.ts')
+  const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
+  const {executeCodeMode}=await import('../electron/ai/codeMode/executor.ts')
+  const {DeferredOperation}=await import('../electron/ai/codeMode/approval.ts')
+  const manager=new AiTerminalProcesses();t.after(()=>manager.close())
+  const scope={owner:{},threadId:'thread',projectId:'p',profileId:'p',runId:'turn'}
+  await writeFile(path.join(root,'lines.cjs'),"const rl=require('node:readline').createInterface({input:process.stdin,output:process.stdout});console.log('Ready');rl.on('line',line=>console.log('Received:'+line))")
+  let r=await manager.start(scope,'node lines.cjs',root,50,signal)
+  r=(await waitFor(manager,scope,r,/Ready/)).result
+  for(const other of [{owner:{}},{threadId:'other'},{projectId:'other'},{profileId:'other'}])await assert.rejects(manager.input({...scope,...other},r.id,'x','Enter',r.nextCursor,0,signal),/unavailable/)
+  await assert.rejects(manager.input(scope,r.id,'x','Enter','bad cursor',0,signal),/cursor/)
+  const abort=new AbortController();abort.abort()
+  await assert.rejects(manager.input(scope,r.id,'x','Enter',r.nextCursor,0,abort.signal),{name:'AbortError'})
+  for(const args of [[undefined,undefined],['\x1b',undefined],['line\n',undefined],['a'.repeat(4097),undefined],['x','Unknown']])await assert.rejects(manager.input(scope,r.id,...args,r.nextCursor,0,signal))
+  for(const [mode,approval,review] of [['Manual',false,true],['Approve for me',true,true],['Approve for me',false,false],['Full access',true,false]]){
+    let asks=0,allow=false
+    const policy={mode,recycle:async()=>assert.fail(),apply:async()=>assert.fail(),ask:async preview=>{
+      asks++;assert.equal(preview.summary,'Send terminal input');assert.match(preview.command,/Press Enter/);return allow
+    }}
+    const {dispatch}=createWorkspaceRegistry(async()=>root,undefined,policy,8192,undefined,{manager,scope})
+    const value=mode.replace(/ /g,'-')+'-'+approval
+    const code='return await tools.terminal_input('+JSON.stringify({id:r.id,text:value,key:'Enter',cursor:r.nextCursor,waitMs:100})+','+JSON.stringify({requireApproval:approval})+')'
+    if(review){const denied=await executeCodeMode(code,dispatch,signal);assert.ok(denied instanceof DeferredOperation);assert.equal((await denied.complete(signal)).result.status,'denied')}
+    allow=true
+    const result=await executeCodeMode(code,dispatch,signal)
+    assert.equal(result instanceof DeferredOperation,review)
+    r=review?(await result.complete(signal)).result:result
+    assert.equal(asks,review?2:0)
+    const seen=await waitFor(manager,scope,r,new RegExp('Received:'+value));r=seen.result
+    assert.equal((seen.combined.match(new RegExp('Received:'+value,'g'))||[]).length,1)
+  }
+  const stopped=await manager.terminate(scope,r.id,r.nextCursor)
+  assert.equal(stopped.status,'stopped')
+  await assert.rejects(manager.input(scope,r.id,'again','Enter',undefined,0,signal),/not accepting/)
+})
+
+test('stop under heavy native output and input cancellation stay bounded',windows,async t=>{
+  const root=await fixture(t)
+  const {AiTerminalProcesses}=await import('../electron/ai/terminal/processes.ts')
+  const manager=new AiTerminalProcesses();t.after(()=>manager.close())
+  const scope={owner:{},threadId:'flood',projectId:'p',profileId:'p',runId:'turn'}
+  await writeFile(path.join(root,'flood.cjs'),"console.log('Ready');setInterval(()=>process.stdout.write('x'.repeat(30000)),5)")
+  let r=await manager.start(scope,'node flood.cjs',root,100,signal)
+  r=(await waitFor(manager,scope,r,/Ready/)).result
+  const start=Date.now()
+  assert.equal((await manager.terminate(scope,r.id,r.nextCursor)).status,'stopped')
+  assert.ok(Date.now()-start<4500,'Heavy output cannot block process termination')
+  await writeFile(path.join(root,'silent.cjs'),"process.stdin.setRawMode(true);process.stdin.resume();console.log('Ready');process.stdin.on('data',()=>{});setInterval(()=>{},1000)")
+  r=await manager.start(scope,'node silent.cjs',root,100,signal)
+  r=(await waitFor(manager,scope,r,/Ready/)).result
+  const abort=new AbortController()
+  const pending=manager.input(scope,r.id,'x',undefined,r.nextCursor,5000,abort.signal)
+  setTimeout(()=>abort.abort(),100)
+  await assert.rejects(pending,{name:'AbortError'})
+  assert.equal(manager.statusOwned(scope.owner,scope.threadId,r.id).status,'running')
+  const queued=manager.input(scope,r.id,'y',undefined,r.nextCursor,5000,signal)
+  await new Promise(resolve=>setTimeout(resolve,50))
+  const stopped=await manager.terminate(scope,r.id,r.nextCursor)
+  assert.equal(stopped.status,'stopped')
+  assert.equal((await queued).status,'stopped')
+})

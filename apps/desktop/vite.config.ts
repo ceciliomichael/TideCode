@@ -16,7 +16,7 @@ export default defineConfig({
             // Use one explicit CommonJS output for both watch and production.
             lib: { entry: 'electron/main.ts' },
             rolldownOptions: {
-              external: ['node-pty', '@vscode/ripgrep', 'quickjs-emscripten'],
+              external: ['node-pty', '@vscode/ripgrep', 'quickjs-emscripten', '@xterm/headless'],
               output: [{ format: 'cjs', entryFileNames: 'main.cjs', chunkFileNames: '[name]-[hash].cjs' }],
             },
           },

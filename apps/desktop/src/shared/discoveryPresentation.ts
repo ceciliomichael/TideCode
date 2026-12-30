@@ -80,6 +80,7 @@ const purposes: Record<string,string> = {
   delete:'Recycle files or folders.',
   terminal:'Run a shell command.',
   monitor:'Read running command output.',
+  terminal_input:'Type text or press a terminal key.',
   terminate:'Stop a running command.',
 }
 export function discoverySummary(name:string, description:string, category?:string) {

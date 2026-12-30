@@ -142,10 +142,10 @@ function ChatApproval({ changes, onDecision, real }: {
         <p>This server may access external systems. Its actions are outside workspace Revert.</p>
       </li>
       if(kind==='command')return <li key={kind+path} className={styles.commandApproval}>
-        <p><Terminal size={14} /> Run terminal command</p>
+        <p><Terminal size={14} /> {summary??'Run terminal command'}</p>
         <p>Working directory: <code>{path}</code></p>
         <pre>{command}</pre>
-        <p>This command runs with your user permissions, outside workspace isolation and Revert.</p>
+        <p>The terminal runs with your user permissions, outside workspace isolation and Revert.</p>
       </li>
       const status = changeStatuses[kind]
       const filename = path.replace(/[\\/]$/, '').split(/[\\/]/).at(-1) ?? path

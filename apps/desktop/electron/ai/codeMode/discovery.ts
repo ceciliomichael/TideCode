@@ -34,6 +34,11 @@ const intents: Record<string, Intent> = {
     phrases: ['monitor terminal','check command output','get command output','read terminal output','monitor process','poll process','check process status','watch command','read command output'],
     subjects: ['terminal','shell','command','process','output','status'],
   },
+  terminal_input: {
+    actions: ['input','type','send','press','answer','enter','respond','interrupt'],
+    phrases: ['send terminal input','type in terminal','press enter','answer terminal prompt','interactive terminal input','send key','press key','ctrl c','interrupt command','respond to prompt','type text'],
+    subjects: ['terminal','shell','process','prompt','command','key','keyboard','input'],
+  },
   terminate: {
     actions: ['stop','terminate','kill','cancel'],
     phrases: ['stop command','kill process','terminate process','stop terminal','cancel command','stop server','stop process'],
@@ -114,7 +119,7 @@ const intentIndex = Object.entries(intents).map(([name,intent]) => ({
   name,
   actions: new Set(intent.actions.flatMap(terms)),
   phrases: intent.phrases.map(phrase => terms(phrase).filter(word=>!ignored.has(word))).filter(phrase=>phrase.length>=2),
-  subjects: new Set([...intent.subjects,...(['terminal','monitor','terminate'].includes(name)?[]:['filesystem'])].flatMap(terms)),
+  subjects: new Set([...intent.subjects,...(['terminal','monitor','terminal_input','terminate'].includes(name)?[]:['filesystem'])].flatMap(terms)),
 }))
 
 // External catalogs have no fixed vocabulary. Match service and callable

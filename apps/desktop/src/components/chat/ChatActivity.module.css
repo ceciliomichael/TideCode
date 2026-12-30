@@ -43,6 +43,9 @@
   margin: 0; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
   border-radius: 8px; background: var(--ss-panel-2);
 }
+.terminalResult { gap: var(--activity-gap); }
+.terminalStatusRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.terminalStatusRow > button { flex: none; }
 .diff { border: 1px solid var(--ss-line); border-radius: var(--ss-card-radius); overflow: hidden; }
 .approvalActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 6px var(--approval-inset) var(--approval-inset); }
 .approvalActions button { --ss-field-shadow: none; --ss-hover-shadow: none; }

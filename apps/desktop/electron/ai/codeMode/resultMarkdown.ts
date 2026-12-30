@@ -138,7 +138,7 @@ function format(value: unknown, depth = 0): string {
     ])
   }
   if (typeof value.id==='string'&&typeof value.status==='string'&&Array.isArray(value.output)&&
-      hasOnly(value,['id','status','exitCode','shell','cwd','output','nextCursor','hasMore','truncated'])&&
+      hasOnly(value,['id','status','exitCode','shell','cwd','output','nextCursor','hasMore','truncated','shellNotice','screen'])&&
       value.output.every(chunk=>record(chunk)&&typeof chunk.stream==='string'&&typeof chunk.text==='string'&&hasOnly(chunk,['stream','text']))) {
     // Coalesce adjacent chunks from the same stream without reordering output.
     const chunks:{stream:string;text:string}[]=[]
@@ -149,7 +149,9 @@ function format(value: unknown, depth = 0): string {
     }
     return rendered('## Terminal',[
       ...fields(value,['status','id',...(value.exitCode!==null?['exitCode']:[]),'shell','cwd','nextCursor','hasMore',...(value.truncated===true?['truncated']:[])]),
-      ...(chunks.length?chunks.flatMap(chunk=>['','### Output ('+scalar(chunk.stream)+')',fenced(chunk.text)]):['No new output.'])
+      ...(typeof value.shellNotice==='string'?[value.shellNotice]:[]),
+      ...(chunks.length?chunks.flatMap(chunk=>['','### Output ('+scalar(chunk.stream)+')',fenced(chunk.text)]):['No new output.']),
+      ...(typeof value.screen==='string'?['','### Current screen',fenced(value.screen)]:[])
     ])
   }
   if (value.scriptInterrupted===true&&Object.hasOwn(value,'result')&&hasOnly(value,['result','scriptInterrupted','message'])) {

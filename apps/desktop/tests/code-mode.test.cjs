@@ -247,7 +247,7 @@ test('compact primer and actual preflight contracts expose executable examples',
   const estimate=JSON.parse(createContextSystemText(codeModeExample,true))
   assert.deepEqual(estimate.example,codeModeExample)
   assert.equal(estimate.system,codeModePrompt)
-  assert.equal(estimate.preflight.length,8)
+  assert.equal(estimate.preflight.length,workspaceContracts.length+terminalContracts.length)
   assert.equal(codeModeExample.length,1)
   assert.match(codeModePrompt,/Call list and describe directly/)
   assert.doesNotMatch(codeModePrompt,/tools\.(list|describe)/)
@@ -589,7 +589,7 @@ test('native discovery is structured, read-only, exact, visible and scoped to av
   assert.equal((await dispatch('describe',{name:'Dir'},abort())).status,'error')
   const policy={mode:'Full access',recycle:async()=>{throw Error('never called')},ask:async()=>{throw Error('never called')},apply:async()=>{throw Error('never called')}}
   const terminal=createWorkspaceRegistry(async()=>{throw Error('never called')},undefined,policy,8192,undefined,{manager:{},scope:{}}).dispatch
-  assert.deepEqual((await terminal('list',{category:'terminal'},abort())).tools.map(tool=>tool.name),['terminal','monitor','terminate'])
+  assert.deepEqual((await terminal('list',{category:'terminal'},abort())).tools.map(tool=>tool.name),['terminal','monitor','terminal_input','terminate'])
   assert.equal((await terminal('describe',{name:'terminal'},abort())).parameters.command,'string')
 })
 

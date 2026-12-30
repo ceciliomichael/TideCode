@@ -2,6 +2,7 @@ import { isMcpFunctionName, maxMcpFunctionNameLength } from '../../../src/shared
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
 import type { McpManager } from '../../mcp/manager.ts'
 import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.ts'
+import { validateTerminalInput } from '../terminal/terminalScreen.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { normalizeDiscoveryQuery, rankDiscovery } from './discovery.ts'
 import { discoverySummary, mcpExecUsage } from '../../../src/shared/discoveryPresentation.ts'
@@ -291,7 +292,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         mutationCount++
         try{return await run(signal)}finally{mutationCount--}
       }
-      if(name==='terminal'||name==='monitor'||name==='terminate'){
+      if(name==='terminal'||name==='monitor'||name==='terminal_input'||name==='terminate'){
         if(!terminal||!policy)fail('AI terminal is unavailable in this environment.')
         const {manager,scope}=terminal!
         const wait=(value:unknown,fallback:number)=>{
@@ -347,6 +348,36 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
             if(--mutationCount===0)pendingTargets.clear()
             if(review)reviewPreparing=false
           }
+        }
+        if(name==='terminal_input'){
+          fields(args,['id','text','key','cursor','waitMs'])
+          const id=string(args.id,'process ID',128),position=args.cursor===undefined?undefined:string(args.cursor,'cursor',512)
+          let input:ReturnType<typeof validateTerminalInput>
+          try{input=validateTerminalInput(args.text,args.key)}catch(error){throw new WorkspaceAccessError((error as Error).message)}
+          const waitMs=wait(args.waitMs,1000),review=policy!.mode==='Manual'||requiresApproval
+          if(deferred||reviewPreparing||(review&&mutationCount>0))return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending mutation or approval first.'}
+          const cwd=manager.inputTarget(scope,id,position)
+          const preview:MutationPreview={id:randomUUID(),kind:'command',path:cwd,summary:'Send terminal input',command:[...(input.text!==undefined?['Type '+JSON.stringify(input.text)]:[]),...(input.key?['Press '+input.key]:[])].join('\n'),files:[],diffs:[]}
+          const run=async(runSignal:AbortSignal)=>{
+            try{
+              if(review&&!await policy!.ask(preview,runSignal)){
+                await onReceipt?.({id:preview.id,kind:'denied',label:'Terminal input denied',message:'Not sent.'})
+                return {status:'denied'}
+              }
+              runSignal.throwIfAborted()
+              const result=await manager.input(scope,id,input.text,input.key,position,waitMs,runSignal)
+              await onReceipt?.({id:preview.id,kind:'terminal',label:'Sent terminal input',process:result})
+              return result
+            }catch(error){
+              runSignal.throwIfAborted()
+              const message=workspaceErrorMessage(error,'Terminal input could not be sent. Monitor the process before retrying.')
+              await onReceipt?.({id:preview.id,kind:'error',label:'Terminal input failed',message})
+              return {status:'error',message}
+            }finally{if(review)deferred=false}
+          }
+          if(review){deferred=true;return new DeferredOperation(preview,run)}
+          mutationCount++
+          try{return await run(signal)}finally{if(--mutationCount===0)pendingTargets.clear()}
         }
         fields(args,name==='monitor'?['id','cursor','waitMs']:['id','cursor'])
         const id=string(args.id,'process ID',128),position=args.cursor===undefined?undefined:string(args.cursor,'cursor',512)

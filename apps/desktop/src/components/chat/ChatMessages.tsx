@@ -238,7 +238,7 @@ export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, lo
 
   const realReviewFiles:ApprovalChange[]=proposal?[
     {kind:proposal.kind,path:proposal.path,folder:proposal.folder,
-      summary:proposal.kind==='inspect'?proposal.summary:undefined, command:proposal.command,
+      summary:proposal.kind==='inspect'||proposal.kind==='command'?proposal.summary:undefined, command:proposal.command,
       onInspect:proposal.folder&&revealFolder?()=>revealFolder(proposal.path):!proposal.folder&&proposal.diffs.length===1&&openDiff?()=>openDiff('proposal:'+proposal.id,proposal.diffs[0],true):undefined},
     ...(proposal.folder?proposal.files.map<ApprovalChange>(file=>{
       const diff=proposal.diffs.find(item=>item.filename===file.path)

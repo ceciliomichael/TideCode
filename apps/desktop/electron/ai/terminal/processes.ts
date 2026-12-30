@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { WindowsTerminalLauncher } from './windowsLauncher.ts'
+import type { Terminal } from '@xterm/headless'
+import { createTerminalScreen, currentScreen, TerminalTranscript, terminalInputBytes, validateTerminalInput } from './terminalScreen.ts'
 
 export interface TerminalScope { owner:object; threadId:string; projectId:string; profileId:string; runId:string }
 export type TerminalState='starting'|'running'|'exited'|'stopped'|'failed'
@@ -9,14 +11,13 @@ export type TerminalStatusSnapshot={status:TerminalState|'unavailable';exitCode:
 export type TerminalStatusListener=(scope:TerminalScope,id:string,state:TerminalStatusSnapshot)=>void
 type Output={seq:number;stream:'stdout'|'stderr';text:string;bytes:number}
 type Session={
-  id:string;scope:TerminalScope;command:string;cwd:string;shell:string;
+  id:string;scope:TerminalScope;command:string;cwd:string;shell:string;shellNotice?:string;
   process:ChildProcessWithoutNullStreams;status:TerminalState;exitCode:number|null;
   output:Output[];bytes:number;next:number;stopRequested:boolean;created:number;finished?:number;
-  listeners:Set<()=>void>;done:Promise<void>;
+  listeners:Set<()=>void>;done:Promise<void>;terminal?:Terminal;inputPending:boolean;
 }
 const active=(s:Session)=>s.status==='starting'||s.status==='running'
 const maxOutput=256*1024,maxLive=8,maxFinished=32
-const clean=(text:string)=>text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g,'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'')
 export class AiTerminalProcesses {
   private sessions=new Map<string,Session>()
   private statusListeners=new Set<TerminalStatusListener>()
@@ -45,7 +46,6 @@ export class AiTerminalProcesses {
   }
   private notify(s:Session){for(const listener of [...s.listeners])listener()}
   private append(s:Session,stream:Output['stream'],text:string){
-    text=clean(text)
     for(let i=0;i<text.length;){
       let end=Math.min(text.length,i+1000)
       if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--
@@ -93,24 +93,56 @@ export class AiTerminalProcesses {
       if(bytes+size>10000)break
       output.push(entry);bytes+=size;next=chunk.seq+1
     }
+    const screen=s.terminal&&active(s)?currentScreen(s.terminal):''
+    // A text-only log is enough for typical commands. On redraws, cursor
+    // menus, or when polling after a prompt, provide the actual active screen.
+    const includeScreen=screen&&(s.terminal?.buffer.active.type==='alternate'||!output.map(item=>item.text).join('').replace(/\r\n/g,'\n').includes(screen))
     return {id:s.id,status:s.status,exitCode:s.exitCode,shell:s.shell,cwd:s.cwd,
+      ...(s.shellNotice?{shellNotice:s.shellNotice}:{}),...(includeScreen?{screen}:{}),
       output,nextCursor:Buffer.from(JSON.stringify([s.id,next])).toString('base64url'),hasMore:next<s.next,truncated:from<earliest}
   }
   async start(scope:TerminalScope,command:string,cwd:string,waitMs:number,signal:AbortSignal){
     signal.throwIfAborted()
     if(this.closing||this.starting+[...this.sessions.values()].filter(active).length>=maxLive)throw new Error('AI terminal has reached its active process limit.')
     this.starting++
-    let launched:Awaited<ReturnType<WindowsTerminalLauncher['open']>>
-    try{launched=await this.launcher.open(command,cwd)}finally{this.starting--}
+    let launched:Awaited<ReturnType<WindowsTerminalLauncher['open']>>,screen:Terminal|undefined
+    try{
+      screen=await createTerminalScreen()
+      signal.throwIfAborted()
+      launched=await this.launcher.open(command,cwd)
+    }catch(error){screen?.dispose();throw error}finally{this.starting--}
     const child=launched.process
     let complete!:()=>void
-    const s:Session={id:randomUUID(),scope,command,cwd,shell:launched.shell,process:child,status:'starting',exitCode:null,
+    const s:Session={id:randomUUID(),scope,command,cwd,shell:launched.shell,shellNotice:launched.shellNotice,process:child,terminal:screen,inputPending:false,status:'starting',exitCode:null,
       output:[],bytes:0,next:0,stopRequested:false,created:Date.now(),listeners:new Set(),done:new Promise(resolve=>{complete=resolve})}
     this.sessions.set(s.id,s)
     const stdout=new StringDecoder('utf8'),stderr=new StringDecoder('utf8')
     let handshake=''
     child.stdin.on('error',()=>undefined)
-    child.stdout.on('data',data=>this.append(s,'stdout',stdout.write(data)))
+    const transcript=new TerminalTranscript(),diagnostics=new TerminalTranscript()
+    // Bound native output by pausing the readable until xterm consumes each
+    // chunk. The shell's stdin protocol stays independent of this output path.
+    let parsed=Promise.resolve(),screenFailed=false
+    child.stdout.on('data',data=>{
+      child.stdout.pause()
+      const decoded=stdout.write(data)
+      parsed=parsed.then(()=>new Promise<boolean>(resolve=>{
+        if(screenFailed){resolve(false);return}
+        const finish=(ok:boolean)=>{clearTimeout(timer);resolve(ok)}
+        const timer=setTimeout(()=>finish(false),1500)
+        try{screen!.write(decoded,()=>finish(true))}catch{finish(false)}
+      })).then(ok=>{
+        this.append(s,'stdout',transcript.consume(decoded))
+        if(!ok&&!screenFailed){
+          screenFailed=true
+          this.append(s,'stderr','Terminal screen parser stopped responding; stopping the managed process.')
+          void this.stop(s)
+        }
+        child.stdout.resume()
+      })
+    })
+    // xterm-generated device responses (not AI text) are ordinary VT replies.
+    screen!.onData(data=>{if(active(s)&&!s.stopRequested)void this.writeFrame(s,Buffer.from(data,'utf8')).catch(()=>undefined)})
     child.stderr.on('data',data=>{
       const text=stderr.write(data)
       if(s.status==='starting'&&!s.stopRequested){
@@ -118,21 +150,23 @@ export class AiTerminalProcesses {
         const line=handshake.indexOf('\n')
         if(line<0&&handshake.length<512)return
         if(line>=0&&handshake.slice(0,line).trim()==='TIDECODE_TERMINAL_READY'){
-          s.status='running';this.notifyStatus(s);this.notify(s);this.append(s,'stderr',handshake.slice(line+1));handshake='';return
+          s.status='running';this.notifyStatus(s);this.notify(s);this.append(s,'stderr',diagnostics.consume(handshake.slice(line+1)));handshake='';return
         }
-        this.append(s,'stderr',handshake);handshake='';return
+        this.append(s,'stderr',diagnostics.consume(handshake));handshake='';return
       }
-      this.append(s,'stderr',text)
+      this.append(s,'stderr',diagnostics.consume(text))
     })
     child.once('error',error=>{this.append(s,'stderr',error.message)})
     let pipeTimeout:ReturnType<typeof setTimeout>|undefined,unconfirmed=false
     child.once('exit',()=>{pipeTimeout=setTimeout(()=>{
       unconfirmed=true;child.stdout.destroy();child.stderr.destroy()
     },1500)})
-    child.once('close',code=>{
+    child.once('close',async code=>{
       clearTimeout(pipeTimeout)
-      this.append(s,'stdout',stdout.end());this.append(s,'stderr',handshake+stderr.end())
-      s.status=unconfirmed?'failed':s.stopRequested?'stopped':s.status==='starting'||code===null?'failed':'exited'
+      await parsed
+      this.append(s,'stdout',transcript.consume(stdout.end()));this.append(s,'stderr',diagnostics.consume(handshake+stderr.end()))
+      s.terminal?.dispose();s.terminal=undefined
+      s.status=unconfirmed||screenFailed?'failed':s.stopRequested?'stopped':s.status==='starting'||code===null?'failed':'exited'
       if(unconfirmed)this.append(s,'stderr','Terminal launcher ended before inherited output handles closed; process cleanup was not confirmed.')
       s.exitCode=code;s.finished=Date.now();this.notifyStatus(s);this.notify(s);complete();this.prune()
     })
@@ -153,6 +187,43 @@ export class AiTerminalProcesses {
     while(active(s)&&from>=s.next&&Date.now()<deadline)await this.wait(s,Math.max(1,deadline-Date.now()),signal)
     signal.throwIfAborted()
     return this.page(s,from)
+  }
+  /** Validate scope/state before showing an approval, then recheck at send. */
+  inputTarget(scope:TerminalScope,id:string,cursor?:string){
+    const s=this.get(scope,id);this.cursor(s,cursor)
+    if(s.status!=='running'||s.stopRequested)throw new Error('Terminal process is not accepting input.')
+    return s.cwd
+  }
+  private writeFrame(s:Session,bytes:Buffer,signal?:AbortSignal){
+    if(s.stopRequested||!s.process.stdin.writable||bytes.length===0||bytes.length>16384||s.process.stdin.writableLength>65536)
+      return Promise.reject(new Error('Terminal process cannot accept input.'))
+    const frame=Buffer.alloc(4+bytes.length);frame.writeUInt32LE(bytes.length);bytes.copy(frame,4)
+    signal?.throwIfAborted()
+    return new Promise<void>((resolve,reject)=>{
+      const settled=(error?:unknown)=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);error?reject(error):resolve()}
+      // An aborted caller must not disable the pipe watchdog for an in-flight write.
+      const abort=()=>{signal?.removeEventListener('abort',abort);reject(signal?.reason)}
+      const timer=setTimeout(()=>{settled(new Error('Terminal input pipe stopped responding.'));void this.stop(s)},1500)
+      signal?.addEventListener('abort',abort,{once:true})
+      if(signal?.aborted){abort();return}
+      try{s.process.stdin.write(frame,error=>settled(error))}catch(error){settled(error)}
+    })
+  }
+  async input(scope:TerminalScope,id:string,text:unknown,key:unknown,cursor:string|undefined,waitMs:number,signal:AbortSignal){
+    const s=this.get(scope,id),from=cursor===undefined?s.next:this.cursor(s,cursor),input=validateTerminalInput(text,key)
+    signal.throwIfAborted()
+    if(s.status!=='running'||s.stopRequested||s.inputPending)throw new Error('Terminal process is not accepting another input.')
+    s.inputPending=true
+    try{
+      const bytes=terminalInputBytes(input.text,input.key,s.terminal?.modes.applicationCursorKeysMode??false)
+      const before=s.next
+      await this.writeFrame(s,bytes,signal)
+      // Await the next output/exit, not any older unread output already queued.
+      const deadline=Date.now()+waitMs
+      while(active(s)&&s.next===before&&Date.now()<deadline)await this.wait(s,Math.max(1,deadline-Date.now()),signal)
+      signal.throwIfAborted()
+      return this.page(s,from)
+    }finally{s.inputPending=false}
   }
   async terminate(scope:TerminalScope,id:string,cursor?:string){
     const s=this.get(scope,id),from=this.cursor(s,cursor)

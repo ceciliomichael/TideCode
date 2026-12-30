@@ -30,17 +30,18 @@ export class WindowsTerminalLauncher {
     })
     return target
   }
-  async open(command:string,cwd:string):Promise<{process:ChildProcessWithoutNullStreams;shell:string}>{
+  async open(command:string,cwd:string):Promise<{process:ChildProcessWithoutNullStreams;shell:string;shellNotice?:string}>{
     if(this.closed)throw new Error('Terminal engine is shutting down.')
     const executable=await (this.building??=this.build())
-    const shell=await resolveCommandShell()
-    if(!shell)throw new Error('No supported Windows shell is installed.')
+    const choice=await resolveCommandShell()
+    if(!choice)throw new Error('No supported Windows shell is installed.')
     if(this.closed)throw new Error('Terminal engine is shutting down.')
+    const {shell,shellNotice}=choice
     const isCmd=path.basename(shell.executable).toLowerCase()==='cmd.exe'
     const argumentsText=isCmd?'/d /s /c "'+command+'"':
-      '-NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(command,'utf16le').toString('base64')
+      '-NoLogo -NoProfile -EncodedCommand '+Buffer.from(command,'utf16le').toString('base64')
     // C# receives argument data, not interpolated PowerShell instructions.
-    return {shell:path.basename(shell.executable),process:spawn(executable,[shell.executable,Buffer.from(argumentsText,'utf16le').toString('base64')],{
+    return {shell:path.basename(shell.executable),shellNotice,process:spawn(executable,[shell.executable,Buffer.from(argumentsText,'utf16le').toString('base64')],{
       cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],env:terminalEnvironment()
     })}
   }
@@ -67,12 +68,13 @@ export function terminalEnvironment(env=process.env){
 // executable is addressed directly. Prefer the native non-packaged shell;
 // fall back to Windows PowerShell rather than risk an unmanaged child.
 async function resolveCommandShell(){
-  for(const candidate of await resolveNativeShells()){
+  const candidates=await resolveNativeShells()
+  for(const candidate of candidates){
     const executable=candidate.executable
     if(/\\WindowsApps\\/i.test(executable))continue
     try{
       const info=await lstat(executable)
-      if(info.isFile()&&!info.isSymbolicLink())return candidate
+      if(info.isFile()&&!info.isSymbolicLink())return {shell:candidate,...(candidate!==candidates[0]?{shellNotice:'The preferred shell is not a safe standalone executable; using '+path.basename(candidate.executable)+' for managed AI sessions.'}:{})}
     }catch{continue}
   }
 }

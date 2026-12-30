@@ -157,13 +157,16 @@ function TerminalResult({result,threadId}:{result:Extract<ToolResult,{kind:'term
     }catch{setError('Could not stop terminal.')}finally{setBusy(false)}
   }
   const output=result.process.output.map(item=>item.text).join('')
-  return <div className={styles.result} aria-label="Terminal result">
-    {result.command&&<pre>{result.command}</pre>}
+  return <div className={`${styles.result} ${styles.terminalResult}`} aria-label="Terminal result">
+    <div className={styles.terminalStatusRow}>
+      <p role="status" data-terminal-status={status}>{status==='unavailable'?'Process unavailable':status==='checking'?'Checking process.':status.charAt(0).toUpperCase()+status.slice(1)}{exitCode!==null?' · Exit '+exitCode:''}</p>
+      {(status==='running'||status==='starting')&&threadId&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>void stop()}>Stop process</Button>}
+    </div>
     <p>{result.process.shell} · <code>{result.process.cwd}</code></p>
-    <p role="status" data-terminal-status={status}>{status==='unavailable'?'Process unavailable':status==='checking'?'Checking process…':status.charAt(0).toUpperCase()+status.slice(1)}{exitCode!==null?' · Exit '+exitCode:''}</p>
+    {result.process.shellNotice&&<p>{result.process.shellNotice}</p>}
     {output&&<pre aria-label="Terminal output">{output}</pre>}
+    {result.process.screen&&<><p>Current terminal screen</p><pre aria-label="Current terminal screen">{result.process.screen}</pre></>}
     {(result.process.truncated||result.process.hasMore)&&<p>Output limited. Monitor the process for additional output.</p>}
-    {(status==='running'||status==='starting')&&threadId&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>void stop()}>Stop process</Button>}
     {error&&<p role="alert">{error}</p>}
   </div>
 }

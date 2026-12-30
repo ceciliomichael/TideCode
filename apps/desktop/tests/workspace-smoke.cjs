@@ -357,9 +357,9 @@ app.whenReady().then(async () => {
           const userIndex=body.input.findLastIndex(item=>item.role==='user')
           const latest=JSON.stringify(body.input[userIndex])
           const outputs=body.input.slice(userIndex+1).filter(item=>item.type==='function_call_output')
-          const denied=latest.includes('Deny terminal fixture'),optional=latest.includes('Optional terminal fixture')
+          const denied=latest.includes('Deny terminal fixture'),optional=latest.includes('Optional terminal fixture'),interactive=latest.includes('Interact terminal fixture')
           const natural=latest.includes('Natural terminal fixture'),keepSecond=latest.includes('Keep second terminal fixture'),keep=latest.includes('Keep terminal fixture')||keepSecond,check=latest.includes('Check terminal fixture')||latest.includes('Check reloaded terminal fixture'),reloaded=latest.includes('Check reloaded terminal fixture')
-          const scenario=denied?'deny':optional?'optional':natural?'natural':keep?(keepSecond?'keep2':'keep'):check?(reloaded?'reload':'check'):'run'
+          const scenario=interactive?'interactive':denied?'deny':optional?'optional':natural?'natural':keep?(keepSecond?'keep2':'keep'):check?(reloaded?'reload':'check'):'run'
           const begin={type:'response.created',response:{id:'resp_terminal_'+terminalRequests.length,created_at:1,model:body.model}}
           const end={type:'response.completed',response:{usage:{input_tokens:300,output_tokens:30,total_tokens:330}}}
           const call=(code,index)=>{
@@ -368,7 +368,20 @@ app.whenReady().then(async () => {
           }
           const reply=text=>[begin,{type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_terminal',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_terminal',output_index:0,delta:text},{type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_terminal',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}},end]
           let events
-          if(check){
+          if(interactive){
+            if(!outputs.length)events=call('return await tools.terminal({command:"node interactive.cjs",waitMs:1000})',0)
+            else if(outputs.length===1){
+              assert.equal(markdownValue(outputs[0].output,'status'),'running')
+              assert.match(outputs[0].output,/Continue\? \(y\/n\)/)
+              events=call('return await tools.terminal_input({id:'+JSON.stringify(markdownValue(outputs[0].output,'id'))+',text:"y",key:"Enter",cursor:'+JSON.stringify(markdownValue(outputs[0].output,'nextCursor'))+',waitMs:1000})',1)
+            }else if(outputs.some(item=>item.output.includes('Confirmed:y'))){
+              events=reply('Interactive prompt answered.')
+            }else{
+              assert.ok(outputs.length<10,'Interactive command produced confirmation')
+              const last=outputs.at(-1).output
+              events=call('return await tools.monitor({id:'+JSON.stringify(markdownValue(last,'id'))+',cursor:'+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs:1000})',outputs.length)
+            }
+          }else if(check){
             if(!outputs.length)events=call('return await tools.monitor({id:'+JSON.stringify(persistentTerminalId)+',waitMs:0})',0)
             else{
               assert.equal(markdownValue(outputs[0].output,'status'),reloaded?'stopped':'running',reloaded?'Actual reload must stop the managed process':'External link must preserve the managed process')
@@ -397,7 +410,7 @@ app.whenReady().then(async () => {
             const value=outputs[1].output
             assert.equal(markdownValue(value,'status'),'running')
             const combined=outputs[0].output+'\n'+value
-            assert.equal((combined.match(/TERMINAL_OK/g)||[]).length,1,combined)
+            assert.match(combined,/TERMINAL_OK/); // Current screen may also contain the same visible text.
             events=call('return await tools.terminate({id:'+JSON.stringify(markdownValue(value,'id'))+',cursor:'+JSON.stringify(markdownValue(value,'nextCursor'))+'})',2)
           }else{
             assert.equal(markdownValue(outputs[2].output,'status'),'stopped')
@@ -1777,12 +1790,22 @@ app.whenReady().then(async () => {
       await until("!!document.querySelector('textarea[aria-label=Message]')&&[...document.querySelectorAll('[role=combobox][aria-label=Model]')].some(el=>el.textContent.includes('GPT-6'))",'Connected model ready')
       if(!await js("Array.from(document.querySelectorAll('[role=combobox][aria-label=\"Approval mode\"]')).some(el=>el.getClientRects().length&&el.textContent.trim()==='Manual')")){await click('Approval mode');await clickText('[role=option]','Manual')}
       const request=async()=>{try{await until("!!document.querySelector('[data-approval-dock][data-expanded=true] [aria-label=\"Approval request\"]')",'Command requests explicit approval')}catch(error){console.log('Terminal fixture:',terminalRequests.length,await js("document.querySelector('[aria-label=Conversation]')?.innerText"));throw error}}
-      const answer=text=>until("[...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1)?.textContent.includes("+JSON.stringify(text)+") && [...document.querySelectorAll('button[aria-label=\"Send message\"]')].some(el=>el.getClientRects().length)",'Terminal response completed',200)
+      const answer=async text=>{try{await until("[...document.querySelectorAll('[aria-label=Conversation]')].filter(el=>el.getClientRects().length).at(-1)?.textContent.includes("+JSON.stringify(text)+") && [...document.querySelectorAll('button[aria-label=\"Send message\"]')].some(el=>el.getClientRects().length)",'Terminal response completed',200)}catch(error){console.log('Terminal fixture:',text,terminalRequests.length,await js("document.querySelector('[aria-label=Conversation]')?.innerText"));throw error}}
       await type('Message','Deny terminal fixture');await click('Send message');await request()
       assert.ok(await js("document.querySelector('[aria-label=\"Approval request\"]').textContent.includes('denied-terminal.txt')"))
       assert.equal(require('node:fs').existsSync(path.join(alpha,'src','denied-terminal.txt')),false)
       await clickText('[aria-label="Approval request"] button','Deny');await answer('Terminal denied.')
       assert.equal(require('node:fs').existsSync(path.join(alpha,'src','denied-terminal.txt')),false)
+      writeFileSync(path.join(alpha,'interactive.cjs'),"const r=require('node:readline').createInterface({input:process.stdin,output:process.stdout});r.question('Continue? (y/n) ',a=>{console.log('Confirmed:'+a);r.close()})")
+      await type('Message','Interact terminal fixture');await click('Send message');await request()
+      await clickText('[aria-label="Approval request"] button','Approve')
+      await until("document.querySelector('[aria-label=\"Approval request\"]')?.textContent.includes('Send terminal input')",'Interactive input approval')
+      assert.ok(await js("document.querySelector('[aria-label=\"Approval request\"]')?.textContent.includes('Press Enter')"))
+      await clickText('[aria-label="Approval request"] button','Approve');await answer('Interactive prompt answered.')
+      const interactiveThread=(await js('window.tidecodeChatHistory.list()')).value[0]
+      const interactiveReceipts=(await js('window.tidecodeChatHistory.read('+JSON.stringify(interactiveThread.id)+')')).value.at(-1).live.toolReceipts
+      assert.ok(interactiveReceipts.some(r=>r.kind==='terminal'&&r.label==='Sent terminal input'&&!r.command))
+      assert.ok(interactiveReceipts.some(r=>r.kind==='terminal'&&r.process.output.some(c=>c.text.includes('Confirmed:y'))))
       await click('Approval mode');await clickText('[role=option]','Approve for me')
       await type('Message','Optional terminal fixture');await click('Send message');await request()
       assert.ok(await js("document.querySelector('[aria-label=\"Approval request\"]').textContent.includes('outside workspace isolation and Revert')"))
@@ -1831,6 +1854,8 @@ app.whenReady().then(async () => {
       await answer('Second persistent terminal started.')
       await openLastResult()
       await until(liveStatus+"==='running'",'Second managed process running')
+      assert.ok(await js(lastResult+".firstElementChild.querySelector('button')?.textContent==='Stop process'"),'Stop action is in top status row')
+      assert.ok(await js(lastResult+".firstElementChild.querySelector('[data-terminal-status]')!==null"),'Status is in top row')
       const readSaved=async()=> (await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value
       const before=(await readSaved()).at(-1).live.toolReceipts
       assert.equal(before[0].process.status,'running')

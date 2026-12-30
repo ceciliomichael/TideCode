@@ -25,8 +25,8 @@ export interface MockActivity {
   changes: { label: string; result: ChangeResult }[]
 }
 
-function Disclosure({ label, active = false, kind, rejected = false, children, collapsedChildren }: {
-  label: ReactNode; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery' | 'compaction'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode
+function Disclosure({ label, active = false, kind, rejected = false, children, collapsedChildren, title }: {
+  label: ReactNode; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery' | 'compaction'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode; title?:string
 }) {
   const [choice, setChoice] = useState<{ open: boolean; active: boolean }>()
   const open = choice?.active === active ? choice.open : active
@@ -38,7 +38,7 @@ function Disclosure({ label, active = false, kind, rejected = false, children, c
     disclosure.current?.dispatchEvent(new Event('tidecode:chat-content-layout', { bubbles: true }))
   }, [open])
   return <div ref={disclosure} className={styles.disclosure} data-activity-kind={kind}>
-    <button type="button" className={styles.trigger} aria-expanded={open} aria-controls={id} data-running={active}
+    <button type="button" className={styles.trigger} aria-expanded={open} aria-controls={id} data-running={active} title={title}
       onClick={() => {
         // Manual expansion is a reading action, not new streamed output.
         // Suspend bottom-follow before the disclosure changes layout.
@@ -159,7 +159,7 @@ function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,
       activityRows.push(<LegacySteerBubble key={receipt.id} receipt={receipt} threadId={threadId} projectId={projectId} />)
       continue
     }
-    activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':receipt.kind==='compaction'?'compaction':undefined}
+    activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} title={receipt.kind==='terminal'?receipt.command:undefined} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':receipt.kind==='compaction'?'compaction':undefined}
       label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.kind==='compaction'?<>{receipt.label+' · '}<CompactionTokenChange beforeTokens={receipt.beforeTokens} afterTokens={receipt.afterTokens} /></>:receipt.label}>
       {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt} threadId={threadId}/>}
       {receipt.limited&&<div className={styles.result}><p>Limited result</p></div>}
