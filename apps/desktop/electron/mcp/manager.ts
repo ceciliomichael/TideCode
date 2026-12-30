@@ -242,7 +242,7 @@ export class McpManager {
       const entry=session.catalog.get(name)
       if(entry&&!config.disabledTools.includes(entry.tool.name))return {config,session,...entry}
     }
-    throw new Error('MCP function is disconnected, disabled or unavailable. Use list to find enabled functions.')
+    throw new Error('MCP function is disconnected, disabled or unavailable. Use tools.discover to find enabled functions.')
   }
   describe(name:string){return this.resolve(name).contract}
   prepare(name:string,args:Record<string,unknown>){

@@ -36,15 +36,13 @@ test('root discovery detects actual filename combinations without reading file c
   assert.deepEqual(await detectProjectInstructionFiles(dir),[])
 })
 
-test('single user primer is separate from genuine turns, stable across branch and migrated older primers',async t=>{
+test('no injected user primer, including branches and migrated older primers',async t=>{
   const temp=await fixture(t),root=path.join(temp,'project'),home=path.join(temp,'home')
   await mkdir(root);await mkdir(home);await writeFile(path.join(root,'agents.md'),'PRIVATE RULE')
   let store=new ChatStore(home,async()=>root)
   try{
-    assert.equal(codeModeExample.length,1)
-    assert.equal(codeModeExample[0].role,'user')
+    assert.equal(codeModeExample.length,0)
     assert.doesNotMatch(JSON.stringify(codeModeExample),/PRIVATE RULE|<workspace_functions>/)
-    assert.doesNotMatch(codeModeExample[0].content,/AGENTS[.]md/i)
     const context=await store.begin(request('run-1','thread-1'))
     assert.deepEqual(context,[{role:'user',content:'Hello'}])
     assert.deepEqual(await store.threadExample('thread-1'),codeModeExample)

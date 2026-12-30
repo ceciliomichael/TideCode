@@ -506,7 +506,7 @@ app.whenReady().then(async () => {
         }
         if (codeModeSmoke) {
           codeModeRequests.push(body)
-          assert.match(body.input[1].content[0].text,/<instructions>/)
+          assert.match(body.input[1].content[0].text,/<workspace_context_update>/)
           assert.doesNotMatch(body.input[1].content[0].text,/PRIVATE PROJECT RULE|<workspace_functions>/)
           const startup=body.input.filter(item=>item.type==='function_call_output'&&item.call_id.startsWith('call_tidecode_preflight_'))
           assert.equal(startup.length,4)
@@ -514,7 +514,7 @@ app.whenReady().then(async () => {
           assert.ok(startup.slice(0,-1).every(item=>!/Params:|return await tools[.]/.test(item.output)))
           assert.match(startup.at(-1).output,/AGENTS.md[\s\S]*PRIVATE PROJECT RULE/)
           assert.deepEqual(body.input.filter(item=>item.type==='function_call'&&item.call_id.startsWith('call_tidecode_preflight_')).map(item=>item.call_id),startup.map(item=>item.call_id))
-          assert.equal(body.store,false); assert.equal(body.stream,true); assert.deepEqual(body.tools.map(tool=>tool.name),['exec','list','describe'])
+          assert.equal(body.store,false); assert.equal(body.stream,true); assert.deepEqual(body.tools.map(tool=>tool.name),['exec'])
           const round=codeModeRequests.length
           const inFlight=round<=3
           assert.equal(body.model,inFlight?'gpt-6.1-sol':'gpt-6.2-astra','Model stays pinned until next turn')
@@ -542,11 +542,11 @@ app.whenReady().then(async () => {
           }
           let events
           if(round===1) {
-            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call({query:'read file'},'code_mode_hidden_list','list',2),...call({name:'read'},'code_mode_hidden_describe','describe',3),...call('return await tools.read({path:"@workspace"})','code_mode_read_contract','exec',4),end]
+            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return await tools.discover({query:"read file"})','code_mode_hidden_list','exec',2),...call('return await tools.describe({name:"read"})','code_mode_hidden_describe','exec',3),...call('return await tools.read({path:"@workspace"})','code_mode_read_contract','exec',4),end]
           } else if(round===2) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read_contract')
             assert.match(output.output,/Directory listing/)
-            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read files, images or list directories\.$/)
+            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read text, images, or list directories\.$/)
             assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_describe'&&item.type==='function_call_output').output,/return await tools\.read/)
             assert.equal(markdownValue(output.output,'runtime'),undefined,'No approval mode metadata in results')
             events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call({code:'return await tools.read({path:"@workspace/src/main.ts"})'},'code_mode_read', 'exec',2),end]
@@ -555,11 +555,11 @@ app.whenReady().then(async () => {
             assert.match(output.output,/const answer = 42/)
             events=[begin,...thought('Checking current tools'),...call('return await tools.read({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
           } else if(round===6){
-            events=[begin,...thought('Finding MCP functions'),...call({category:'mcp',query:'routes.check_subdomain'},'mcp_hidden_list','list'),end]
+            events=[begin,...thought('Finding MCP functions'),...call('return await tools.discover({category:"mcp",query:"routes.check_subdomain"})','mcp_hidden_list','exec'),end]
           } else if(round===7){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_hidden_list')
             assert.match(result.output,/mcp[.]Fixture.*routes[.]check_subdomain/)
-            events=[begin,...thought('Reading the MCP contract'),...call({name:'mcp.Fixture["routes.check_subdomain"]'},'mcp_hidden_describe','describe'),end]
+            events=[begin,...thought('Reading the MCP contract'),...call('return await tools.describe({name:'+JSON.stringify('mcp.Fixture["routes.check_subdomain"]')+'})','mcp_hidden_describe','exec'),end]
           } else if(round===8){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_hidden_describe')
             assert.match(result.output,/return await tools[.]mcp[.]Fixture/)
@@ -2186,7 +2186,7 @@ app.whenReady().then(async () => {
       const lastActivity="([...document.querySelectorAll('article[aria-label=Assistant]')].at(-1))"
       await until(`${lastActivity}.querySelector('[data-worked-steps]')?.textContent.includes('Fixture: routes.check_subdomain')`,'MCP receipt visible')
       assert.equal(await js(`${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length`),1,'Reasoning merges across hidden native discovery')
-      assert.ok(!await js(`${lastActivity}.innerText.includes('Listed tools')||${lastActivity}.innerText.includes('Described mcp')`),'Internal discovery is not displayed')
+      assert.ok(!await js(`${lastActivity}.innerText.includes('Found tools')||${lastActivity}.innerText.includes('Described mcp')`),'Internal discovery is not displayed')
       const mcpButton=`[...${lastActivity}.querySelectorAll('[data-worked-steps] button')].find(button=>button.textContent.includes('Fixture: routes.check_subdomain'))`
       await js(`(${mcpButton}).click()`)
       await until(`${lastActivity}.innerText.includes('subdomain:')&&${lastActivity}.innerText.includes('fixture-route')`,'MCP JSON is rendered as readable field lists')

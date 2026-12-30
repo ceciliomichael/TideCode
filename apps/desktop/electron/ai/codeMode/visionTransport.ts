@@ -47,6 +47,17 @@ function references(part:ToolResultPart): ReadImageReference[] {
  * images in function_call_output; generic chat/completions receives the exact
  * matched textual tool output plus an explicitly labeled multimodal envelope.
  * Never generate a genuine user turn from that envelope. */
+function currentToolName(name:string) {
+  return ['run_tools','list','find_tools','describe'].includes(name)?codeModeToolName:name
+}
+function normalizeAssistantToolNames(message:Extract<ModelMessage,{role:'assistant'}>) {
+  if(!Array.isArray(message.content))return message
+  return {...message,content:message.content.map(part=>part.type==='tool-call'&&currentToolName(part.toolName)!==part.toolName
+    ? {...part,toolName:currentToolName(part.toolName),input:part.toolName==='run_tools'?part.input:{
+      code:'return await tools.'+(part.toolName==='describe'?'describe':'discover')+'('+JSON.stringify(part.input??{})+')'
+    }}:part)}
+}
+
 export async function materializeReadImages(messages:readonly ModelMessage[],custom:boolean,storage:CodeModeImageStorage|undefined,signal:AbortSignal) {
   let imageTokens=0,imageCount=0,bytesTotal=0
   const rendered:ModelMessage[]=[]
@@ -54,10 +65,8 @@ export async function materializeReadImages(messages:readonly ModelMessage[],cus
     signal.throwIfAborted()
     // Old stored calls are history, not newly executable tools. Normalize the
     // matching protocol names only on outbound copies, leaving the trace intact.
-    if(message.role==='assistant'&&Array.isArray(message.content)){
-      const content=message.content.map(part=>part.type==='tool-call'&&part.toolName==='run_tools'
-        ? {...part,toolName:codeModeToolName}:part)
-      rendered.push({...message,content});continue
+    if(message.role==='assistant'){
+      rendered.push(normalizeAssistantToolNames(message));continue
     }
     if(message.role!=='tool') {rendered.push(message);continue}
     const content:typeof message.content=[]
@@ -65,9 +74,9 @@ export async function materializeReadImages(messages:readonly ModelMessage[],cus
     const compatibleParts:FilePart[]=[]
     for(const original of message.content) {
       if(original.type!=='tool-result'){content.push(original);continue}
-      const part=original.toolName==='run_tools'?{...original,toolName:codeModeToolName}:original
+      const part=currentToolName(original.toolName)===original.toolName?original:{...original,toolName:currentToolName(original.toolName)}
       const refs=references(part)
-      const output=(part.toolName===codeModeToolName||part.toolName==='list'||part.toolName==='describe')&&part.output.type==='text'
+      const output=(part.toolName===codeModeToolName||part.toolName==='find_tools'||part.toolName==='describe')&&part.output.type==='text'
         ? {...part.output,value:formatToolResultMarkdown(part.output.value)} : part.output
       if(!refs.length){content.push(output===part.output?part:{...part,output});continue}
       if(!storage||part.output.type!=='text')throw unavailable()
@@ -130,16 +139,16 @@ export function withoutEncodedImages(value:unknown) {
 export function replayHistorySize(messages:readonly ModelMessage[]) {
   let characters=0,imageTokens=0
   for(const message of messages){
-    if(message.role!=='tool'){characters+=JSON.stringify(message).length+1;continue}
+    if(message.role!=='tool'){characters+=JSON.stringify(message.role==='assistant'?normalizeAssistantToolNames(message):message).length+1;continue}
     const content=message.content.map(part=>{
       if(part.type!=='tool-result')return part
       const refs=references(part)
       for(const ref of refs)imageTokens+=256+Math.ceil(ref.width/28)*Math.ceil(ref.height/28)
       const providerOptions={...part.providerOptions}
       delete providerOptions.tidecode
-      const output=part.output.type==='text'&&['exec','list','describe','run_tools'].includes(part.toolName)
+      const output=part.output.type==='text'&&['exec','find_tools','list','describe','run_tools'].includes(part.toolName)
         ? {...part.output,value:formatToolResultMarkdown(part.output.value)}:part.output
-      return {...part,output,providerOptions}
+      return {...part,toolName:currentToolName(part.toolName),output,providerOptions}
     })
     characters+=JSON.stringify({...message,content}).length+1
   }

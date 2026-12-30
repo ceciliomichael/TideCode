@@ -1,12 +1,12 @@
 import type { ModelMessage, ToolCallPart, ToolResultPart } from 'ai'
 import { createHash } from 'node:crypto'
 import { codeModeToolName, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
-import { workspaceContracts, terminalContracts } from '../../../src/shared/workspaceFunctions.ts'
-import { skillContracts } from '../../../src/shared/skillFunctions.ts'
-import { builtinCatalogPreflight } from '../../../src/shared/builtinCatalog.ts'
+import { workspaceContracts, terminalContracts, skillContracts } from '../../../src/shared/builtinFunctions.ts'
+import { builtinCatalogPreflight, preflightDescribeHint } from '../../../src/shared/builtinCatalog.ts'
 import type { CodeModeDispatch } from './registry.ts'
+import { executeCodeMode } from './executor.ts'
 
-export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}}|{toolName:"list";input:{category:string;limit:number}})&{result:unknown}
+export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}}|{toolName:"find_tools";input:{category:string;limit:number}})&{result:unknown}
 
 export function previewListPreflight(terminalEnabled:boolean,skillsEnabled=false):PreflightCall[]{
   return builtinCatalogPreflight(terminalEnabled,skillsEnabled)
@@ -18,9 +18,9 @@ export async function listPreflight(dispatch:CodeModeDispatch,terminalEnabled:bo
   const results:PreflightCall[]=[]
   for(const call of builtinCatalogPreflight(terminalEnabled,skillsEnabled)){
     signal.throwIfAborted()
-    const result=await dispatch('list',call.input,signal)
+    const result=await executeCodeMode(call.input.code,dispatch,signal)
     if(JSON.stringify(result)!==JSON.stringify(call.result))
-      throw new Error('Could not list the complete TideCode '+call.input.category+' catalog.')
+      throw new Error('Could not list the complete TideCode '+call.result.tools[0].category+' catalog.')
     results.push({...call,result})
   }
   return results
@@ -31,10 +31,12 @@ export async function listPreflight(dispatch:CodeModeDispatch,terminalEnabled:bo
 export function preflightMessages(calls:readonly PreflightCall[], generation=0):ModelMessage[] {
   if(!calls.length)return []
   const assistant:ToolCallPart[]=[],tool:ToolResultPart[]=[]
+  const lastDiscovery = calls.map(call=>(call.result as {kind?:string}|null)?.kind).lastIndexOf('tool-list')
   for(const [index,call] of calls.entries()){
     const toolCallId='call_tidecode_preflight_'+(generation?generation+'_':'')+index
     assistant.push({type:'tool-call',toolCallId,toolName:call.toolName,input:call.input})
-    tool.push({type:'tool-result',toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(call.result)}})
+    const result=index===lastDiscovery?{...(call.result as object),hint:preflightDescribeHint}:call.result
+    tool.push({type:'tool-result',toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(result)}})
   }
   return [{role:'assistant',content:assistant},{role:'tool',content:tool}]
 }
@@ -69,7 +71,10 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
   // Include the full host-side contracts in the opaque checkpoint hash, not
   // the provider payload. Parameter changes can invalidate earlier Describe
   // results even when the public catalog's short purposes stay the same.
-  const categories=new Set(descriptions.flatMap(call=>call.toolName==='list'?[call.input.category]:[]))
+  const categories=new Set(descriptions.flatMap(call=>{
+    const result=call.result as {kind?:string;tools?:{category?:string}[]}
+    return result.kind==='tool-list'&&Array.isArray(result.tools)?result.tools.map(tool=>tool.category):[]
+  }))
   const contracts=[...workspaceContracts,...terminalContracts,...skillContracts].filter(contract=>categories.has(contract.category))
   const descriptionsHash=hash([descriptions,contracts])
   // Read revisions deliberately include filesystem identity and timestamps for

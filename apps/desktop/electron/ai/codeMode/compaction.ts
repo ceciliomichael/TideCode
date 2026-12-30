@@ -116,7 +116,7 @@ function unitCost(messages: readonly ModelMessage[]) {
         if (item && typeof item === 'object' && 'width' in item && 'height' in item && typeof item.width === 'number' && typeof item.height === 'number')
           imageTokens += 256 + Math.ceil(item.width / 28) * Math.ceil(item.height / 28)
       }
-      const output = (part.toolName === 'exec' || part.toolName === 'run_tools' || part.toolName === 'list' || part.toolName === 'describe') && part.output.type === 'text'
+      const output = (part.toolName === 'exec' || part.toolName === 'run_tools' || part.toolName === 'list' || part.toolName === 'find_tools' || part.toolName === 'describe') && part.output.type === 'text'
         ? { ...part.output, value: formatToolResultMarkdown(part.output.value) } : part.output
       return { ...part, output }
     })

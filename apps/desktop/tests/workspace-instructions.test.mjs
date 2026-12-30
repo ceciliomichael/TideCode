@@ -81,6 +81,15 @@ test('empty and whitespace-only AGENTS.md never enter the preflight; blanking re
   const initial=nextPreflightCheckpoint(undefined,0,descriptions,first)
   assert.deepEqual(initial.messages,initialPreflightMessages(descriptions,first))
   assert.equal(initial.messages[0].role,'user')
+  assert.equal(initial.messages.at(-1).role,'tool')
+  assert.match(JSON.stringify(initial.messages.at(-1)),/Please describe the tools you need/)
+  assert.equal((JSON.stringify(initial.messages).match(/Please describe the tools you need/g)??[]).length,1)
+  const legacy={...initial,messages:initial.messages.map(message=>message.role==='tool'?{...message,content:message.content.map(part=>{
+    const value=JSON.parse(part.output.value)
+    delete value.hint
+    return {...part,output:{...part.output,value:JSON.stringify(value)}}
+  })}:message)}
+  assert.equal(nextPreflightCheckpoint(legacy,1,descriptions,first),undefined,'Previously saved prefixes are not upgraded with a new hint')
   assert.match(initial.messages[0].content,/Strictly follow the current complete Read results below/)
   assert.doesNotMatch(JSON.stringify(initialPreflightMessages(descriptions,[])),/AGENTS[.]md/)
   await writeFile(name,'')
@@ -88,6 +97,7 @@ test('empty and whitespace-only AGENTS.md never enter the preflight; blanking re
   assert.deepEqual(blank,[])
   const update=nextPreflightCheckpoint(initial,1,descriptions,blank)
   assert.equal(update.messages.length,1)
+  assert.doesNotMatch(JSON.stringify(update.messages),/Please describe the tools you need/)
   assert.match(update.messages[0].content,/earlier versions are no longer current workspace instructions/i)
   assert.equal(nextPreflightCheckpoint(update,2,descriptions,blank),undefined)
   await writeFile(name,'NEW RULE')

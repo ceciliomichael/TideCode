@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {rankDiscovery} from '../electron/ai/codeMode/discovery.ts'
 import {mcpFunctionName} from '../src/shared/mcpNames.ts'
-import {workspaceContracts,terminalContracts} from '../src/shared/workspaceFunctions.ts'
+import {workspaceContracts,terminalContracts} from '../src/shared/builtinFunctions.ts'
 import {mcpExecUsage} from '../src/shared/discoveryPresentation.ts'
 import {formatToolResultMarkdown} from '../electron/ai/codeMode/resultMarkdown.ts'
 

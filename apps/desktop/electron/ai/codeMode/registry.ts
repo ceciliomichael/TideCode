@@ -1,6 +1,6 @@
 import { isMcpFunctionName, maxDescribeFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
-import { skillContracts } from '../../../src/shared/skillFunctions.ts'
+import { skillContracts, readContracts, mutationContracts, terminalContracts } from '../../../src/shared/builtinFunctions.ts'
 import type { SkillsStore } from '../../skills/store.ts'
 import type { McpManager } from '../../mcp/manager.ts'
 import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.ts'
@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { normalizeDiscoveryQuery, rankDiscovery } from './discovery.ts'
 import { discoverySummary, mcpExecUsage } from '../../../src/shared/discoveryPresentation.ts'
 import { DeferredOperation } from './approval.ts'
+import { maxResultBytes } from './executor.ts'
 import { prepareMutation, type PreparedMutation, type MutationName } from './mutations.ts'
 import type { ApprovalMode, MutationPreview, WorkspaceToolReceipt } from '../../../src/shared/ai.ts'
 import path from 'node:path'
@@ -22,7 +23,6 @@ import { excludedSearchDirectory } from '../../projects/searchExclusions.ts'
 import { projectReference, location, absoluteToolPath, protectedMutationPath, protectControlRead, publicPath } from './locations.ts'
 export { projectReference } from './locations.ts'
 import { ImageRead, visionMediaType, maxImageBytes } from './imageRead.ts'
-import { readContracts, mutationContracts, terminalContracts } from '../../../src/shared/workspaceFunctions.ts'
 
 export interface WorkspaceMutationPolicy {
   mode: ApprovalMode
@@ -49,7 +49,7 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 function fields(args: Record<string, unknown>, names: string[]) {
-  if (Object.keys(args).some(key => !names.includes(key))) fail('Unknown parameter. Allowed: ' + names.join(', ') + '. Use describe for exact contracts.')
+  if (Object.keys(args).some(key => !names.includes(key))) fail('Unknown parameter. Allowed: ' + names.join(', ') + '. Use tools.describe for exact contracts.')
 }
 function string(value: unknown, label: string, limit = 4096): string {
   if (typeof value !== 'string' || value.length > limit || value.includes('\0')) fail('Invalid ' + label + '.')
@@ -217,8 +217,8 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       fields(options,['requireApproval'])
       const requestedApproval=bool(options.requireApproval)
       const requiresApproval=policy?.mode==='Approve for me'&&requestedApproval
-      const contracts=(name==='list'||name==='describe')?[...builtins,...(policy&&mcp?mcp.contracts():[])]:builtins
-      if (name === 'list') {
+      const contracts=(name==='discover'||name==='describe')?[...builtins,...(policy&&mcp?mcp.contracts():[])]:builtins
+      if (name === 'discover') {
         fields(args, ['query', 'category', 'limit', 'cursor'])
         const query = args.query === undefined ? '' : string(args.query, 'query', 256)
         const normalizedQuery = normalizeDiscoveryQuery(query)
@@ -246,31 +246,53 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         }
         if(available.length>after&&!page.length)return {status:'error',code:'DISCOVERY_BUDGET',message:'A matching tool summary exceeds the discovery page budget. Use a larger context window.'}
         const result=makeResult(page)
-        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Listed tools'+(query?' - '+query.slice(0,100):''),entries:result.tools,limited:!!result.nextCursor})
+        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Found tools'+(query?' - '+query.slice(0,100):''),entries:result.tools,limited:!!result.nextCursor})
         return result
       }
       if (name === 'describe') {
         fields(args,['name'])
-        const toolName=string(args.name,'tool name',maxDescribeFunctionNameLength).replace(/^tools\./,'')
-        const contract=contracts.find(item=>item.name===toolName)
-        if(!contract)fail('Unknown or unavailable function. Use list to discover exact names.')
-        const availableContract=contract!
-        // Related built-ins work as a workflow, not independent capabilities.
-        // Only return contracts that are actually enabled in this registry.
-        const group=availableContract.category
-        if(group==='terminal'||group==='skills'){
-          const entries=builtins.filter(item=>item.category===group)
-          await onReceipt?.({id:randomUUID(),kind:'discovery',label:group==='terminal'?'Described terminal functions':'Described skill functions',entries})
-          return {kind:'tool-descriptions' as const,category:group,tools:entries.map(item=>({kind:'tool-description' as const,...item}))}
+        const multiple=Array.isArray(args.name)
+        const requested=multiple?args.name as unknown[]:[args.name]
+        if(!requested.length||requested.length>24)fail('Describe expects a name or an array of 1-24 names.')
+        const selected=new Map<string,(typeof contracts)[number]>()
+        for(const rawName of requested){
+          const toolName=string(rawName,'tool name',maxDescribeFunctionNameLength).replace(/^tools\./,'')
+          const contract=contracts.find(item=>item.name===toolName)
+          if(!contract)fail('Unknown or unavailable function. Use tools.discover to discover exact names.')
+          const available=contract!
+          // Terminal and Skills are related workflows; include each enabled
+          // member once even if several of its names were requested.
+          const group=available.category
+          const members=group==='terminal'||group==='skills'?builtins.filter(item=>item.category===group):[available]
+          for(const member of members)selected.set(member.name,member)
         }
-        // Expose only the callable Code Mode contract. Native names remain
-        // private to the MCP dispatcher and approval receipt.
-        const publicContract='inputSchema' in availableContract
-          ? {name:availableContract.name,category:availableContract.category,usage:mcpExecUsage(availableContract.description,availableContract.inputSchema,availableContract.example.code)}
-          : availableContract
-        if('usage' in publicContract && Buffer.byteLength(publicContract.usage)>16000)fail('This MCP function has too many parameter details for Code Mode.')
-        const result={kind:'tool-description' as const,...publicContract}
-        await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Described '+publicContract.name,entries:[publicContract]})
+        const entries=[...selected.values()].map(contract=>{
+          // Expose only the callable Code Mode contract, never native MCP
+          // schemas or names.
+          const publicContract='inputSchema' in contract
+            ? {name:contract.name,category:contract.category,usage:mcpExecUsage(contract.description,contract.inputSchema,contract.example.code)}
+            : contract
+          if('usage' in publicContract && Buffer.byteLength(publicContract.usage)>16000)fail('This MCP function has too many parameter details for Code Mode.')
+          return publicContract
+        })
+        const described=entries.map(item=>({kind:'tool-description' as const,...item}))
+        const group=entries[0].category
+        const grouped=group==='terminal'||group==='skills'
+        const result=multiple?{kind:'tool-descriptions' as const,category:'batch' as const,tools:described}:
+          grouped?{kind:'tool-descriptions' as const,category:group,tools:described}:described[0]
+        if(Buffer.byteLength(JSON.stringify(result))>maxResultBytes)fail('Descriptions exceed the tool result budget. Describe fewer functions per call.')
+        // Preserve one UI receipt per independent contract or related group.
+        // The provider still receives one complete deduplicated result.
+        const publishedGroups=new Set<string>()
+        for(const entry of entries){
+          const category=entry.category
+          const isGroup=category==='terminal'||category==='skills'
+          if(isGroup&&publishedGroups.has(category))continue
+          if(isGroup)publishedGroups.add(category)
+          const receiptEntries=isGroup?entries.filter(item=>item.category===category):[entry]
+          const label=category==='terminal'?'Described terminal functions':category==='skills'?'Described skill functions':'Described '+entry.name
+          await onReceipt?.({id:randomUUID(),kind:'discovery',label,entries:receiptEntries})
+        }
         return result
       }
       if(name==='skill_list'||name==='skill_load'){
@@ -589,7 +611,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
     } catch (error) {
       signal.throwIfAborted()
       const message = workspaceErrorMessage(error, 'Workspace operation failed.')
-      await onReceipt?.({ id: randomUUID(), label: name.charAt(0).toUpperCase()+name.slice(1)+' failed', kind: 'error', message, ...((name==='list'||name==='describe')?{internalDiscovery:true as const}:{}) })
+      await onReceipt?.({ id: randomUUID(), label: (name==='discover'?'Find tools':name.charAt(0).toUpperCase()+name.slice(1))+' failed', kind: 'error', message, ...((name==='discover'||name==='describe')?{internalDiscovery:true as const}:{}) })
       return { status: 'error', code: 'TOOL_ERROR', message }
     }
   }

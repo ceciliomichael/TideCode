@@ -94,5 +94,6 @@ test('Old Read and Dir list results keep their exact historical presentation whi
   const read=description=>({name:'read',category:'workspace',description})
   assert.equal(render(list([read('Read text or images.'),{name:'dir',category:'workspace',description:'List files and folders.'}])),'- read: Read text or images.\n- dir: List files and folders.')
   assert.equal(render(list([read('Read files, images or list directories.')])),'- read: Read files, images or list directories.')
+  assert.equal(render(list([read('Read text, images, or list directories.')])),'- read: Read text, images, or list directories.')
   assert.equal(render(list([read('Older saved file read contract')])),'- read: Read text or images.')
 })

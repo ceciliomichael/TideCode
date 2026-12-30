@@ -45,7 +45,7 @@ global.fetch=async(input,init)=>{
     return new Response(new ReadableStream({start(controller){releaseSummary=()=>{controller.enqueue(encode(body.model,[[{content:handoff},null],[{},'stop']]));controller.close()}}}),{headers:{'content-type':'text/event-stream'}})
   }
   assert.equal(url,mainUrl,'No actual provider network traffic')
-  assert.equal(body.model,mainModel);assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
+  assert.equal(body.model,mainModel);assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec'])
   if(sameModel&&String(body.messages.at(-1)?.content).includes('TideCode automatic context compaction')){
     assert.equal(captures.length,taskRequest)
     const previous=captures.at(-1)

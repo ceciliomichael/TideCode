@@ -79,7 +79,7 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
     const contracts=await listPreflight(registry.dispatch,false,signal)
     if(legacyCatalog){
       // Model already saw full Describe results in this older saved prefix.
-      const {workspaceContracts}=await import('../src/shared/workspaceFunctions.ts')
+      const {workspaceContracts}=await import('../src/shared/builtinFunctions.ts')
       contracts.splice(0,contracts.length,...workspaceContracts.map(contract=>({toolName:'describe',input:{name:contract.name},result:{kind:'tool-description',...contract}})))
       contracts[0]={toolName:'describe',input:{name:'read'},result:{kind:'tool-description',name:'read',category:'workspace',description:'Read text or image; attachment aliases read-only.',parameters:{path:'string',startLine:'number?',lineCount:'number?'},result:'text,startLine,endLine,totalLines,revision,limited or image pixels + metadata; missing leaf: NOT_FOUND',example:{code:'return await tools.read({path:"src/index.ts"})'}}}
       contracts.splice(1,0,{toolName:'describe',input:{name:'dir'},result:{kind:'tool-description',name:'dir',category:'workspace',description:'List directory entries, not file contents. Use "." or "@workspace" for the project root, not "@".',parameters:{path:'string',limit:'number? (100/256 max)',cursor:'string?'},result:'entries:[{name,kind}],nextCursor(null at end)',example:{code:'return await tools.dir({path:"."})'}}})
@@ -102,7 +102,7 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   await run('one','Read hello',{tool:true,legacyCatalog:true})
   const changed=await run('two','Ordinary answer')
   assert.match(JSON.stringify(changed.update),/function contracts have changed/)
-  assert.match(JSON.stringify(changed.update),/Read files, images or list directories/)
+  assert.match(JSON.stringify(changed.update),/Read text, images, or list directories/)
   assert.match(JSON.stringify(changed.update),/describe needed functions again/)
   assert.doesNotMatch(JSON.stringify(changed.update),/tools[.]dir|"name":"dir"/)
   assert.match(JSON.stringify(changed.initial),/tools[.]dir/)

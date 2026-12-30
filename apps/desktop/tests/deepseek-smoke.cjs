@@ -35,7 +35,7 @@ global.fetch=async(input,init)=>{
   const body=JSON.parse(init.body);captures.push(body)
   assert.ok(body.max_tokens<=393216)
   assert.equal(body.stream_options?.include_usage,true)
-  assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
+  assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec'])
   const count=captures.length
   if(count>1){
     const previous=captures[count-2]

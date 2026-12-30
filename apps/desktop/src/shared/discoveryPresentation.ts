@@ -1,3 +1,5 @@
+import { builtinPurposes } from './builtinFunctions.ts'
+
 /** Compact public discovery presentation. Full MCP schemas stay in the host. */
 type Schema = Record<string, unknown>
 const object = (value: unknown): value is Schema => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -70,22 +72,12 @@ export function mcpExecUsage(description: string, schema: Schema, code: string):
   return lines.map(line=>line.replace(/[\u2028\u2029]/g,' ')).join('\n')
 }
 
-const purposes: Record<string,string> = {
-  read:'Read files, images or list directories.',
-  // Preserve the wire presentation of old stored discovery results.
-  dir:'List files and folders.',
-  search:'Find files or text.',
-  create_file:'Create a new text file.',
-  edit_file:'Edit existing text.',
-  delete:'Recycle files or folders.',
-  terminal:'Run a shell command.',
-  monitor:'Read running command output.',
-  terminal_input:'Type text or press a terminal key.',
-  terminate:'Stop a running command.',
-}
+// Keep the retired directory function readable in old saved history.
+const purposes: Record<string,string> = { ...builtinPurposes, dir:'List files and folders.' }
 export function discoverySummary(name:string, description:string, category?:string) {
   // Historical lists may contain the older compact summary or full contract.
   // Only the unified contract (or its own summary) gets the new wording.
+  if(category!=='mcp'&&name==='read'&&description==='Read files, images or list directories.')return description
   if(category!=='mcp'&&name==='read'&&description!==purposes.read&&!description.startsWith('Read text, images or list directory entries by path.'))return 'Read text or images.'
   if (category!=='mcp' && Object.hasOwn(purposes,name)) return purposes[name]
   const clean=line(description)

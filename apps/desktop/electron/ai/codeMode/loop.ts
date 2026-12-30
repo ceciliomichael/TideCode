@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { maxDescribeFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
 import type { AiContextEstimate, AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
-import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, listDescription, listInputSchema, describeDescription, describeInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
+import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens, tokensForCharacters } from '../../../src/shared/tokenEstimate.ts'
@@ -17,28 +16,16 @@ import { cachedSummaryMessage, validateContextSummary } from '../tasks/contextSu
 
 export const codeModeTools = {
   [codeModeToolName]: tool({ description: execDescription, inputSchema: jsonSchema<CodeModeInput>({ ...execInputSchema, required: [...execInputSchema.required] }) }),
-  list: tool({description:listDescription,inputSchema:jsonSchema<Record<string,unknown>>({...listInputSchema,required:[...listInputSchema.required]})}),
-  describe: tool({description:describeDescription,inputSchema:jsonSchema<Record<string,unknown>>({...describeInputSchema,required:[...describeInputSchema.required]})}),
 }
 export type Usage = { inputTokens: number; outputTokens: number }
 type ToolCall = { toolCallId: string; toolName: string; input: unknown; invalid?: boolean; providerExecuted?: boolean }
 function invalidCallReason(call: ToolCall): string | undefined {
   if (call.providerExecuted) return 'The provider tried to execute a tool itself.'
   if (!call.toolCallId) return 'The call has no ID.'
-  if (!Object.hasOwn(codeModeTools,call.toolName)) return 'An undeclared tool was requested; use exec, list or describe.'
+  if (!Object.hasOwn(codeModeTools,call.toolName)) return 'An undeclared tool was requested; use exec with tools.* functions.'
   if (call.invalid) return 'The provider did not supply valid, complete JSON arguments.'+(call.toolName===codeModeToolName?' Supply one code string.':'')
   if (!call.input || typeof call.input !== 'object' || Array.isArray(call.input)) return 'Tool arguments must be a JSON object.'
   const input = call.input as Record<string, unknown>
-  if(call.toolName==='list'){
-    if(Object.keys(input).some(key=>!['query','category','limit','cursor'].includes(key)))return 'List received unexpected argument fields.'
-    for(const key of ['query','category','cursor'])if(input[key]!==undefined&&typeof input[key]!=='string')return 'List text arguments must be strings.'
-    if(input.limit!==undefined&&(typeof input.limit!=='number'||!Number.isInteger(input.limit)||input.limit<1||input.limit>10))return 'List limit must be an integer from 1 to 10.'
-    return
-  }
-  if(call.toolName==='describe'){
-    if(Object.keys(input).some(key=>key!=='name')||typeof input.name!=='string'||!input.name||input.name.length>maxDescribeFunctionNameLength)return 'Describe expects one exact function name.'
-    return
-  }
   if (Object.keys(input).some(key => key !== 'code')) return 'exec received unexpected argument fields.'
   if (typeof input.code !== 'string') return 'exec requires a code string.'
 }
@@ -316,14 +303,6 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     for (const call of calls) {
       signal.throwIfAborted()
       seen.add(call.toolCallId)
-      if(call.toolName==='list'||call.toolName==='describe'){
-        const value=await dispatch(call.toolName,call.input,signal)
-        signal.throwIfAborted()
-        const part:ToolResultPart={type:'tool-result',toolCallId:call.toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(value)}}
-        results.push(part)
-        countResult(part)
-        continue
-      }
       const input = call.input as CodeModeInput
       const refs:ReadImageReference[]=[]
       let imagesStarted=0

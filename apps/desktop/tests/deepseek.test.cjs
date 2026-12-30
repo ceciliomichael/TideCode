@@ -73,7 +73,7 @@ test('native reasoning payloads, complete Code Mode continuations and reasoning 
     assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-key')
     assert.equal(init.redirect,'error')
     const body=JSON.parse(init.body);captures.push(body)
-    assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
+    assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec'])
     assert.equal(body.max_tokens,393216)
     assert.equal(body.reasoning_effort,'high')
     assert.deepEqual(body.thinking,{type:'enabled'})

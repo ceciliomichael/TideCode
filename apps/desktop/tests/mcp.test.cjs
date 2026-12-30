@@ -46,11 +46,11 @@ test('real stdio pagination, MCP discovery, guarded exec, persistence, cancellat
   const receipts=[],approvals=[]
   const policy={mode:'Full access',ask:async p=>{approvals.push(p);return false},apply:async()=>{throw Error('not a workspace change')},recycle:async()=>{}}
   const dispatch=createWorkspaceRegistry(async()=>null,async receipt=>receipts.push(receipt),policy,8192,undefined,undefined,mcp).dispatch
-  const first=await dispatch('list',{category:'mcp'},abort())
+  const first=await dispatch('discover',{category:'mcp'},abort())
   assert.equal(first.tools.length,5);assert.ok(first.nextCursor)
-  const second=await dispatch('list',{category:'mcp',cursor:first.nextCursor,limit:10},abort())
+  const second=await dispatch('discover',{category:'mcp',cursor:first.nextCursor,limit:10},abort())
   assert.equal(second.tools.length,8);assert.equal(second.nextCursor,null)
-  const found=await dispatch('list',{query:'lookup weather'},abort())
+  const found=await dispatch('discover',{query:'lookup weather'},abort())
   const name=found.tools.find(item=>item.category==='mcp').name
   const described=await dispatch('describe',{name},abort())
   assert.equal(name,'mcp.Fixture.lookup_weather')
@@ -78,7 +78,7 @@ test('real stdio pagination, MCP discovery, guarded exec, persistence, cancellat
   await mcp.toggle(id,'lookup_weather',false)
   assert.equal((await pending.complete(abort())).result.status,'error')
   assert.equal((await dispatch('describe',{name},abort())).status,'error')
-  assert.equal((await dispatch('list',{category:'mcp',cursor:first.nextCursor},abort())).status,'error','Pages are invalidated if enabled results change')
+  assert.equal((await dispatch('discover',{category:'mcp',cursor:first.nextCursor},abort())).status,'error','Pages are invalidated if enabled results change')
   assert.equal((await executeCodeMode('return await tools.'+name+'({text:"blocked"})',dispatch,abort())).status,'error')
   assert.ok(store.configs[0].disabledTools.includes('lookup_weather'))
   assert.ok(!mcp.contracts().some(item=>item.name===name))

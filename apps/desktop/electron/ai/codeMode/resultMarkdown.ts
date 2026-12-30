@@ -68,10 +68,16 @@ function format(value: unknown, depth = 0): string {
       (value.nextCursor===null||typeof value.nextCursor==='string')&&value.tools.every(tool=>record(tool)&&
         typeof tool.name==='string'&&typeof tool.category==='string'&&typeof tool.description==='string'&&hasOnly(tool,['name','category','description']))) {
     return [
-      ...value.tools.map(tool=>'- '+tool.name+': '+discoverySummary(tool.name,tool.description,tool.category)),
+      ...value.tools.map(tool=>'- '+tool.name+': '+(tool.category==='skills'?tool.description:discoverySummary(tool.name,tool.description,tool.category))),
       ...(typeof value.hint==='string'?[value.hint]:[]),
       ...(value.nextCursor!==null?[field('nextCursor',value.nextCursor)]:[])
     ].join('\n') || 'No matching functions.'
+  }
+  if(value.kind==='tool-descriptions'&&value.category==='batch'&&
+      hasOnly(value,['kind','category','tools'])&&Array.isArray(value.tools)&&value.tools.length>0&&
+      value.tools.every(tool=>record(tool)&&tool.kind==='tool-description'&&typeof tool.name==='string'&&typeof tool.category==='string')) {
+    return ['These functions are now described. Use only the functions you need; do not describe them again.',
+      ...value.tools.map(tool=>format(tool,depth+1))].join('\n\n')
   }
   if(value.kind==='tool-descriptions'&&(value.category==='terminal'||value.category==='skills')&&
       hasOnly(value,['kind','category','tools'])&&Array.isArray(value.tools)&&value.tools.length>0&&value.tools.length<=4&&
