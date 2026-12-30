@@ -32,6 +32,7 @@ global.fetch=async(input,init)=>{
   assert.equal(auth,'Bearer '+key)
   const body=JSON.parse(init.body);captures.push(body)
   assert.ok(body.max_tokens<=393216)
+  assert.equal(body.stream_options?.include_usage,true)
   assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
   const count=captures.length
   if(count===1){
@@ -123,8 +124,21 @@ app.whenReady().then(async()=>{
   await label('Add project')
   await until(()=>js(()=>document.querySelector('[aria-label="Conversation"]')?.innerText.includes('Start a conversation in Alpha')),'Actual project selected')
   await until(()=>js(()=>[...document.querySelectorAll('[role="combobox"][aria-label="Model"]')].some(el=>el.getClientRects().length&&el.innerText.includes('DeepSeek-V4.1-Flash'))),'DeepSeek Flash selected by default')
+  const emptyContext = await js(()=>Number([...document.querySelectorAll('[data-context-indicator]')].find(el=>el.getClientRects().length)?.dataset.contextUsed))
+  assert.ok(emptyContext>=1400&&emptyContext<=1800,'New thread has a four-character estimate, not a byte count: '+emptyContext)
   await effort('Medium')
   await turn('Inspect hello.txt','Read verified.')
+  const firstHistory=await js(()=>window.tidecodeChatHistory.list())
+  assert.ok(firstHistory.ok)
+  const thread=firstHistory.value.find(thread=>thread.providerProfileId===account.id)
+  assert.ok(thread)
+  const saved=await until(async()=>{
+    const r=await js(id=>window.tidecodeChatHistory.read(id),thread.id)
+    return r.ok&&r.value.at(-1)?.live?.status==='completed'?r.value.at(-1).live:false
+  },'Completed context snapshot')
+  assert.equal(saved.contextEstimate.characterEstimate,true)
+  assert.equal(saved.usage.inputTokens,110,'Actual provider usage is retained independently')
+
   await effort('Low')
   await turn('Reply without tools','Second answer.')
   await win.webContents.reload()

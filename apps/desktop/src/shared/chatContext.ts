@@ -19,22 +19,16 @@ export interface ContextEstimate {
   conversationTokens?: number
   systemTokens: number
   contextWindowTokens?: number
+  lastInputTokens?: number
 }
 
-/** Conservative immediate estimate without allocating another UTF-8 copy of
- * the conversation. The model-aware worker and provider framing supersede it. */
+/** Lightweight presentation estimate, never used for request admission. */
+export function estimateDisplayTokens(text: string) {
+  return Math.ceil(text.length / 4)
+}
+
 export function quickConversationEstimate(messages: readonly AiTextMessage[]) {
-  let bytes = messages.length ? 3 : 0
-  for (const {content} of messages) {
-    bytes += 4
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i)
-      if (code < 0x80) bytes++
-      else if (code < 0x800) bytes += 2
-      else if (code >= 0xd800 && code <= 0xdbff && content.charCodeAt(i+1) >= 0xdc00 && content.charCodeAt(i+1) <= 0xdfff) {
-        bytes += 4; i++
-      } else bytes += 3
-    }
-  }
-  return bytes
+  let tokens = messages.length ? 3 : 0
+  for (const {content} of messages) tokens += 4 + estimateDisplayTokens(content)
+  return tokens
 }

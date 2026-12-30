@@ -446,7 +446,7 @@ test('upfront contracts and exec round-trip through both providers; approval set
         messages:Array.isArray(body.messages)?body.messages.filter(message=>['system','developer'].includes(message.role)):undefined,
         input:Array.isArray(body.input)?body.input.filter(message=>['system','developer'].includes(message.role)):undefined,
         tools:body.tools,example:codeModeExample}
-      assert.equal(estimates[index].systemTokens,Math.min(estimates[index].usedTokens,await (await import('../electron/ai/tokenEstimate.ts')).estimateTokens(JSON.stringify(system),provider==='compatible')))
+      assert.equal(estimates[index].systemTokens,Math.min(estimates[index].usedTokens,Math.ceil(JSON.stringify(system).length/4)))
     }
     assert.deepEqual(calls,['list','describe','read','dir','read'])
     assert.deepEqual(receipts.map(r=>r.kind),['discovery','discovery','read','list','read'])
@@ -767,6 +767,6 @@ test('custom output allowance uses remaining model context rather than a 4096-to
   await runCodeMode(req,contextWindow,true,abort(),event=>{if(event.type==='context')estimates.push(event.estimate)},reg.dispatch,(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step))
   assert.equal(requests.length,2)
   assert.ok(requests[1].body.max_tokens<requests[0].body.max_tokens,'Continuation accounts for the newly generated file content')
-  assert.deepEqual(estimates.map(e=>e.usedTokens),requests.map(r=>r.bytes))
+  assert.deepEqual(estimates.map(e=>e.usedTokens),requests.map(r=>Math.ceil(JSON.stringify(r.body).length/4)))
   assert.equal(await readFile(path.join(root,'landing.html'),'utf8'),html)
 })

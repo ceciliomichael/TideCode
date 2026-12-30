@@ -14,9 +14,9 @@ test('local tokenizer handles concurrent jobs and resumes after idle without cha
 })
 
 
-test('instant estimate matches conservative UTF-8 cost without allocating encoded strings', () => {
+test('instant display estimate uses four characters per token and keeps admission separate', () => {
   const inputs = ['ASCII', 'Français', '中文 🧪', '\ud800', '\udc00']
   const messages = inputs.map(content => ({ role: 'user', content }))
-  assert.equal(quickConversationEstimate(messages), 3 + inputs.reduce((sum,text)=>sum + Buffer.byteLength(text) + 4,0))
+  assert.equal(quickConversationEstimate(messages), 3 + inputs.reduce((sum,text)=>sum + Math.ceil(text.length/4) + 4,0))
   assert.equal(quickConversationEstimate([]),0)
 })

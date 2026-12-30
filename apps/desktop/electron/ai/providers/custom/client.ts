@@ -58,7 +58,7 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
   const mapping = deepSeek?undefined:reasoningBody(model.reasoning, request.effort)
   const provider = createOpenAICompatible({
     name: 'tidecode-custom', baseURL, ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
-    includeUsage: false,
+    includeUsage: deepSeek,
     ...(deepSeek?{supportsMultiPartToolContent:true}:{}),
     transformRequestBody: body => {
       if(deepSeek)return deepSeekBody(body,model,request.effort)

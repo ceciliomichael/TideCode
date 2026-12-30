@@ -5,6 +5,7 @@ import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, exe
 import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens } from '../tokenEstimate.ts'
+import { estimateDisplayTokens } from '../../../src/shared/chatContext.ts'
 import { ImageRead } from './imageRead.ts'
 import { materializeReadImages, snapshotReadImage, withoutEncodedImages, type CodeModeImageStorage, type ReadImageReference } from './visionTransport.ts'
 import type { CodeModeDispatch } from './registry.ts'
@@ -73,12 +74,13 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const steps: ModelMessage[] = []
   let usage: Usage | undefined
   let imageTokens=0,imageCount=0
-  const estimateInput=async(body:Record<string,unknown>)=>{
-    if(!imageCount)return estimateContext(JSON.stringify(body),custom)
+  const textForEstimate=(body:Record<string,unknown>)=>{
+    if(!imageCount)return JSON.stringify(body)
     const sanitized=withoutEncodedImages(body)
     if(sanitized.count!==imageCount)throw new Error('The selected provider did not serialize the image tool results correctly.')
-    return await estimateContext(JSON.stringify(sanitized.value),custom)+imageTokens
+    return JSON.stringify(sanitized.value)
   }
+  const estimateInput=async(body:Record<string,unknown>)=>await estimateContext(textForEstimate(body),custom)+imageTokens
   const admit = async (body: string) => {
     signal.throwIfAborted()
     const serialized = JSON.parse(body) as Record<string, unknown>
@@ -92,13 +94,15 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       serialized.max_tokens = Math.min(options?.maxOutputTokens??contextWindow,Math.max(0, contextWindow - upperInput - margin))
       body = JSON.stringify(serialized)
     }
-    const usedTokens = imageCount ? await estimateInput(serialized) : await estimateContext(body, custom)
+    const countableText = imageCount ? textForEstimate(serialized) : body
+    const admittedTokens = await estimateContext(countableText, custom)+imageTokens
+    const usedTokens = estimateDisplayTokens(countableText)+imageTokens
     const system = { instructions: serialized.instructions,
       messages: Array.isArray(serialized.messages) ? serialized.messages.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined,
       input: Array.isArray(serialized.input) ? serialized.input.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined, tools: serialized.tools, example, ...(preflight.length?{preflight:formattedPreflight}:{}) }
-    const systemTokens = Math.min(usedTokens, await estimateContext(JSON.stringify(system), custom))
-    emit({ id: request.id, type: 'context', estimate: { usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow } })
-    if (contextWindow - usedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)) throw new ContextLimitError(contextWindow)
+    const systemTokens = Math.min(usedTokens, estimateDisplayTokens(JSON.stringify(system)))
+    emit({ id: request.id, type: 'context', estimate: { usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true } })
+    if (contextWindow - admittedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)) throw new ContextLimitError(contextWindow)
     return body
   }
   // Every continuation admits its actual growing history. Stop, context and
