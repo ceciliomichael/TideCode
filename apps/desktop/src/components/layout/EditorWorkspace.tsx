@@ -1304,17 +1304,20 @@ export function EditorWorkspace({
     </div>, visualHost)}
     {enabled && <footer className={styles.workspaceStatus} aria-label="Editor status">
       <NotificationCenter />
-      {branchName && <button type="button" className={styles.gitBranch} title="Switch branch" aria-label={'Git branch: ' + branchName}
-        aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
-        <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>
-      </button>}
+      {branchName && <Tooltip content="Switch branch" side="top" className={styles.statusTooltip}>
+        <button type="button" className={styles.gitBranch} aria-label={'Git branch: ' + branchName}
+          aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
+          <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>
+        </button>
+      </Tooltip>}
+      {onManageUsage && <Tooltip content="Open ChatGPT usage in your browser" side="top" className={styles.statusTooltip + ' ' + styles.manageUsage}>
+        <button type="button" className={styles.gitBranch} onClick={onManageUsage}>
+          <ExternalLink size={13} aria-hidden="true" /><span>Manage usage</span>
+        </button>
+      </Tooltip>}
       <EditorDocumentStatus filename={statusFile}
         editor={statusFile && searchEditor?.projectId === openProjectId && searchEditor?.path === statusFile ? searchEditor.editor : undefined}
         retained={statusFile && previewId ? editorModels.position(previewId) : undefined} />
-      {onManageUsage && <button type="button" className={styles.gitBranch + ' ' + styles.manageUsage}
-        title="Open ChatGPT usage in your browser" onClick={onManageUsage}>
-        <ExternalLink size={13} aria-hidden="true" /><span>Manage usage</span>
-      </button>}
     </footer>}
       {enabled && branchPicker && branchPicker === openProjectId && <BranchPickerDialog key={branchPicker} projectId={branchPicker}
         onSwitch={switchGitBranch} onClose={() => setBranchPicker(undefined)} />}

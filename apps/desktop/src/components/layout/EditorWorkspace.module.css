@@ -34,7 +34,11 @@
 .gitBranch:focus-visible { outline: 1px solid var(--ss-muted); outline-offset: -1px; }
 .gitBranch svg { flex: none; }
 .gitBranch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.manageUsage { flex: none; }
+.statusTooltip { min-width: 0; height: 100%; }
+.statusTooltip > span:first-child { min-width: 0; height: 100%; }
+.manageUsage { flex: none; margin-inline-start: auto; }
+.manageUsage + .documentStatus { margin-inline-start: 0; }
+.documentStatus[aria-hidden="true"] { display: none; }
 .chatLayout, .editorLayout { --terminal-height: 260px; }
 .chatLayout {
   display: grid;

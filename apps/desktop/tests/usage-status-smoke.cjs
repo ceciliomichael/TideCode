@@ -11,6 +11,7 @@ const tempRoot = fs.realpathSync(os.tmpdir())
 const scratch = fs.mkdtempSync(path.join(tempRoot, 'tidecode-usage-status-'))
 const home = path.join(scratch, 'home'), profile = path.join(scratch, 'profile'), project = path.join(scratch, 'Fixture')
 for (const folder of [home, profile, project]) fs.mkdirSync(folder)
+fs.writeFileSync(path.join(project, 'sample.txt'), 'Sample text\n')
 app.setPath('home', home)
 app.setPath('userData', profile)
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] })
@@ -69,12 +70,27 @@ app.whenReady().then(async () => {
   await click('button', 'Editor View')
   await click('button', 'Back to app')
   await until(present, 'ChatGPT status action')
+  await click('[aria-label="Project files"] button', 'sample.txt')
+  await until(() => js(() => document.querySelector('[data-editor-status-language]')?.textContent), 'document status')
+  const buttonSelector = 'footer[aria-label="Editor status"] button'
   const aligned = await js(() => {
     const footer = document.querySelector('footer[aria-label="Editor status"]')
     const button = [...footer.querySelectorAll('button')].find(el => el.textContent.trim() === 'Manage usage')
-    return Math.abs(footer.getBoundingClientRect().right - button.getBoundingClientRect().right) < 1
+    const documentStatus = footer.querySelector('[data-editor-status-language]').parentElement
+    return button.getBoundingClientRect().right <= documentStatus.getBoundingClientRect().left + 1
+      && Math.abs(footer.getBoundingClientRect().right - documentStatus.getBoundingClientRect().right) < 1
+      && button.getBoundingClientRect().left > footer.getBoundingClientRect().left + footer.clientWidth / 2
+      && !button.hasAttribute('title')
   })
-  assert.ok(aligned, 'Manage usage is aligned to the right edge')
+  assert.ok(aligned, 'Manage usage is on the right, before document status')
+  await js(selector => {
+    const button = [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === 'Manage usage')
+    button.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
+  }, buttonSelector)
+  await until(() => js(() => {
+    const tip = [...document.querySelectorAll('[role="tooltip"]')].find(el => el.textContent === 'Open ChatGPT usage in your browser')
+    return tip?.getClientRects().length && getComputedStyle(tip).visibility === 'visible'
+  }), 'standard Manage usage tooltip')
   await click('footer[aria-label="Editor status"] button', 'Manage usage')
   await until(() => opened.length === 1, 'external browser request')
   assert.deepEqual(opened, ['https://chatgpt.com/settings/usage'])
