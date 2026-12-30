@@ -48,11 +48,12 @@ interface ChatMessageRowProps {
   revertTarget?: ChatMessage
   onRevert?: (message: ChatMessage) => void
   standaloneRevert: boolean
+  actionsBusy?: boolean
   deferLayout?: boolean
   onBranch?: (turnId: string) => Promise<void>
 }
 
-const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,compact,showDiscovery,showFailedCalls,lastInTurn,editComposer,onEdit,revertTarget,onRevert,standaloneRevert,deferLayout,onBranch}:ChatMessageRowProps) {
+const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,compact,showDiscovery,showFailedCalls,lastInTurn,editComposer,onEdit,revertTarget,onRevert,standaloneRevert,deferLayout,onBranch,actionsBusy}:ChatMessageRowProps) {
   const edit = onEdit ? () => onEdit(message) : undefined
   const revert = revertTarget?.turnId && onRevert ? { turnId: revertTarget.turnId, invoke: () => onRevert(revertTarget) } : undefined
   const finalText = finalAssistantText(message.text, message.live?.textSegments)
@@ -71,14 +72,15 @@ const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,
           {finalText && <AssistantBody message={message.text === finalText ? message : {...message,text:finalText}} compact={compact} streaming={message.live?.status === 'running' && message.live.activityPhase === 'text'} />}
           {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
           {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
-          {lastInTurn && (copyText || revert) && <ResponseActions text={copyText} finishedAt={copyText ? message.live?.finishedAt : undefined} revert={revert}
+          {lastInTurn && (copyText || revert) && <ResponseActions text={copyText}
+            finishedAt={message.live?.status !== 'running' ? message.live?.finishedAt : undefined} revert={revert} disabled={actionsBusy}
             onBranch={copyText && onBranch && message.live?.status === 'completed' ? () => onBranch(message.live!.id) : undefined} />}
         </>
     ) : (
       editComposer ??
         <>
           <ChatUserMessage threadId={threadId} projectId={projectId} text={message.text} draft={message.draft} onEdit={edit} />
-          {revert && standaloneRevert && <ResponseActions revert={revert} />}
+          {revert && standaloneRevert && <ResponseActions revert={revert} disabled={actionsBusy} />}
         </>
     )}
   </article>
@@ -103,6 +105,7 @@ interface ChatMessagesProps {
   projectId?: string
   onEditMessage?: (message: ChatMessage) => void
   onRevertMessage?: (message: ChatMessage) => void
+  actionsBusy?: boolean
   editingTurnId?: string
   revertPreview?: boolean
   editComposer?: ReactNode
@@ -116,7 +119,7 @@ const streamedIntro = [
 ].join('\n\n')
 
 const responseTimeFormat = new Intl.DateTimeFormat(undefined, {hour:'numeric', minute:'2-digit'})
-function ResponseActions({ text, onBranch, finishedAt, revert }: { text?: string; onBranch?: () => Promise<void>; finishedAt?: number; revert?: { turnId: string; invoke: () => void } }) {
+function ResponseActions({ text, onBranch, finishedAt, revert, disabled }: { disabled?: boolean; text?: string; onBranch?: () => Promise<void>; finishedAt?: number; revert?: { turnId: string; invoke: () => void } }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle')
   const [branching, setBranching] = useState(false)
   useEffect(() => {
@@ -137,14 +140,14 @@ function ResponseActions({ text, onBranch, finishedAt, revert }: { text?: string
       </IconButton>
     </Tooltip>}
     {onBranch && <Tooltip content="Branch">
-      <IconButton className={styles.messageAction} size="sm" variant="ghost" label="Branch in new chat" type="button" disabled={branching}
+      <IconButton className={styles.messageAction} size="sm" variant="ghost" label="Branch in new chat" type="button" disabled={branching || disabled}
         onClick={async () => { setBranching(true); try { await onBranch() } finally { setBranching(false) } }}>
         <GitBranch size={16} aria-hidden="true" />
       </IconButton>
     </Tooltip>}
     {revert && <Tooltip content="Revert">
       <IconButton className={styles.messageAction} size="sm" variant="ghost" label="Revert and edit this message" type="button"
-        data-revert-turn={revert.turnId} onClick={revert.invoke}>
+        data-revert-turn={revert.turnId} disabled={disabled} onClick={revert.invoke}>
         <Undo2 size={16} aria-hidden="true" />
       </IconButton>
     </Tooltip>}
@@ -185,7 +188,7 @@ function MockAssistant({ message, demo, compact, lastInTurn }: {
 // App-authored provider prefix shown in the conversation. These bubbles
 // are rendered separately from real messages and have no edit/revert/actions.
 export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
-  visible = true, compact = false, tabId, threadId, projectId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
+  visible = true, compact = false, tabId, threadId, projectId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage, actionsBusy }: ChatMessagesProps) {
   const approvalDock = useRef<ChatApprovalHandle>(null)
   const collapseOnScroll = useCallback(() => approvalDock.current?.collapse(), [])
   const streaming = messages.some(message => message.live?.status === 'running' || (message.demo && mockRunEndAt(message.demo) > Date.now()))
@@ -274,7 +277,7 @@ export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, lo
   const revertMessage = useCallback((message: ChatMessage) => rowActions.current.onRevertMessage?.(message), [])
   const branchMessage = useCallback(async (turnId: string) => { await rowActions.current.onBranchMessage?.(turnId) }, [])
   return (
-    <div className={styles.viewport} data-chat-tab-content={tabId} data-revert-preview={revertPreview || undefined}>
+    <div className={styles.viewport} data-ss-scrollbar-host="" data-chat-tab-content={tabId} data-revert-preview={revertPreview || undefined}>
     <section ref={scrollArea} className={styles.scrollArea} data-workspace-edge-fade data-chat-following={following} data-long-history={longHistory || undefined} aria-label={visible ? "Conversation" : undefined} onClick={navigateFragment}>
       {loading ? <div aria-busy="true" /> : messages.length === 0 ? (
         <div className={styles.empty} data-empty-thread>
@@ -296,7 +299,7 @@ export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, lo
               message={message} threadId={threadId} projectId={projectId} compact={compact} showDiscovery={showDiscovery} showFailedCalls={showFailedCalls} lastInTurn={lastInTurn}
               editComposer={editing ? editComposer : undefined}
               onEdit={message.role === 'user' && !!message.turnId && visible && onEditMessage ? editMessage : undefined}
-              revertTarget={revertTarget} onRevert={revertTarget ? revertMessage : undefined}
+              revertTarget={revertTarget} onRevert={revertTarget ? revertMessage : undefined} actionsBusy={actionsBusy}
               deferLayout={longHistory && index < messages.length - 40 && message.role === 'assistant' && message.live?.status !== 'running' && !message.demo}
               standaloneRevert={message.role === 'user' && !!revertTarget?.turnId && !replyTurns.has(revertTarget.turnId)}
               onBranch={onBranchMessage ? branchMessage : undefined}

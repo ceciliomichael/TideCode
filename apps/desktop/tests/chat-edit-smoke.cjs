@@ -3,7 +3,7 @@ const path = require('node:path')
 
 // The harness supplies a production Electron window and disposable project/home.
 // All provider traffic uses its synthetic OAuth and Responses fixtures.
-module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors }) => {
+module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors, holdRevert }) => {
   const field = label => 'Array.from(document.querySelectorAll(' + JSON.stringify('textarea[aria-label="' + label + '"]') + ')).find(e=>e.getClientRects().length)'
   const main = field('Message'), edit = field('Edit message')
   const users = 'Array.from(document.querySelectorAll(\'[aria-label="You"]\')).filter(e=>e.getClientRects().length)'
@@ -67,6 +67,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
     const button = await js(revert(target) + '.getBoundingClientRect().toJSON()')
     await mouse('mouseMoved',rect.left+rect.width/2,button.top+button.height/2)
     await until(`getComputedStyle(${revert(target)}.closest('[class*="responseActions"]')).opacity==='1'`,'Assistant turn hover reveals Revert')
+    await wait(180) // Let the previous pointer's ghost hover transition settle.
     const baseStyle = await js(`(() => { const s=getComputedStyle(${revert(target)}); return {color:s.color, background:s.backgroundColor, shadow:s.boxShadow, transform:s.transform} })()`)
     await mouse('mouseMoved',button.left+button.width/2,button.top+button.height/2)
     try { await until(`getComputedStyle(${revert(target)}).color!==${JSON.stringify(baseStyle.color)}`,'Undo icon changes foreground on direct hover') }
@@ -84,11 +85,23 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
     assert.ok(point,'Blank chat point outside the inline editor')
     await mouse('mousePressed',point.x,point.y,true);await mouse('mouseReleased',point.x,point.y)
   }
-  const awaitReasoning = async () => {
+  const awaitReasoning = async (verifyHover=true) => {
     const reasoning = assistants + '.at(-1)?.querySelector("[data-worked-steps] button")'
     await until('!!' + reasoning,'Actual provider reasoning has arrived',100)
     if (await js(reasoning+'.getAttribute("aria-expanded") === "false"')) await js(reasoning+'.click()')
     await until(assistants + '.at(-1)?.textContent.includes("Reviewing the request") && !' + assistants + '.at(-1)?.querySelector("[data-response-body]")?.textContent?.trim()','Nonempty reasoning without assistant answer',100)
+    if (!verifyHover) return
+    // The live reasoning row and the eventual text response share one
+    // in-flow footer; hovering activity must expose its allowed actions.
+    const owner=assistants+'.at(-1)'
+    const actionRow=owner+`.querySelector('[class*="responseActions"]')`
+    await js(reasoning+'.scrollIntoView({block:"center"})')
+    await wait(80)
+    const point=await js(reasoning+'.getBoundingClientRect().toJSON()')
+    await mouse('mouseMoved',point.x+point.width/2,point.y+point.height/2)
+    await until('!!'+actionRow+' && getComputedStyle('+actionRow+').opacity==="1"','Hovering Thinking reveals the message footer')
+    assert.ok(await js(`(()=>{const article=${owner},row=${actionRow};return getComputedStyle(row).position==='static'&&Math.abs(article.getBoundingClientRect().bottom-row.getBoundingClientRect().bottom)<1})()`),'Live footer shares the exact bottom edge of the actual message')
+    await mouse('mouseMoved',1,1)
   }
 
   await click('Settings')
@@ -142,6 +155,33 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   assert.equal((await read((await savedThreads())[0].id)).at(-1).live.status,'cancelled')
   assert.equal(await js(users+'.length'),1)
 
+  // A later Revert must not remove the older reasoning-only turn's action
+  // footer during the asynchronous preparation, before the editor opens.
+  await setText(main,'EDIT second turn layout')
+  await send()
+  await awaitDone()
+  await until(users+'.length===2','Second message follows the stopped first message')
+  await js(revert(lastUser)+'.scrollIntoView({block:"center"})')
+  await wait(100)
+  const previousFooter=revert(firstUser)+`.closest('[class*="responseActions"]')`
+  const priorPositions=`(()=>{const r=${previousFooter},u=${lastUser};return {footerTop:r.getBoundingClientRect().top,footerHeight:r.getBoundingClientRect().height,userTop:u.getBoundingClientRect().top}})()`
+  const beforeLayout=await js(priorPositions)
+  const releaseRevert=holdRevert()
+  try {
+    const point=await js(revert(lastUser)+'.getBoundingClientRect().toJSON()')
+    const x=point.x+point.width/2,y=point.y+point.height/2
+    await mouse('mouseMoved',x,y)
+    await mouse('mousePressed',x,y,true)
+    await mouse('mouseReleased',x,y)
+    await until(revert(firstUser)+'.disabled && '+revert(lastUser)+'.disabled','Existing action slots remain disabled during preparation')
+    assert.deepEqual(await js(priorPositions),beforeLayout,'A pending second-turn Revert does not remove the previous footer or move the selected message')
+    assert.equal(await js('!!'+edit),false,'Editor does not open before the workspace preview finishes')
+  } finally { releaseRevert() }
+  await until('!!'+edit,'Second-turn Revert opens its own inline composer')
+  await clickChatOutside()
+  await until('!'+edit,'Cancel restores the second turn without truncating history')
+  assert.equal(await js(users+'.length'),2)
+
   // Explicit early Revert still returns the exact draft.
   await newThread()
   await bindBoth(main,pending)
@@ -160,7 +200,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const workingStatus = assistants + `.at(-1)?.querySelector('[aria-label="Assistant is working"]')`
   await until('!!' + workingStatus, 'Pre-reasoning loading status is visible')
   assert.equal(await js('getComputedStyle(' + workingStatus + ').userSelect'),'none','Animated loading text cannot be selected')
-  await awaitReasoning()
+  await awaitReasoning(false)
   assert.equal(await js('getComputedStyle(' + assistants + '.at(-1).querySelector("[data-worked-steps] button")).userSelect'),'none','Thinking control cannot be selected')
   assert.notEqual(await js('getComputedStyle(' + assistants + '.at(-1).querySelector("[data-worked-steps] strong")).userSelect'),'none','Reasoning content remains selectable')
   await awaitDone()
@@ -267,6 +307,8 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const conversation = "document.querySelector('[aria-label=Conversation]')"
   await js(`(() => { const scroller=${conversation}, field=${edit}; field.focus(); field.setSelectionRange(field.value.length,field.value.length); scroller.scrollTop += field.getBoundingClientRect().top-(scroller.getBoundingClientRect().bottom-50) })()`)
   await wait(120)
+  const actionScroll=await js(`(()=>{const area=${conversation},article=[...area.querySelectorAll('article[aria-label="Assistant"]')].at(-1),row=article.querySelector('[class*="responseActions"]');if(!row)return null;const initial=area.scrollTop,before=row.getBoundingClientRect().top,articleBefore=article.getBoundingClientRect().bottom;area.scrollTop=initial>30?initial-30:initial+30;const delta=area.scrollTop-initial,after=row.getBoundingClientRect().top,articleAfter=article.getBoundingClientRect().bottom;area.scrollTop=initial;return {delta,shift:after-before,anchor:articleAfter-articleBefore}})()`)
+  assert.ok(actionScroll&&Math.abs(actionScroll.delta)>1&&Math.abs(actionScroll.shift+actionScroll.delta)<1&&Math.abs(actionScroll.anchor-actionScroll.shift)<1,'Response footer scrolls with the actual article: '+JSON.stringify(actionScroll))
   const anchorRoom = await js(`(() => { const field=${edit}, rect=field.getBoundingClientRect(); return {below:innerHeight-rect.bottom, above:rect.top, vh:innerHeight} })()`)
   assert.ok(anchorRoom.above>anchorRoom.below && anchorRoom.below<Math.min(216,anchorRoom.vh*.33)+34,'Fixture positions inline edit near the bottom: '+JSON.stringify(anchorRoom))
   await win.webContents.insertText('@')

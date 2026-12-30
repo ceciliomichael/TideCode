@@ -171,6 +171,7 @@ let directoryHold
 let creationAckHold
 let creationRelistSeen
 let historyListHold
+let revertPreviewHold
 let attachmentHoverHold
 let attachmentHoverRequests=0
 let modelRefreshHold
@@ -203,6 +204,7 @@ ipcMain.handle = (channel, listener) => register(channel, async (event, ...args)
     if (rejectCommitAction) return {ok:false,message:'Synthetic commit refusal'}
   }
   if (channel === 'tidecode:chat:list' && historyListHold) await historyListHold
+  if (channel === 'tidecode:ai:preview-revert' && revertPreviewHold) await revertPreviewHold
   if(channel==='tidecode:chat:attachment-preview'){attachmentHoverRequests++;if(attachmentHoverHold)await attachmentHoverHold}
   if(channel==='tidecode:ai:redo-revert'&&rejectNextRedo){rejectNextRedo=false;return {ok:false,message:'Synthetic redo refusal'}}
   if (channel === 'tidecode:ai:start' && process.argv.includes('--code-mutation-only') && args[0]?.text==='Notification fixture') {
@@ -2010,6 +2012,20 @@ app.whenReady().then(async () => {
       assert.deepEqual(saved[1].live.reasoningSegments.map(block=>block.receiptIndex),[0,3,4])
       assert.deepEqual(saved[1].live.reasoningSegments.map(block=>saved[1].live.reasoning.slice(block.start,block.end)),['Finding the tools','Reading the project file','Preparing the answer'])
       assert.ok(saved[1].live.contextEstimate.systemTokens>0)
+      const replySelector='[aria-label="Conversation"] article[aria-label="Assistant"]'
+      const actionRow=`document.querySelector('${replySelector} [class*="responseActions"]')`
+      const workToggle=`document.querySelector('${replySelector} [data-activity-kind="work"] > button')`
+      await js(workToggle+'.click()')
+      const toolRow=`[...document.querySelectorAll('${replySelector} [data-worked-steps] button')].find(button=>button.textContent.includes('Read src/main.ts'))`
+      await until('!!'+toolRow,'Completed Read receipt is visible')
+      await js(toolRow+'.scrollIntoView({block:"center"})')
+      await wait(100)
+      const toolBounds=await js(toolRow+'.getBoundingClientRect().toJSON()')
+      await mouse('mouseMoved',toolBounds.x+toolBounds.width/2,toolBounds.y+toolBounds.height/2)
+      await until(`getComputedStyle(${actionRow}).opacity==='1'`,'Hovering an actual tool receipt reveals the completed response footer')
+      assert.ok(await js(`(()=>{const a=document.querySelector('${replySelector}'),r=${actionRow};return getComputedStyle(r).position==='static'&&Math.abs(a.getBoundingClientRect().bottom-r.getBoundingClientRect().bottom)<1&&!!r.querySelector('button[aria-label="Copy response"]')})()`),'Completed footer is anchored below the response, with Copy')
+      await mouse('mouseMoved',1,1)
+      await js(workToggle+'.click()')
       const inkGaps=async(expanded)=>{
         const visual=await js(`(()=>{const area=document.querySelector('[aria-label="Conversation"]');area.scrollTop=area.scrollHeight;const article=area.querySelector('article[aria-label="Assistant"]'),answer=article.querySelector('[data-response-body] p');const labels=[...article.querySelectorAll('[aria-label="Agent activity"] button > span, [data-activity-kind="message"] p')].filter(el=>el.getClientRects().length);return {rects:[...(${expanded}?labels:labels.slice(0,1)),answer].map(el=>el.getBoundingClientRect().toJSON()),viewport:innerWidth}})()`)
         await wait(100)
@@ -2992,7 +3008,8 @@ app.whenReady().then(async () => {
     }
 
     if (editingSmoke) {
-      await require('./chat-edit-smoke.cjs')({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors })
+      await require('./chat-edit-smoke.cjs')({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors,
+        holdRevert:()=>{let release;revertPreviewHold=new Promise(resolve=>{release=resolve});return ()=>{release();revertPreviewHold=undefined}} })
       app.exit(0)
       return
     }
@@ -3809,7 +3826,7 @@ app.whenReady().then(async () => {
       const contextRect = await js(`document.querySelector('[data-context-indicator]').getBoundingClientRect().toJSON()`)
       await mouse('mouseMoved', contextRect.x + contextRect.width / 2, contextRect.y + contextRect.height / 2)
       await until(`[...document.querySelectorAll('[role=tooltip]')].some(el => el.matches(':popover-open') && el.textContent.includes('/ 272k tokens') && !el.textContent.includes('TideCode default'))`, 'Empty context shows concise used over total tokens')
-      await until(`[...document.querySelectorAll('[role=tooltip]')].some(el => el.matches(':popover-open') && el.querySelector('[data-conversation-tokens]')?.textContent === '0' && Number(el.querySelector('[data-system-tokens]')?.textContent.replaceAll(',','')) > 0)`, 'Empty hover breakdown contains conversation and system')
+      await until(`[...document.querySelectorAll('[role=tooltip]')].some(el => el.matches(':popover-open') && el.querySelector('[data-conversation-tokens]')?.textContent === '0' && Number(el.querySelector('[data-system-tokens]')?.textContent.replaceAll(',','')) > 0 && Number(el.querySelector('[data-preflight-tokens]')?.textContent.replaceAll(',','')) > 0)`, 'Empty hover breakdown contains conversation, system and preflight')
       await mouse('mouseMoved',1,1)
       await type('Message','Hello from TideCode ' + 'test width '.repeat(70))
       assert.ok(await js(`(() => { const button = document.querySelector('button[aria-label="Send message"]'); const icon = button.querySelector('svg'); return button.getBoundingClientRect().width === 32 && button.getBoundingClientRect().height === 32 && icon.getBoundingClientRect().width === 16 && getComputedStyle(icon).strokeWidth === '2px' })()`), 'V1 Send button geometry')
@@ -3829,7 +3846,7 @@ app.whenReady().then(async () => {
       assert.equal(await js(`getComputedStyle(document.querySelector('[aria-label="Agent activity"] [data-worked-steps]')).paddingInlineStart`), '0px', 'Streaming activity starts flush')
       await until(`(() => { const message = document.querySelector('[aria-label="Assistant"]'); return message?.textContent.includes('Hello from ChatGPT') && !message.textContent.includes('END OF RESPONSE') })()`, 'A single large provider delta renders incrementally')
       assert.ok(await js(`(() => { const assistant = document.querySelector('[aria-label="Assistant"]'); const thought = assistant.querySelector('[data-worked-steps] button'); const response = assistant.querySelector('[data-response-body]'); return Math.abs(thought.getBoundingClientRect().left - response.getBoundingClientRect().left) < 1 })()`), 'Streaming Thought and text share a flat left edge')
-      await until(`Number(document.querySelector('[data-context-indicator]')?.dataset.contextUsed) === ${promptTokens} && !!document.querySelector('button[aria-label="Stop response"]')`, 'The current input estimate remains stable as output streams')
+      await until(`Number(document.querySelector('[data-context-indicator]')?.dataset.contextUsed)  > ${promptTokens} && !!document.querySelector('button[aria-label="Stop response"]')`, 'The context estimate grows live as output streams')
       await until(`document.querySelector('[aria-label="Assistant"]')?.textContent.includes('END OF RESPONSE')`, 'Actual AI SDK streams the entire reply into Chat')
       await until(`!!document.querySelector('button[aria-label="Send message"]')`, 'Successful terminal event releases running state')
       if (providerComposerSmoke) {
@@ -3844,7 +3861,7 @@ app.whenReady().then(async () => {
         app.exit(0); return
       }
       await until(`document.querySelectorAll('button[aria-label="Copy response"]').length === 1`, 'One copy action follows the final reply')
-      assert.ok(await js(`(() => {const button=document.querySelector('button[aria-label="Copy response"]'), row=button.closest('[class*="responseActions"]'), article=button.closest('article'), a=article.getBoundingClientRect(), r=row.getBoundingClientRect();return Math.abs(article.querySelector('[data-response-body]').getBoundingClientRect().right-[...row.querySelectorAll('button svg')].at(-1).getBoundingClientRect().right)<5 && Math.abs(a.bottom-r.bottom)<1 && getComputedStyle(article).paddingBottom === '30px' })()`), 'V1 action row is positioned at the right edge with matching bottom spacing')
+      assert.ok(await js(`(() => {const button=document.querySelector('button[aria-label="Copy response"]'), row=button.closest('[class*="responseActions"]'), article=button.closest('article'), a=article.getBoundingClientRect(), r=row.getBoundingClientRect();return Math.abs(article.querySelector('[data-response-body]').getBoundingClientRect().right-[...row.querySelectorAll('button svg')].at(-1).getBoundingClientRect().right)<5 && Math.abs(a.bottom-r.bottom)<1 && getComputedStyle(row).position === 'static' })()`), 'V1 action row is positioned at the right edge with matching bottom spacing')
       assert.ok(await js(`(() => { const b=document.querySelector('button[aria-label="Copy response"]'), t=b.closest('[class*="responseActions"]').querySelector('time'); return !!t && Number.isFinite(Date.parse(t.dateTime)) && t.getBoundingClientRect().right < b.getBoundingClientRect().left })()`), 'Local completion time precedes the Copy action')
       await mouse('mouseMoved', 1, 1)
       assert.equal(await js(`getComputedStyle(document.querySelector('button[aria-label="Copy response"]').closest('[class*="responseActions"]')).opacity`), '0', 'Response copy is hidden until hover or focus')
@@ -3862,7 +3879,7 @@ app.whenReady().then(async () => {
       await js(`document.querySelector('[aria-label="Agent activity"] button').click()`)
       await until(`Number(document.querySelector('[data-context-indicator]')?.dataset.contextUsed) >= 100 && document.querySelector('[data-context-indicator]')?.dataset.contextMax === '272000'`, 'Current request estimate uses the selected model TideCode default context window')
       await mouse('mouseMoved', contextRect.x + contextRect.width / 2, contextRect.y + contextRect.height / 2)
-      await until(`[...document.querySelectorAll('[role=tooltip]')].some(el => el.matches(':popover-open') && Number(el.querySelector('[data-conversation-tokens]')?.textContent.replaceAll(',','')) + Number(el.querySelector('[data-system-tokens]')?.textContent.replaceAll(',','')) === Number(document.querySelector('[data-context-indicator]').dataset.contextUsed) && Number(el.querySelector('[data-system-tokens]')?.textContent.replaceAll(',','')) > 0)`, 'Completed hover breakdown reconciles the current input estimate and nonzero system')
+      await until(`[...document.querySelectorAll('[role=tooltip]')].some(el => el.matches(':popover-open') && Number(el.querySelector('[data-conversation-tokens]')?.textContent.replaceAll(',','')) + Number(el.querySelector('[data-system-tokens]')?.textContent.replaceAll(',','')) + Number(el.querySelector('[data-preflight-tokens]')?.textContent.replaceAll(',','')) === Number(document.querySelector('[data-context-indicator]').dataset.contextUsed) && Number(el.querySelector('[data-system-tokens]')?.textContent.replaceAll(',','')) > 0)`, 'Completed hover breakdown reconciles the current input estimate and nonzero system')
       await mouse('mouseMoved',1,1)
       await type('Message','No summary requested')
       await click('Send message')

@@ -23,7 +23,7 @@ export function Table({
   ...props
 }: TableProps) {
   return (
-    <div className={cx(s.wrap, wrapperClassName)} data-variant={variant}>
+    <div className={cx(s.wrap, wrapperClassName)} data-variant={variant} data-ss-scrollbar-host="">
       <div className={s.scroll}>
         <table
           {...props}

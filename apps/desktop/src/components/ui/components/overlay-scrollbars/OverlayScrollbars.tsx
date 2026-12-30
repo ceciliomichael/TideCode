@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import {
   axes,
   findScrollTargets,
-  getLayerHost,
+  isLocalLayerHost,
   readThumb,
   setScrollPosition,
   scrollTargetBy,
@@ -60,7 +60,10 @@ function paint(bar: Bar, target: HTMLElement | null, axis: ScrollAxis) {
     hide(bar);
     return;
   }
-  const host = getLayerHost(target);
+  const { host } = geometry;
+  const local = isLocalLayerHost(host);
+  if (bar.layer.hasAttribute("data-local") !== local)
+    bar.layer.toggleAttribute("data-local", local);
   if (bar.layer.parentElement !== host) host.append(bar.layer);
   const rect = bar.layer.getBoundingClientRect();
   const layerStyle = getComputedStyle(bar.layer);

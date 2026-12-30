@@ -174,11 +174,29 @@
 .assistantMessage :is(h1, h2, h3) { font-size: 17px; line-height: 1.35; }
 .assistantMessage [role="note"] { font-size: var(--chat-message-font-size); }
 
-:is(.assistantMessage, .userMessage):has(> .responseActions) { padding-block-end: calc(24px + var(--chat-block-gap)); }
-.responseActions { position: absolute; inset-block-end: 0; inset-inline: calc(var(--chat-message-inset) - 4px); display: flex; justify-content: flex-end; align-items: center; gap: 4px; opacity: 0; pointer-events: none; }
+/* The footer is part of the message's normal scroll layout, not a separately
+ * positioned layer. Reserve the same space even when hidden so scrolling,
+ * expanding activity, and streaming do not move the footer over content. */
+.responseActions {
+  display: flex;
+  flex: none;
+  min-height: 24px;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.assistantMessage > .responseActions { margin-inline: -4px; }
+.userMessage > .responseActions {
+  margin-block-start: var(--chat-block-gap);
+  margin-inline: calc(var(--chat-message-inset) - 4px);
+}
 .responseTime { font-size: 12px; line-height: 16px; color: var(--ss-muted); white-space: nowrap; font-variant-numeric: tabular-nums; margin-inline-end: 4px; }
-:is(.assistantMessage, .userMessage):is(:hover, :has(.messageAction:focus-visible)) > .responseActions,
-.userMessage:hover + .assistantMessage > .responseActions { opacity: 1; pointer-events: auto; }
+/* All of the assistant row, including activity headers and expanded tool
+ * results, owns the same footer. Keyboard navigation exposes it as well. */
+:is(.assistantMessage, .userMessage):is(:hover, :has(:focus-visible)) > .responseActions,
+.userMessage:is(:hover, :has(:focus-visible)) + .assistantMessage > .responseActions { opacity: 1; pointer-events: auto; }
 .messageAction.messageAction {
   --ss-control-height-sm: 24px;
   --ss-icon-size-sm: 16px;

@@ -374,6 +374,7 @@ export function CodeBlock({
       data-wrap={wrapped || undefined}
       data-copy-only={(!showHeader && copy) || undefined}
       data-code-block=""
+      data-ss-scrollbar-host=""
     >
       {showHeader ? (
         <CodeHeader

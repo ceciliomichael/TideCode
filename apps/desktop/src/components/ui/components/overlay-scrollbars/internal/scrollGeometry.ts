@@ -25,6 +25,7 @@ export interface ScrollThumb {
   scale: number;
   rtl: boolean;
   clip: ClipBox;
+  host: HTMLElement;
 }
 
 export const axes = ["vertical", "horizontal"] as const;
@@ -39,9 +40,29 @@ function isTopLayerHost(node: HTMLElement) {
   return node.matches("dialog[open]") || (CSS.supports("selector(:popover-open)") && node.matches(":popover-open"));
 }
 
+export function isLocalLayerHost(node: HTMLElement) {
+  return node.hasAttribute("data-ss-scrollbar-host") && !isTopLayerHost(node);
+}
+
 export function getLayerHost(target: HTMLElement): HTMLElement {
+  // An explicitly positioned, non-scrolling surface can host its own overlay.
+  // Unlike a viewport-fixed portal, this layer moves with compositor scrolling
+  // of every outer container, even while the main thread is busy rendering.
+  // Never leap across another scroller: that would detach an inner thumb again.
+  let local = true;
   for (let node: HTMLElement | null = target; node; node = node.parentElement) {
     if (isTopLayerHost(node)) return node;
+    if (!local || node === target || !isLocalLayerHost(node)) continue;
+    // Only inspect intermediary layout when an actual local host exists.
+    for (let parent: HTMLElement | null = target.parentElement; parent && parent !== node; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if ((clipOverflow.test(style.overflowX) && parent.scrollWidth > parent.clientWidth + 1) ||
+          (clipOverflow.test(style.overflowY) && parent.scrollHeight > parent.clientHeight + 1)) {
+        local = false;
+        break;
+      }
+    }
+    if (local) return node;
   }
   return document.body;
 }
@@ -199,7 +220,14 @@ export function readThumb(
     ? visualViewport.width : document.documentElement.clientWidth;
   const viewportHeight = visualViewport?.scale === 1
     ? visualViewport.height : document.documentElement.clientHeight;
-  const visible = {
+  const host = getLayerHost(track);
+  // Local overlays are clipped natively by outer scrollports. Calculating
+  // their track from a viewport intersection would change the thumb's travel
+  // as its entire component moves in or out of the outer viewport.
+  const local = isLocalLayerHost(host);
+  const visible = local ? {
+    left: box.left, top: box.top, right: box.right, bottom: box.bottom,
+  } : {
     left: Math.max(0, box.left),
     top: Math.max(0, box.top),
     right: Math.min(viewportWidth, box.right),
@@ -208,7 +236,6 @@ export function readThumb(
   const surfaces = isPage(track)
     ? []
     : [{ box, radii: cornerRadii(track, box, trackStyle) }];
-  const host = getLayerHost(track);
   for (
     let parent = track.parentElement;
     parent && track !== host && !isPage(track);
@@ -293,6 +320,7 @@ export function readThumb(
     scale,
     rtl,
     clip: roundedClip(visible, surfaces),
+    host,
   };
 }
 

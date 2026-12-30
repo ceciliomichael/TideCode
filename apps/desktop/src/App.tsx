@@ -324,10 +324,11 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     onRemoveFollowUp:chat.removeFollowUp, onMoveFollowUp:chat.moveFollowUp, onResumeFollowUps:chat.resumeFollowUps,
   }
   const editProps = {
-    onBranchMessage: chat.active && typeof window.tidecodeChatHistory?.branch === 'function' && !editing.edit?.busy
+    onBranchMessage: chat.active && typeof window.tidecodeChatHistory?.branch === 'function'
       ? (turnId: string) => chat.branchChat(chat.active!.id,turnId) : undefined,
     onEditMessage: chat.active && !chat.active.archived && !editing.edit?.busy && !editing.editUnavailable ? editing.begin : undefined,
-    onRevertMessage: chat.active && !chat.active.archived && !editing.edit?.busy && !editing.editUnavailable ? editing.beginRevert : undefined,
+    onRevertMessage: chat.active && !chat.active.archived ? editing.beginRevert : undefined,
+    actionsBusy: !!editing.edit?.busy || editing.editUnavailable,
     editingTurnId: editing.edit?.turnId,
     revertPreview: !!editing.edit?.preview,
     editComposer: editing.edit && !editing.edit.preparing ? <ChatComposer key={editing.edit.turnId} {...composerProps} running={false}
