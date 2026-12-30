@@ -12,6 +12,8 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 
 - [Workspace redesign](2026-12-16/workspace-redesign.md): editor navigation and history regression fix.
 
+- [Prompt-cache audit](2026-12-30/prompt-cache-audit.md): measurable V2 prefix stability and causes of lost reusable context.
+
 ## Timeline
 
 - [2026-12-11](2026-12-11/index.md): V2 repository, chat workspace and settings foundation.

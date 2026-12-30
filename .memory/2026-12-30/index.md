@@ -5,3 +5,4 @@
 - [MCP integration](mcp-integration.md): setup and per-tool toggles, current SDK, discovery and execution.
 - [Chat View launcher](../../docs/architecture/desktop.md): 05:21 PH restored New thread using the active conversation project regardless of sidebar filter; no unassigned creation. Native Windows Code Mode and command-menu smoke passed.
 - [DeepSeek integration and V1 welcome](deepseek-provider.md): first-class provider, reasoning controls and history; native empty-thread design, local checkpoints.
+- [Prompt-cache audit](prompt-cache-audit.md): actual wire-prefix tests across three providers, mutable AGENTS preflight and missing cache diagnostics; proposed fixes awaiting approval.
