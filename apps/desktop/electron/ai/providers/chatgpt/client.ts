@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { smoothStream, streamText } from 'ai'
+import { createProviderStreamIdle } from '../streamIdle.ts'
 import { codeModeTools, ContextLimitError, type CodeModeStep } from '../../codeMode/loop.ts'
 import type { AiRunRequest, AiRunEvent, ServiceTier } from '../../../../src/shared/ai'
 
@@ -50,48 +51,56 @@ export async function streamChat(token: string, request: AiRunRequest, signal: A
     }
     return response
   } })
-  const result = streamText({ model: provider.responses(request.model), messages: step?.messages ?? request.messages, ...(step ? { tools: codeModeTools } : {}), ...(request.system ? { system: request.system } : {}),
-    providerOptions: { openai: { store: false, ...(request.effort ? { reasoningEffort: request.effort, ...(request.effort !== 'none' && !request.task ? { reasoningSummary: 'auto' as const } : {}) } : {}) } },
-    abortSignal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]), maxRetries: 0, includeRawChunks: true,
-    ...(request.task || step || fast ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: presentationChunk }) } : {}) })
-  let completed = false, toolStreaming = false
-  const reasoningParts = new Set<string>()
-  let reasoningTail = ''
-  for await (const part of result.fullStream) {
-    signal.throwIfAborted()
-    if (part.type === 'text-delta') { toolStreaming = false; emit({ id: request.id, type: 'text', delta: part.text }) }
-    else if (part.type === 'reasoning-start') { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: '' }) }
-    else if (part.type === 'reasoning-delta' && part.text) {
-      toolStreaming = false
-      // OpenAI assigns each summary part its own SDK reasoning ID. Separate
-      // parts as Markdown paragraphs, but preserve ordinary deltas verbatim.
-      const newPart = !reasoningParts.has(part.id)
-      const trailing = reasoningTail.match(/\n*$/)?.[0].length ?? 0
-      const leading = part.text.match(/^\n*/)?.[0].length ?? 0
-      const separator = newPart && reasoningParts.size > 0 ? '\n'.repeat(Math.max(0, 2 - trailing - leading)) : ''
-      reasoningParts.add(part.id)
-      const delta = separator + part.text
-      reasoningTail = (reasoningTail + delta).slice(-2)
-      emit({ id: request.id, type: 'reasoning', delta })
-    }
-    else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
-      if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
-    }
-    else if (part.type === 'raw') {
-      const raw = part.rawValue as { type?: string; response?: {service_tier?:string;error?:{code?:string;param?:string}} } | null
-      if (raw?.type === 'response.completed') {
-        completed = true
-        if (fast && raw.response?.service_tier !== 'fast' && raw.response?.service_tier !== 'priority')
-          throw new Error(raw.response?.service_tier ? 'ChatGPT did not use Fast service tier. Choose Standard or retry.' : 'ChatGPT did not confirm Fast service tier. Choose Standard or retry.')
+  const idle = createProviderStreamIdle(signal)
+  try {
+    const result = streamText({ model: provider.responses(request.model), messages: step?.messages ?? request.messages, ...(step ? { tools: codeModeTools } : {}), ...(request.system ? { system: request.system } : {}),
+      providerOptions: { openai: { store: false, ...(request.effort ? { reasoningEffort: request.effort, ...(request.effort !== 'none' && !request.task ? { reasoningSummary: 'auto' as const } : {}) } : {}) } },
+      abortSignal: idle.signal, maxRetries: 0, includeRawChunks: true,
+      ...(request.task || step || fast ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: presentationChunk }) } : {}) })
+    let completed = false, toolStreaming = false
+    const reasoningParts = new Set<string>()
+    let reasoningTail = ''
+    for await (const part of result.fullStream) {
+      idle.touch()
+      idle.signal.throwIfAborted()
+      if (part.type === 'text-delta') { toolStreaming = false; emit({ id: request.id, type: 'text', delta: part.text }) }
+      else if (part.type === 'reasoning-start') { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: '' }) }
+      else if (part.type === 'reasoning-delta' && part.text) {
+        toolStreaming = false
+        // OpenAI assigns each summary part its own SDK reasoning ID. Separate
+        // parts as Markdown paragraphs, but preserve ordinary deltas verbatim.
+        const newPart = !reasoningParts.has(part.id)
+        const trailing = reasoningTail.match(/\n*$/)?.[0].length ?? 0
+        const leading = part.text.match(/^\n*/)?.[0].length ?? 0
+        const separator = newPart && reasoningParts.size > 0 ? '\n'.repeat(Math.max(0, 2 - trailing - leading)) : ''
+        reasoningParts.add(part.id)
+        const delta = separator + part.text
+        reasoningTail = (reasoningTail + delta).slice(-2)
+        emit({ id: request.id, type: 'reasoning', delta })
       }
-      if (fast && raw?.type === 'response.failed' && (raw.response?.error?.param === 'service_tier' || raw.response?.error?.code === 'subscription_sharing_unsupported_capability'))
-        throw new Error('ChatGPT rejected Fast service tier for this account or model. Choose Standard.')
-      if (raw?.type === 'response.failed' || raw?.type === 'response.incomplete') throw new Error('ChatGPT response did not complete.')
-    } else if (part.type === 'error') throw budgetError ?? tierError ?? new Error(step?.imageCount ? 'ChatGPT could not process the image tool result. Check that the selected model supports image input.' : 'ChatGPT request failed. Check your connection and plan usage.')
-  }
-  signal.throwIfAborted()
-  if (!completed) throw new Error('ChatGPT stream ended before completion.')
-  if (step) step.complete({ messages: await result.responseMessages, calls: await result.toolCalls, finishReason: await result.finishReason })
-  const usage = await result.totalUsage
-  if (usage.inputTokens !== undefined && usage.outputTokens !== undefined) return { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
+      else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
+        if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
+      }
+      else if (part.type === 'raw') {
+        const raw = part.rawValue as { type?: string; response?: {service_tier?:string;error?:{code?:string;param?:string}} } | null
+        if (raw?.type === 'response.completed') {
+          completed = true
+          if (fast && raw.response?.service_tier !== 'fast' && raw.response?.service_tier !== 'priority')
+            throw new Error(raw.response?.service_tier ? 'ChatGPT did not use Fast service tier. Choose Standard or retry.' : 'ChatGPT did not confirm Fast service tier. Choose Standard or retry.')
+        }
+        if (fast && raw?.type === 'response.failed' && (raw.response?.error?.param === 'service_tier' || raw.response?.error?.code === 'subscription_sharing_unsupported_capability'))
+          throw new Error('ChatGPT rejected Fast service tier for this account or model. Choose Standard.')
+        if (raw?.type === 'response.failed' || raw?.type === 'response.incomplete') throw new Error('ChatGPT response did not complete.')
+      } else if (part.type === 'error') throw budgetError ?? tierError ?? new Error(step?.imageCount ? 'ChatGPT could not process the image tool result. Check that the selected model supports image input.' : 'ChatGPT request failed. Check your connection and plan usage.')
+    }
+    idle.signal.throwIfAborted()
+    if (!completed) throw new Error('ChatGPT stream ended before completion.')
+    if (step) step.complete({ messages: await result.responseMessages, calls: await result.toolCalls, finishReason: await result.finishReason })
+    const usage = await result.totalUsage
+    if (usage.inputTokens !== undefined && usage.outputTokens !== undefined) return { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
+  } catch (error) {
+    if (signal.aborted) throw signal.reason
+    if (idle.timedOut) throw new Error('ChatGPT stopped responding for 3 minutes. Retry or choose another model.')
+    throw error
+  } finally { idle.close() }
 }

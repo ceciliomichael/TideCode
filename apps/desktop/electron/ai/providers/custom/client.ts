@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { smoothStream, streamText } from 'ai'
+import { createProviderStreamIdle } from '../streamIdle.ts'
 import { codeModeTools, ContextLimitError, type CodeModeStep } from '../../codeMode/loop.ts'
 import type { AiRunEvent, AiRunRequest } from '../../../../src/shared/ai'
 import type { CustomModel } from '../../../../src/shared/customProviders'
@@ -94,30 +95,20 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
       return response
     },
   })
-  // DeepSeek supports very large generations. Keep the existing stall
-  // protection without a fixed wall-clock deadline for a healthy stream.
-  const idleController=deepSeek?new AbortController():undefined
-  let idleTimer:ReturnType<typeof setTimeout>|undefined
-  const resetIdle=()=>{
-    if(!idleController)return
-    clearTimeout(idleTimer)
-    idleTimer=setTimeout(()=>idleController.abort(new Error('DeepSeek stream timed out.')),180_000)
-    idleTimer.unref()
-  }
-  resetIdle()
+  const idle = createProviderStreamIdle(signal)
   try {
     const response = streamText({
       model: provider.chatModel(request.model), messages: step?.messages ?? request.messages, maxRetries: 0,
       ...(step ? { tools: codeModeTools } : {}),
       ...(request.system ? { system: request.system } : {}),
       ...(request.task ? { maxOutputTokens: request.taskOutputTokens??1024 } : {}),
-      abortSignal: AbortSignal.any([signal,idleController?.signal??AbortSignal.timeout(180_000)]),
+      abortSignal: idle.signal,
       ...(request.task || step || deepSeek ? { onError: () => undefined } : {}), ...(!request.task ? { experimental_transform: smoothStream({ delayInMs: 16, chunking: 'word' }) } : {}),
     })
     let finished = false, toolStreaming = false
     for await (const part of response.fullStream) {
-      resetIdle()
-      signal.throwIfAborted()
+      idle.touch()
+      idle.signal.throwIfAborted()
       if (part.type === 'text-delta') { toolStreaming = false; emit({ id: request.id, type: 'text', delta: part.text }) }
       else if (part.type === 'reasoning-start') { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: '' }) }
       else if (part.type === 'reasoning-delta' && part.text) { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: part.text }) }
@@ -130,7 +121,7 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
         finished = true
       }
     }
-    signal.throwIfAborted()
+    idle.signal.throwIfAborted()
     if (!finished) throw new Error('Custom provider stream ended before completion.')
     if (step) step.complete({ messages: await response.responseMessages, calls: await response.toolCalls, finishReason: await response.finishReason })
     const usage = await response.totalUsage
@@ -138,7 +129,7 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
   } catch {
     if (signal.aborted) throw signal.reason
     if (budgetError) throw budgetError
-    if(idleController?.signal.aborted)throw new Error('DeepSeek stopped responding. Retry or choose another model.')
+    if(idle.timedOut)throw new Error((deepSeek?'DeepSeek':'Custom provider')+' stopped responding for 3 minutes. Retry or choose another model.')
     if(deepSeek&&providerStatus){
       if(providerStatus===401||providerStatus===403)throw new Error('DeepSeek rejected the API key or access. Check the connection.')
       if(providerStatus===402)throw new Error('DeepSeek API balance is insufficient. Top up your account or choose another provider.')
@@ -149,5 +140,5 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
     if (step?.imageCount) throw new Error('Custom provider could not process the image tool result. Check that the selected model and endpoint support image input.')
     // Provider errors may contain full request bodies, URLs and secrets.
     throw new Error(deepSeek?'DeepSeek request failed. Check your API key, balance, model and reasoning settings.':'Custom provider request failed. Check the model, connection and reasoning settings.')
-  } finally { clearTimeout(idleTimer) }
+  } finally { idle.close() }
 }
