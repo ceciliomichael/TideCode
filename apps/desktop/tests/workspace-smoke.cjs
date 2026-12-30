@@ -422,7 +422,7 @@ app.whenReady().then(async () => {
             end.response.service_tier=body.service_tier==='fast'?'fast':'default'
             if(instructions==='Tier tool fixture'&&!outputs.length){
               await new Promise(resolve=>{releaseTierStep=resolve})
-              events=call('return await tools.dir({path:"."})',0)
+              events=call('return await tools.read({path:"."})',0)
             }else events=reply(instructions==='Tier tool fixture'?'Fast tool complete.':'Standard reply.')
           }
           else if(instructions==='Read restored fixture'){
@@ -432,7 +432,7 @@ app.whenReady().then(async () => {
           else if(chatLinksSmoke)events=reply('[Documentation](https://example.org/docs?q=one#start)\n\nhttp://example.org/plain\n\n[Email](mailto:test@example.org)\n\n[Blocked](file:///C:/Windows/)')
           else if(instructions?.startsWith('Main composer '))events=reply(instructions+' complete.')
           else if(!instructions)events=reply('Hello.')
-          else if(outputs.length===0)events=call('return await tools.dir({path:"src"})',0)
+          else if(outputs.length===0)events=call('return await tools.read({path:"src"})',0)
           else if(outputs.length===1){
             assert.equal(markdownValue(outputs[0].output,'runtime'),undefined)
             if(instructions==='Write fixture')assert.match(latest,/<tool_options>.*requireApproval:true/)
@@ -492,7 +492,7 @@ app.whenReady().then(async () => {
           assert.match(body.input[1].content[0].text,/<instructions>/)
           assert.doesNotMatch(body.input[1].content[0].text,/PRIVATE PROJECT RULE|<workspace_functions>/)
           const startup=body.input.filter(item=>item.type==='function_call_output'&&item.call_id.startsWith('call_tidecode_preflight_'))
-          assert.equal(startup.length,10)
+          assert.equal(startup.length,9)
           assert.ok(startup.some(item=>/tools.create_file/.test(item.output)))
           assert.match(startup.at(-1).output,/AGENTS.md[\s\S]*PRIVATE PROJECT RULE/)
           assert.deepEqual(body.input.filter(item=>item.type==='function_call'&&item.call_id.startsWith('call_tidecode_preflight_')).map(item=>item.call_id),startup.map(item=>item.call_id))
@@ -524,18 +524,18 @@ app.whenReady().then(async () => {
           }
           let events
           if(round===1) {
-            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call({query:'read file'},'code_mode_hidden_list','list',2),...call({name:'read'},'code_mode_hidden_describe','describe',3),...call('return await tools.dir({path:"@workspace"})','code_mode_read_contract','exec',4),end]
+            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call({query:'read file'},'code_mode_hidden_list','list',2),...call({name:'read'},'code_mode_hidden_describe','describe',3),...call('return await tools.read({path:"@workspace"})','code_mode_read_contract','exec',4),end]
           } else if(round===2) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read_contract')
             assert.match(output.output,/Directory listing/)
-            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read text or images\.$/)
+            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read files, images or list directories\.$/)
             assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_describe'&&item.type==='function_call_output').output,/return await tools\.read/)
             assert.equal(markdownValue(output.output,'runtime'),undefined,'No approval mode metadata in results')
             events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call({code:'return await tools.read({path:"@workspace/src/main.ts"})'},'code_mode_read', 'exec',2),end]
           } else if(round===4) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
-            events=[begin,...thought('Checking current tools'),...call('return await tools.dir({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
+            events=[begin,...thought('Checking current tools'),...call('return await tools.read({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
           } else if(round===6){
             events=[begin,...thought('Finding MCP functions'),...call({category:'mcp',query:'routes.check_subdomain'},'mcp_hidden_list','list'),end]
           } else if(round===7){
@@ -558,7 +558,7 @@ app.whenReady().then(async () => {
           } else if(round===11){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='failed_create')
             assert.match(result.output,/error/i,'Hidden failure remains available to the model')
-            events=[begin,...thought('Recovering from the failure'),...call('return await Promise.all([tools.read({path:"src/main.ts"}),tools.dir({path:"src"})])','recovered_batch'),end]
+            events=[begin,...thought('Recovering from the failure'),...call('return await Promise.all([tools.read({path:"src/main.ts"}),tools.read({path:"src",startLine:1,lineCount:100})])','recovered_batch'),end]
           } else if(round===12){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='recovered_batch')
             assert.match(result.output,/const answer = 42/)

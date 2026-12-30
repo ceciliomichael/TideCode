@@ -71,7 +71,8 @@ export function mcpExecUsage(description: string, schema: Schema, code: string):
 }
 
 const purposes: Record<string,string> = {
-  read:'Read text or images.',
+  read:'Read files, images or list directories.',
+  // Preserve the wire presentation of old stored discovery results.
   dir:'List files and folders.',
   search:'Find files or text.',
   create_file:'Create a new text file.',
@@ -82,6 +83,9 @@ const purposes: Record<string,string> = {
   terminate:'Stop a running command.',
 }
 export function discoverySummary(name:string, description:string, category?:string) {
+  // Historical lists may contain the older compact summary or full contract.
+  // Only the unified contract (or its own summary) gets the new wording.
+  if(category!=='mcp'&&name==='read'&&description!==purposes.read&&!description.startsWith('Read text, images or list directory entries by path.'))return 'Read text or images.'
   if (category!=='mcp' && Object.hasOwn(purposes,name)) return purposes[name]
   const clean=line(description)
   return clean.length<=160?clean:clean.slice(0,157).trimEnd()+'...'

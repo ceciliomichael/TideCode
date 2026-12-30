@@ -73,10 +73,15 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   const registry=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()})
   const captures=[]
   let round=0
-  const run=async(id,text,{tool=false,threadId='thread',approvalMode='Full access',replace}={})=>{
+  const run=async(id,text,{tool=false,threadId='thread',approvalMode='Full access',replace,legacyCatalog=false}={})=>{
     const trace=[]
     const history=await store.begin({id,threadId,projectId:'project',title:'Fixture',profileId:profile.id,model:model.id,text,approvalMode,replace},signal,undefined,trace)
-    const current=await store.prepareProviderPreflight(id,await describePreflight(registry.dispatch,false,signal),await cache.read(threadId,root,signal))
+    const contracts=await describePreflight(registry.dispatch,false,signal)
+    if(legacyCatalog){
+      contracts[0]={toolName:'describe',input:{name:'read'},result:{kind:'tool-description',name:'read',category:'workspace',description:'Read text or image; attachment aliases read-only.',parameters:{path:'string',startLine:'number?',lineCount:'number?'},result:'text,startLine,endLine,totalLines,revision,limited or image pixels + metadata; missing leaf: NOT_FOUND',example:{code:'return await tools.read({path:"src/index.ts"})'}}}
+      contracts.splice(1,0,{toolName:'describe',input:{name:'dir'},result:{kind:'tool-description',name:'dir',category:'workspace',description:'List directory entries, not file contents. Use "." or "@workspace" for the project root, not "@".',parameters:{path:'string',limit:'number? (100/256 max)',cursor:'string?'},result:'entries:[{name,kind}],nextCursor(null at end)',example:{code:'return await tools.dir({path:"."})'}}})
+    }
+    const current=await store.prepareProviderPreflight(id,contracts,await cache.read(threadId,root,signal))
     trace.push(...current.update)
     let stepIndex=0,answer=''
     const send=(req,signal,emit,step)=>{
@@ -91,8 +96,13 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
     await store.checkpoint(id,answer,'',2,null,{id,type:'completed',usage})
     return current
   }
-  await run('one','Read hello',{tool:true})
-  await run('two','Ordinary answer')
+  await run('one','Read hello',{tool:true,legacyCatalog:true})
+  const changed=await run('two','Ordinary answer')
+  assert.match(JSON.stringify(changed.update),/function contracts have changed/)
+  assert.match(JSON.stringify(changed.update),/Read text, images or list directory entries/)
+  assert.doesNotMatch(JSON.stringify(changed.update),/tools[.]dir|"name":"dir"/)
+  assert.match(JSON.stringify(changed.initial),/tools[.]dir/)
+  assertPrefix(captures[1],captures[2],provider+' old catalog prefix retained across removal')
   await store.close();store=new ChatStore(home);cache=new WorkspaceInstructionCache()
   const newer=new Date(Date.now()+3000);await utimes(agents,newer,newer)
   assert.deepEqual((await run('three','After reload',{approvalMode:'Approve for me'})).update,[])

@@ -64,7 +64,7 @@ test('image reads are guarded; an exact attachment alias works without a project
   assert.deepEqual(got,{kind:'image',path:'@attachments/photo.png',mediaType:'image/png',byteLength:pixels.length,width:128,height:128})
   assert.equal(projectCalls,0);assert.equal(attachmentReads,1)
   assert.equal(receipts[0].kind,'image');assert.equal(receipts[0].width,128)
-  for(const args of [{path:'@attachments/../photo.png'},{path:'@attachments/other/photo.png'},{path:'@attachments/photo.png',lineCount:1}]){
+  for(const args of [{path:'@attachments/../photo.png'},{path:'@attachments/other/photo.png'},{path:'@attachments/photo.png',lineCount:1},{path:'@attachments/photo.png',limit:2},{path:'@attachments/photo.png',cursor:'invalid'}]){
     assert.equal((await dispatch('read',args,signal())).status,'error')
   }
   assert.equal((await dispatch('dir',{path:'@attachments/photo.png'},signal())).status,'error')

@@ -88,6 +88,7 @@ test('legacy primer and stored result wrapper are upgraded without exposing appr
     assert.equal(context.at(-1).content,'Hello')
     assert.deepEqual(JSON.parse(context.find(m=>m.role==='tool').content[0].output.value),{kind:'directory',entries:[]})
     assert.equal(context.find(m=>m.role==='tool').content[0].toolCallId,'fixture')
+    assert.equal(context.find(m=>m.role==='assistant'&&Array.isArray(m.content)).content[0].input.code,'return await tools.dir({path:"."})')
     const primer=await store.threadExample(run.threadId)
     assert.deepEqual(primer,codeModeExample)
     assert.doesNotMatch(JSON.stringify(primer),/approvalMode|requireApproval|Approve for me/)

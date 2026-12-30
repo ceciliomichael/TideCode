@@ -5,7 +5,7 @@ import {materializeReadImages} from '../electron/ai/codeMode/visionTransport.ts'
 
 const render=value=>formatToolResultMarkdown(JSON.stringify(value))
 const dir={kind:'directory',path:'',entries:[{name:'AGENTS.md',kind:'file'},{name:'src',kind:'directory'}],nextCursor:null}
-test('Dir distinguishes empty, complete and paginated listings without inventing absence',()=>{
+test('Directory Read distinguishes empty, complete and paginated listings without inventing absence',()=>{
   assert.equal(render(dir), '## Directory listing\n- path: "."\nComplete listing: 2 entries. Unlisted names are absent at read time.\n- File: "AGENTS.md"\n- Folder: "src"\n- nextCursor: null')
   assert.match(render({...dir,entries:[]}),/Complete listing: 0 entries[\s\S]*Directory is empty/)
   const partial=render({...dir,nextCursor:'opaque-cursor'})
@@ -86,4 +86,13 @@ test('JSON-in-text from an external MCP server is a readable, lossless Markdown 
     assert.ok(output.includes(JSON.stringify(value)),key+' literal')
   }
   assert.doesNotMatch(output,/"result":\[/)
+})
+
+
+test('Old Read and Dir list results keep their exact historical presentation while new lists describe unified Read',()=>{
+  const list=tools=>({kind:'tool-list',tools,nextCursor:null})
+  const read=description=>({name:'read',category:'workspace',description})
+  assert.equal(render(list([read('Read text or images.'),{name:'dir',category:'workspace',description:'List files and folders.'}])),'- read: Read text or images.\n- dir: List files and folders.')
+  assert.equal(render(list([read('Read files, images or list directories.')])),'- read: Read files, images or list directories.')
+  assert.equal(render(list([read('Older saved file read contract')])),'- read: Read text or images.')
 })

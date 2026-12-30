@@ -66,7 +66,7 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
   const instructionsChanged=instructionsHash!==previous.instructionsHash
   if(!contractsChanged&&!instructionsChanged)return undefined
   const notice=[
-    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current described contracts below; earlier descriptions are superseded.']:[]),
+    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current described contracts below; earlier function descriptions and tool-use instructions are superseded.']:[]),
     ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. Follow the current complete Read results below; earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
   ].join(' ')
   const calls=[...(contractsChanged?descriptions:[]),...(instructionsChanged?instructions:[])]

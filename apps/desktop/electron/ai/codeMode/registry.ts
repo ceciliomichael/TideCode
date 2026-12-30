@@ -83,7 +83,7 @@ function boundedRows<T>(rows: T[], limit: number, budget = 12_000) {
 }
 
 async function read(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
-  fields(args, ['path', 'startLine', 'lineCount'])
+  fields(args, ['path', 'startLine', 'lineCount', 'limit', 'cursor'])
   const relative = projectReference(root, args.path)
   const parts = parseProjectReference(relative)
   let info: Awaited<ReturnType<typeof inspectProjectTarget>>['info']
@@ -99,7 +99,8 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
     return { kind: 'missing' as const, status: 'error', code: 'NOT_FOUND', path: publicPath(root,relative,external), message: 'The target does not exist in its existing parent directory.' }
   }
   signal.throwIfAborted()
-  if (info.isDirectory()) fail('This path is a directory. Use tools.dir to list its contents.')
+  if (info.isDirectory()) return listDirectory(root, relative, args, signal, external)
+  if (args.limit!==undefined||args.cursor!==undefined)fail('limit and cursor are directory paging options; use startLine and lineCount for a text file, or only path for an image.')
   const mediaType=visionMediaType(relative)
   if(mediaType) {
     if(args.startLine!==undefined||args.lineCount!==undefined)fail('Image reads require only path, not line ranges.')
@@ -125,9 +126,7 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
   return { kind: 'file' as const, path: publicPath(root,relative,external), text: output.join('\n'), startLine, endLine, totalLines: lines.length, revision: document.version, limited: startLine > 1 || endLine < lines.length }
 }
 
-async function listDirectory(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
-  fields(args, ['path', 'limit', 'cursor'])
-  const relative = projectReference(root, args.path)
+async function listDirectory(root: string, relative: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
   const limit = integer(args.limit, 100, 256)
   const key = 'directory:' + absoluteToolPath(root,relative)
   const page = await readProjectDirectory(root, relative, cursor(args.cursor, key))
@@ -355,7 +354,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         await onReceipt?.({id:randomUUID(),kind:'terminal',label:name==='monitor'?'Monitored terminal':'Stopped terminal',process:result})
         return result
       }
-      if (name !== 'read' && name !== 'dir' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
+      if (name !== 'read' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
       const alias=attachmentPath(args.path)
       if(alias&&name!=='read')fail('Chat attachments are read-only; use tools.read with the exact alias.')
       const mutation=name==='create_file'||name==='edit_file'||name==='delete'
@@ -469,7 +468,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
           else { const root=await rootForProject(); signal.throwIfAborted(); relative=location(root,args.path??'',!!policy).display }
           deferred=true
         } finally {reviewPreparing=false}
-        const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:relative||'.',summary:name==='read'?'Read '+(relative||'.'):name==='dir'?'List '+(relative||'.'):'Search '+String(args.query).slice(0,100),files:[],diffs:[]}
+        const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:relative||'.',summary:name==='read'?'Read '+(relative||'.'):'Search '+String(args.query).slice(0,100),files:[],diffs:[]}
 
         return new DeferredOperation(preview,async runSignal=>{
           try{
@@ -502,15 +501,12 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         } else if (result.kind === 'file' && typeof result.text === 'string') {
           await onReceipt?.({ id: randomUUID(), label: 'Read ' + result.path, kind: 'read', path: result.path,
             startLine: result.startLine!, endLine: result.endLine!, text: result.text, limited: result.limited })
+        } else if (result.kind === 'directory') {
+          await onReceipt?.({ id: randomUUID(), label: 'Listed ' + (result.path || '.'), kind: 'list', path: result.path,
+            entries: result.entries.map(entry => entry.name), limited: !!result.nextCursor })
         } else if (result.kind === 'missing') {
           await onReceipt?.({ id: randomUUID(), kind: 'error', label: 'Not found: ' + result.path, message: result.message })
         }
-        return result
-      }
-      if (name === 'dir') {
-        const result = await listDirectory(root, scopedArgs, signal, external)
-        await onReceipt?.({ id: randomUUID(), label: 'Listed ' + (result.path || '.'), kind: 'list', path: result.path,
-          entries: result.entries.map(entry => entry.name), limited: !!result.nextCursor })
         return result
       }
       const result = await search(root, scopedArgs, signal)

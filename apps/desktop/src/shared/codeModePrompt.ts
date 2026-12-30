@@ -44,7 +44,7 @@ export const codeModeToolDefinitions = [
 // hidden preflight tool results, never as an assistant prose example.
 export type CodeModeExample = readonly [{ role: 'user'; content: string }]
 export const projectInstructionNames = ['AGENTS.md'] as const
-export const codeModePreWrite = 'Before creating files, run tools.dir once per parent, wait for the listing and check every name. Create only if absent in a complete listing; finish pages or Read for NOT_FOUND. Use edit_file for existing files; Read if you do not know the exact text.'
+export const codeModePreWrite = 'Use tools.read once per existing parent to check planned file names; complete directory pages or read an exact file for NOT_FOUND. create_file makes missing parent directories automatically. Use edit_file for existing files; read if you do not know the exact text.'
 export const codeModeFileData = 'Exec takes only code. Call tools.create_file for new files and tools.edit_file for existing files; pass file text as JavaScript strings in the function arguments. Use quoted strings with escaped newlines and inner quotes. Do not delete and recreate an existing file to edit it.'
 export const codeModeExample:CodeModeExample = [{
   role:'user', content:[

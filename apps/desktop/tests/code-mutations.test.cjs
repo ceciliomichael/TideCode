@@ -135,7 +135,7 @@ test('each described tool example executes and preserves formatted files beyond 
     mode:'Full access',recycle:target=>rename(target,path.join(root,'recycled.txt')),ask:async()=>{throw Error('Unexpected approval')},
     apply:async(prepared,s)=>{const result=await prepared.apply(s);return {status:result.changed?'applied':'unchanged',revision:result.revision}}
   })
-  for(const name of ['read','dir','search','create_file','edit_file','delete']){
+  for(const name of ['read','search','create_file','edit_file','delete']){
     const contract=await reg.dispatch('describe',{name},signal)
     const result=await executeCodeMode(contract.example.code,reg.dispatch,signal)
     assert.notEqual(result.status,'error',JSON.stringify(result))
@@ -171,8 +171,8 @@ test('Create and Edit contracts protect existing files; obsolete functions are u
   assert.notEqual((await reg.dispatch('read',{path:'src',lineCount:1},signal)).code,'NOT_FOUND')
   assert.notEqual((await reg.dispatch('read',{path:'../outside.txt',lineCount:1},signal)).code,'NOT_FOUND')
   const contract=await reg.dispatch('describe',{name:'create_file'},signal)
-  assert.match((await import('../src/shared/codeModePrompt.ts')).codeModeExample[0].content,/tools.dir once per parent/)
-  const listing=await reg.dispatch('dir',{path:'.'},signal)
+  assert.match((await import('../src/shared/codeModePrompt.ts')).codeModeExample[0].content,/tools.read once per existing parent/)
+  const listing=await reg.dispatch('read',{path:'.'},signal)
   assert.equal(listing.nextCursor,null)
   assert.ok(!listing.entries.some(entry=>entry.name==='notes.md'))
   assert.doesNotMatch(contract.example.code,/tools.dir|revision:null/)
@@ -202,7 +202,7 @@ test('one parent listing supports several independent creations and one grouped 
   })
   const dispatch=async(name,args,...rest)=>{calls.push([name,args.path]);return reg.dispatch(name,args,...rest)}
   const files={'index.html':'<h1>Hello</h1>\n','style.css':'body { margin: 0; }\n','script.js':'const ready = true;\n'}
-  const listing=await executeCodeMode('return await tools.dir({path:"."})',dispatch,signal)
+  const listing=await executeCodeMode('return await tools.read({path:"."})',dispatch,signal)
   assert.equal(listing.kind,'directory')
   assert.equal(listing.nextCursor,null)
   assert.ok(Object.keys(files).every(name=>!listing.entries.some(entry=>entry.name.toLowerCase()===name)))
@@ -210,8 +210,8 @@ test('one parent listing supports several independent creations and one grouped 
   assert.deepEqual(written.map(r=>r.status),['applied','applied','applied'])
   const verified=await executeCodeMode('return await Promise.all('+JSON.stringify(Object.keys(files))+'.map(path=>tools.read({path,lineCount:5})))',dispatch,signal)
   assert.deepEqual(verified.map(r=>r.text),Object.values(files))
-  assert.deepEqual(calls.slice(0,2),[['dir','.'],['create_file','index.html']])
-  assert.equal(calls.filter(([name,path])=>name==='dir'&&path==='.').length,1)
+  assert.deepEqual(calls.slice(0,2),[['read','.'],['create_file','index.html']])
+  assert.equal(calls.filter(([name,path])=>name==='read'&&path==='.').length,1)
 })
 
 
@@ -358,7 +358,7 @@ test('all approval modes accept explicit external paths, retain guarded edits, a
  const full=dispatch('Full access')
  const write=await full('create_file',addPatch(filename,'external text\n'),signal,{requireApproval:true})
  assert.equal(write.status,'applied');assert.equal(write.path,filename);assert.equal(calls.length,0)
- assert.equal((await full('dir',{path:outside},signal)).path,outside)
+ assert.equal((await full('read',{path:outside},signal)).path,outside)
  const read=await full('read',{path:filename},signal);assert.equal(read.path,filename);assert.match(read.text,/external text/)
  const found=await full('search',{path:outside,query:'external text'},signal);assert.equal(found.matches[0].path,filename)
  const names=await full('search',{path:outside,query:'example.txt',mode:'files'},signal);assert.equal(names.matches[0].path,filename)
@@ -379,9 +379,9 @@ test('all approval modes accept explicit external paths, retain guarded edits, a
  assert.equal((await full('delete',{path:root,recursive:true},signal)).status,'error')
  const unbound=dispatch('Full access',null)
  assert.equal((await unbound('read',{path:path.join(outside,'recycled.txt')},signal)).kind,'file')
- assert.equal((await unbound('dir',{path:'.'},signal)).status,'error')
+ assert.equal((await unbound('read',{path:'.'},signal)).status,'error')
  assert.equal((await full('read',{path:path.join(require('node:os').homedir(),'.tidecode','v2','chats.sqlite')},signal)).status,'error')
- assert.equal((await full('dir',{path:path.join(require('node:os').homedir(),'.tidecode')},signal)).status,'error')
+ assert.equal((await full('read',{path:path.join(require('node:os').homedir(),'.tidecode')},signal)).status,'error')
 })
 
 test('all text types support exact edits and safe boundary matching with no Read prerequisite',async t=>{
