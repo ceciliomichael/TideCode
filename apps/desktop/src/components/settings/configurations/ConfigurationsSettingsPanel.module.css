@@ -1,3 +1,4 @@
+.cards { display: flex; flex-direction: column; gap: 10px; }
 .card.card {
   width: 100%;
   min-height: 56px;

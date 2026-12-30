@@ -153,28 +153,32 @@ export function ConfigurationsSettingsPanel({ settings, onUpdate, ai }: Settings
   const compactionModel = models.find(model => model.value === selectionKey(compaction.model))
   const compactionSummary = compaction.enabled ? ['On', compaction.thresholdMode === 'percent' ? `${compaction.thresholdPercent}%` : `${compaction.thresholdTokens.toLocaleString()} tokens`, compactionModel ? `${compactionModel.provider} · ${compactionModel.label}` : compaction.model ? 'Model unavailable' : 'Use chat model'].join(' · ') : 'Off'
   return <SettingsPanel>
-    <SettingsSection title="Configuration">
-      <Button variant="ghost" className={styles.card} onClick={() => setOpen('git')} aria-label="Configure Git commit and pull request">
-        <span className={identity.identity}>
-          <span className={identity.logo} aria-hidden="true"><GitCommitHorizontal /></span>
-          <span className={identity.copy}>
-            <span className={identity.title}>Git commit and pull request</span>
-            <span className={identity.subtitle}>{summary}</span>
+    <div className={styles.cards}>
+      <SettingsSection title="Configuration">
+        <Button variant="ghost" className={styles.card} onClick={() => setOpen('git')} aria-label="Configure Git commit and pull request">
+          <span className={identity.identity}>
+            <span className={identity.logo} aria-hidden="true"><GitCommitHorizontal /></span>
+            <span className={identity.copy}>
+              <span className={identity.title}>Git commit and pull request</span>
+              <span className={identity.subtitle}>{summary}</span>
+            </span>
           </span>
-        </span>
-        <span className={styles.action}>{saved ? 'Edit setup' : 'Configure'}<ChevronRight size={14} aria-hidden="true" /></span>
-      </Button>
-      <Button variant="ghost" className={styles.card} onClick={() => setOpen('compaction')} aria-label="Configure context compaction">
-        <span className={identity.identity}>
-          <span className={identity.logo} aria-hidden="true"><Minimize2 /></span>
-          <span className={identity.copy}>
-            <span className={identity.title}>Context compaction</span>
-            <span className={identity.subtitle}>{compactionSummary}</span>
+          <span className={styles.action}>{saved ? 'Edit setup' : 'Configure'}<ChevronRight size={14} aria-hidden="true" /></span>
+        </Button>
+      </SettingsSection>
+      <SettingsSection>
+        <Button variant="ghost" className={styles.card} onClick={() => setOpen('compaction')} aria-label="Configure context compaction">
+          <span className={identity.identity}>
+            <span className={identity.logo} aria-hidden="true"><Minimize2 /></span>
+            <span className={identity.copy}>
+              <span className={identity.title}>Context compaction</span>
+              <span className={identity.subtitle}>{compactionSummary}</span>
+            </span>
           </span>
-        </span>
-        <span className={styles.action}>Edit setup<ChevronRight size={14} aria-hidden="true" /></span>
-      </Button>
-    </SettingsSection>
+          <span className={styles.action}>Edit setup<ChevronRight size={14} aria-hidden="true" /></span>
+        </Button>
+      </SettingsSection>
+    </div>
     {open === 'git' && <TaskSetupDialog task="git" models={models} initial={saved} onClose={() => setOpen(null)}
       onSave={selection => { onUpdate({ gitTaskModel: selection }); setOpen(null) }} />}
     {open === 'compaction' && <TaskSetupDialog task="compaction" models={models} initial={compaction} onClose={() => setOpen(null)}

@@ -89,6 +89,19 @@ app.whenReady().then(async()=>{
   }
   const settings=()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')??'{}'))
   const config=async()=>{await nav('Configurations');await label('Configure context compaction')}
+  await nav('Configurations')
+  const cards=await until(()=>js(()=>{
+    const names=['Configure Git commit and pull request','Configure context compaction']
+    if(!names.every(name=>document.querySelector('button[aria-label="'+name+'"]')))return false
+    return names.map(name=>{
+      const button=document.querySelector('button[aria-label="'+name+'"]')
+      const card=button?.closest('[data-variant="outline"]')
+      const rect=card?.getBoundingClientRect()
+      return {top:rect?.top,bottom:rect?.bottom,border:card?getComputedStyle(card).borderTopWidth:null,count:card?.querySelectorAll(':scope > button').length}
+    })
+  }),'Configuration card layout')
+  assert.ok(cards.every(card=>card.count===1&&parseFloat(card.border)>0),'Independent outlined configuration cards: '+JSON.stringify(cards))
+  assert.ok(Math.abs(cards[1].top-cards[0].bottom-10)<0.1,'Matching card spacing')
   await config()
   assert.ok(await js(()=>document.querySelector('dialog[open]').innerText.includes('Use chat model')))
   assert.ok(await js(()=>document.querySelector('dialog[open]').innerText.includes('older context is sent to that provider')))
