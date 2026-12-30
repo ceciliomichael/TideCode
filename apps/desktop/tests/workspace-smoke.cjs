@@ -1,4 +1,4 @@
-const {wrap,addSection,updateSection,addPatch,updatePatch,patchCall}=require('./patch-fixtures.cjs')
+const {wrap,addSection,updateSection,addPatch,updatePatch,pythonPatchCall}=require('./patch-fixtures.cjs')
 const { app, BrowserWindow, clipboard, dialog, ipcMain, shell, nativeImage } = require('electron')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
@@ -369,7 +369,7 @@ app.whenReady().then(async () => {
           const reply=text=>[begin,{type:'response.output_item.added',output_index:0,item:{type:'message',id:'msg_terminal',role:'assistant',status:'in_progress',content:[]}},{type:'response.output_text.delta',item_id:'msg_terminal',output_index:0,delta:text},{type:'response.output_item.done',output_index:0,item:{type:'message',id:'msg_terminal',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}},end]
           let events
           if(interactive){
-            if(!outputs.length)events=call('return await tools.terminal({command:"node interactive.cjs",waitMs:1000})',0)
+            if(!outputs.length)events=call('return tools.terminal(command="node interactive.cjs",waitMs=1000)',0)
             else if(outputs.some(item=>item.output.includes('Confirmed:y'))){
               events=reply('Interactive prompt answered.')
             }else{
@@ -378,13 +378,13 @@ app.whenReady().then(async () => {
               assert.equal(markdownValue(last,'status'),'running')
               const inputSent=body.input.slice(userIndex+1).some(item=>item.type==='function_call'&&item.arguments?.includes('tools.terminal_input'))
               if(!inputSent&&outputs.some(item=>item.output.includes('Continue? (y/n)'))){
-                events=call('return await tools.terminal_input({id:'+JSON.stringify(markdownValue(last,'id'))+',text:"y",key:"Enter",cursor:'+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs:1000})',outputs.length)
+                events=call('return tools.terminal_input(id='+JSON.stringify(markdownValue(last,'id'))+',text="y",key="Enter",cursor='+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs=1000)',outputs.length)
               }else{
-                events=call('return await tools.monitor({id:'+JSON.stringify(markdownValue(last,'id'))+',cursor:'+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs:1000})',outputs.length)
+                events=call('return tools.monitor(id='+JSON.stringify(markdownValue(last,'id'))+',cursor='+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs=1000)',outputs.length)
               }
             }
           }else if(check){
-            if(!outputs.length)events=call('return await tools.monitor({id:'+JSON.stringify(persistentTerminalId)+',waitMs:0})',0)
+            if(!outputs.length)events=call('return tools.monitor(id='+JSON.stringify(persistentTerminalId)+',waitMs=0)',0)
             else{
               assert.equal(markdownValue(outputs[0].output,'status'),reloaded?'stopped':'running',reloaded?'Actual reload must stop the managed process':'External link must preserve the managed process')
               events=reply(reloaded?'Reload stopped terminal.':'Persistent terminal still running.')
@@ -398,7 +398,7 @@ app.whenReady().then(async () => {
             events=reply(keepSecond?'Second persistent terminal started.':'Persistent terminal started. [Open local fixture](http://127.0.0.1:48571/)')
           }else if(!outputs.length){
             const command=natural?'node -e "setTimeout(()=>process.exit(7),6000)"':denied?'node -e "require(\'fs\').writeFileSync(\'denied-terminal.txt\',\'NOT ALLOWED\')"':'node -e "console.log(process.cwd()+\' TERMINAL_OK\');setInterval(()=>{},1000)"'
-            events=call('return await tools.terminal({command:'+JSON.stringify(command)+',cwd:"@workspace/src",waitMs:800}'+(!denied?',{requireApproval:true}':'')+')',0)
+            events=call('return tools.terminal(command='+JSON.stringify(command)+',cwd="@workspace/src",waitMs=800'+(!denied?',_options={"requireApproval":True}':'')+')',0)
           }else if(denied){
             assert.equal(markdownValue(outputs[0].output,'status'),'denied')
             events=reply('Terminal denied.')
@@ -407,13 +407,13 @@ app.whenReady().then(async () => {
             assert.equal(!!markdownValue(value,'scriptInterrupted'),optional,'Only requested approval creates a deferred terminal result')
             assert.equal(markdownValue(value,'status'),'running',value)
             assert.equal(markdownValue(value,'cwd'),path.join(realpathSync(alpha),'src'))
-            events=call('return await tools.monitor({id:'+JSON.stringify(markdownValue(value,'id'))+',cursor:'+JSON.stringify(markdownValue(value,'nextCursor'))+',waitMs:3000})',1)
+            events=call('return tools.monitor(id='+JSON.stringify(markdownValue(value,'id'))+',cursor='+JSON.stringify(markdownValue(value,'nextCursor'))+',waitMs=3000)',1)
           }else if(outputs.length===2){
             const value=outputs[1].output
             assert.equal(markdownValue(value,'status'),'running')
             const combined=outputs[0].output+'\n'+value
             assert.match(combined,/TERMINAL_OK/); // Current screen may also contain the same visible text.
-            events=call('return await tools.terminate({id:'+JSON.stringify(markdownValue(value,'id'))+',cursor:'+JSON.stringify(markdownValue(value,'nextCursor'))+'})',2)
+            events=call('return tools.terminate(id='+JSON.stringify(markdownValue(value,'id'))+',cursor='+JSON.stringify(markdownValue(value,'nextCursor'))+')',2)
           }else{
             assert.equal(markdownValue(outputs[2].output,'status'),'stopped')
             events=reply(optional?'Terminal optional complete.':'Terminal run complete.')
@@ -439,32 +439,32 @@ app.whenReady().then(async () => {
             end.response.service_tier=body.service_tier==='fast'?'fast':'default'
             if(instructions==='Tier tool fixture'&&!outputs.length){
               await new Promise(resolve=>{releaseTierStep=resolve})
-              events=call('return await tools.read({path:"."})',0)
+              events=call('return tools.list(path=".")',0)
             }else events=reply(instructions==='Tier tool fixture'?'Fast tool complete.':'Standard reply.')
           }
           else if(instructions==='Read restored fixture'){
-            if(!outputs.length)events=call('return await tools.read({path:"src/main.ts"})',0)
+            if(!outputs.length)events=call('return tools.read(path="src/main.ts")',0)
             else{assert.match(outputs.at(-1).output,/const answer = 42;/,'Resent model reads restored workspace bytes');events=reply('Read restored fixture complete.')}
           }
           else if(chatLinksSmoke)events=reply('[Documentation](https://example.org/docs?q=one#start)\n\nhttp://example.org/plain\n\n[Email](mailto:test@example.org)\n\n[Blocked](file:///C:/Windows/)')
           else if(instructions?.startsWith('Main composer '))events=reply(instructions+' complete.')
           else if(!instructions)events=reply('Hello.')
-          else if(outputs.length===0)events=call('return await tools.read({path:"src"})',0)
+          else if(outputs.length===0)events=call('return tools.list(path="src")',0)
           else if(outputs.length===1){
             assert.equal(markdownValue(outputs[0].output,'runtime'),undefined)
-            if(instructions==='Write fixture')assert.match(latest,/<tool_options>.*requireApproval:true/)
+            if(instructions==='Write fixture')assert.match(latest,/<tool_options>.*"requireApproval": True/)
             const code={
-              'Patch fixture':{code:'return await '+patchCall(updatePatch('src/main.ts','const answer = 42;','const answer = 43;'))},
-              'Deny fixture':{code:'return await '+patchCall(addPatch('src/denied.txt','denied'))},
-              'Write fixture':{code:'return await '+patchCall(addPatch('src/ai-created.txt','created'),true)},
-              'Delete fixture':'return await tools.delete({path:"src/ai-created.txt"})',
-              'Stale fixture':{code:'return await '+patchCall(updatePatch('src/main.ts','const answer = 43;','const answer = 44;'))},
-              'Dirty fixture':{code:'return await '+patchCall(updatePatch('src/guard.txt','original','AI edit'))},
-              'Stop fixture':{code:'return await '+patchCall(addPatch('src/stopped.txt','stopped'))},
-              'Other chat write fixture':{code:'return await '+patchCall(addPatch('src/other-chat.txt','other chat'))},
-              'Snapshot A fixture':{code:'return await '+patchCall(wrap(...['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt'].map(name=>addSection('src/'+name,'A '+name))))},
-              'External access fixture':{code:'return await '+patchCall(wrap(addSection('src/external-smoke.txt','workspace'),addSection(path.join(beta,'external-smoke.txt'),'outside'),updateSection('src/main.ts','const answer = 42;','const answer = 43;')),true)},
-              'Snapshot B fixture':{code:'return await '+patchCall(wrap(...['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt'].map(name=>addSection('src/'+name,'B '+name))))},
+              'Patch fixture':{code:'return '+pythonPatchCall(updatePatch('src/main.ts','const answer = 42;','const answer = 43;'))},
+              'Deny fixture':{code:'return '+pythonPatchCall(addPatch('src/denied.txt','denied'))},
+              'Write fixture':{code:'return '+pythonPatchCall(addPatch('src/ai-created.txt','created'),true)},
+              'Delete fixture':'return tools.delete(path="src/ai-created.txt")',
+              'Stale fixture':{code:'return '+pythonPatchCall(updatePatch('src/main.ts','const answer = 43;','const answer = 44;'))},
+              'Dirty fixture':{code:'return '+pythonPatchCall(updatePatch('src/guard.txt','original','AI edit'))},
+              'Stop fixture':{code:'return '+pythonPatchCall(addPatch('src/stopped.txt','stopped'))},
+              'Other chat write fixture':{code:'return '+pythonPatchCall(addPatch('src/other-chat.txt','other chat'))},
+              'Snapshot A fixture':{code:'return '+pythonPatchCall(wrap(...['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt'].map(name=>addSection('src/'+name,'A '+name))))},
+              'External access fixture':{code:'return '+pythonPatchCall(wrap(addSection('src/external-smoke.txt','workspace'),addSection(path.join(beta,'external-smoke.txt'),'outside'),updateSection('src/main.ts','const answer = 42;','const answer = 43;')),true)},
+              'Snapshot B fixture':{code:'return '+pythonPatchCall(wrap(...['snapshot-a.txt','snapshot-b.txt','snapshot-c.txt'].map(name=>addSection('src/'+name,'B '+name))))},
             }[instructions]
             assert.ok(code);events=call(code,1)
           }else{
@@ -489,7 +489,7 @@ app.whenReady().then(async () => {
             assert.equal(images.length,0,'New attachment is only a text alias until Read')
             const alias=JSON.stringify(body.input.filter(item=>item.role==='user').at(-1)).match(/@attachments\/[A-Za-z0-9_.-]+\.png/)?.[0]
             assert.equal(alias,round===1?'@attachments/clipboard.png':'@attachments/second.png','Provider sees the correct chat-local attachment alias')
-            const args=JSON.stringify({code:'return await tools.read({path:'+JSON.stringify(alias)+'})'})
+            const args=JSON.stringify({code:'return tools.read(path='+JSON.stringify(alias)+')'})
             const item={type:'function_call',id:'fc_attachment_'+round,call_id:'call_attachment_'+round,name:'exec',status:'completed',arguments:args}
             events=[begin,{type:'response.output_item.added',output_index:0,item:{...item,arguments:'',status:'in_progress'}},
               {type:'response.function_call_arguments.delta',item_id:item.id,output_index:0,delta:args},
@@ -511,7 +511,7 @@ app.whenReady().then(async () => {
           const startup=body.input.filter(item=>item.type==='function_call_output'&&item.call_id.startsWith('call_tidecode_preflight_'))
           assert.equal(startup.length,4)
           assert.ok(startup.some(item=>/create_file: Create a new text file/.test(item.output)))
-          assert.ok(startup.slice(0,-1).every(item=>!/Params:|return await tools[.]/.test(item.output)))
+          assert.ok(startup.slice(0,-1).every(item=>!/Params:|return tools[.]/.test(item.output)))
           assert.match(startup.at(-1).output,/AGENTS.md[\s\S]*PRIVATE PROJECT RULE/)
           assert.deepEqual(body.input.filter(item=>item.type==='function_call'&&item.call_id.startsWith('call_tidecode_preflight_')).map(item=>item.call_id),startup.map(item=>item.call_id))
           assert.equal(body.store,false); assert.equal(body.stream,true); assert.deepEqual(body.tools.map(tool=>tool.name),['exec'])
@@ -542,47 +542,47 @@ app.whenReady().then(async () => {
           }
           let events
           if(round===1) {
-            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return await tools.discover({query:"read file"})','code_mode_hidden_list','exec',2),...call('return await tools.describe({name:"read"})','code_mode_hidden_describe','exec',3),...call('return await tools.read({path:"@workspace"})','code_mode_read_contract','exec',4),end]
+            events=[begin,...thought('Finding the tools'),...progress('I will inspect the project.',1),...call('return tools.discover(query="read file")','code_mode_hidden_list','exec',2),...call('return tools.describe(name="read")','code_mode_hidden_describe','exec',3),...call('return tools.list(path="@workspace")','code_mode_read_contract','exec',4),end]
           } else if(round===2) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read_contract')
             assert.match(output.output,/Directory listing/)
-            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read text, images, or list directories\.$/)
-            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_describe'&&item.type==='function_call_output').output,/return await tools\.read/)
+            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_list'&&item.type==='function_call_output').output,/^- read: Read text or images\.$/)
+            assert.match(body.input.find(item=>item.call_id==='code_mode_hidden_describe'&&item.type==='function_call_output').output,/return tools\.read/)
             assert.equal(markdownValue(output.output,'runtime'),undefined,'No approval mode metadata in results')
-            events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call({code:'return await tools.read({path:"@workspace/src/main.ts"})'},'code_mode_read', 'exec',2),end]
+            events=[begin,...thought('Reading the project file'),...progress('Now reading the file.',1),...call({code:'return tools.read(path="@workspace/src/main.ts")'},'code_mode_read', 'exec',2),end]
           } else if(round===4) {
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
             assert.match(output.output,/const answer = 42/)
-            events=[begin,...thought('Checking current tools'),...call('return await tools.read({path:"transfer-target"})','code_mode_next_discovery','exec'),end]
+            events=[begin,...thought('Checking current tools'),...call('return tools.read(path="transfer-target")','code_mode_next_discovery','exec'),end]
           } else if(round===6){
-            events=[begin,...thought('Finding MCP functions'),...call('return await tools.discover({category:"mcp",query:"routes.check_subdomain"})','mcp_hidden_list','exec'),end]
+            events=[begin,...thought('Finding MCP functions'),...call('return tools.discover(category="mcp",query="routes.check_subdomain")','mcp_hidden_list','exec'),end]
           } else if(round===7){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_hidden_list')
             assert.match(result.output,/mcp[.]Fixture.*routes[.]check_subdomain/)
-            events=[begin,...thought('Reading the MCP contract'),...call('return await tools.describe({name:'+JSON.stringify('mcp.Fixture["routes.check_subdomain"]')+'})','mcp_hidden_describe','exec'),end]
+            events=[begin,...thought('Reading the MCP contract'),...call('return tools.describe(name='+JSON.stringify('mcp.Fixture["routes.check_subdomain"]')+')','mcp_hidden_describe','exec'),end]
           } else if(round===8){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_hidden_describe')
-            assert.match(result.output,/return await tools[.]mcp[.]Fixture/)
+            assert.match(result.output,/return tools[.]mcp\["Fixture"\]/)
             assert.doesNotMatch(result.output,/inputSchema|"properties"|"code":/)
             assert.doesNotMatch(result.output,/- server:|- tool:/)
-            events=[begin,...thought('Calling the route function'),...call({code:'return await tools.mcp.Fixture["routes.check_subdomain"]({text:"route-list"})'},'mcp_route_result'),end]
+            events=[begin,...thought('Calling the route function'),...call({code:'return tools.mcp.Fixture["routes.check_subdomain"](text="route-list")'},'mcp_route_result'),end]
           } else if(round===9){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='mcp_route_result')
             assert.match(result.output,/result: [(]1 item[)][\s\S]*subdomain:.*fixture-route[\s\S]*enabled:.*true/)
             assert.doesNotMatch(result.output,/"result":\[/)
             events=[begin,...progress('The route was found.',0),end]
           } else if(round===10){
-            events=[begin,...thought('Trying the existing file'),...call('return await tools.create_file({path:"src/main.ts",content:"not allowed"})','failed_create'),end]
+            events=[begin,...thought('Trying the existing file'),...call('return tools.create_file(path="src/main.ts",content="not allowed")','failed_create'),end]
           } else if(round===11){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='failed_create')
             assert.match(result.output,/error/i,'Hidden failure remains available to the model')
-            events=[begin,...thought('Recovering from the failure'),...call('return await Promise.all([tools.read({path:"src/main.ts"}),tools.read({path:"src",startLine:1,lineCount:100})])','recovered_batch'),end]
+            events=[begin,...thought('Recovering from the failure'),...call('return [tools.read(path="src/main.ts"),tools.list(path="src")]','recovered_batch'),end]
           } else if(round===12){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='recovered_batch')
             assert.match(result.output,/const answer = 42/)
             events=[begin,...thought('Verified the file and directory'),...progress('Recovered successfully.',1),end]
           } else if(round===13){
-            events=[begin,...call('return await Promise.all([tools.create_file({path:"nested-feature/sub/a.txt",content:"A"}),tools.create_file({path:"nested-feature/sub/b.txt",content:"B"})])','nested_create'),end]
+            events=[begin,...call('return [tools.create_file(path="nested-feature/sub/a.txt",content="A"),tools.create_file(path="nested-feature/sub/b.txt",content="B")]','nested_create'),end]
           } else if(round===14){
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='nested_create')
             assert.equal(markdownValues(result.output,'status').filter(status=>status==='applied').length,2)
@@ -1825,7 +1825,11 @@ app.whenReady().then(async () => {
       assert.deepEqual(receipts.map(r=>r.process.status),['running','running','stopped'])
       await js("([...document.querySelectorAll('[data-activity-kind=work] > button')].at(-1)).click()")
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Monitored terminal')",'Terminal tool receipts displayed')
-      await js("([...document.querySelectorAll('[data-activity-kind=work]')].at(-1)).querySelectorAll('button[aria-expanded=false]').forEach(b=>{if(b.textContent.includes('Monitored terminal'))b.click()})")
+      await js("([...document.querySelectorAll('[data-activity-kind=work]')].at(-1)).querySelectorAll('button[aria-expanded=false]').forEach(b=>{if(b.textContent.includes('Monitored terminal')||b.textContent.includes('Ran '))b.click()})")
+      const launchSnapshot="([...document.querySelectorAll('[data-activity-kind=work]')].at(-1).querySelector('[data-terminal-snapshot-status=running]'))"
+      await until("!!"+launchSnapshot+"&&"+launchSnapshot+".closest('[data-terminal-status]').dataset.terminalStatus==='stopped'","Launch snapshot retains running while live process is stopped")
+      assert.ok(await js(launchSnapshot+".textContent.includes('Running at capture')"))
+      assert.ok(await js(launchSnapshot+".parentElement.textContent.includes('Now: Stopped')"))
       const monitorSnapshot="([...document.querySelectorAll('[data-terminal-snapshot-status=running]')].at(-1))"
       await until("!!"+monitorSnapshot+"&&"+monitorSnapshot+".closest('[data-terminal-status]').dataset.terminalStatus==='stopped'",'Monitor snapshot retains running while live process is stopped')
       assert.ok(await js(monitorSnapshot+".textContent.includes('Running at capture')"))
@@ -1858,6 +1862,7 @@ app.whenReady().then(async () => {
       await openLastResult()
       await until(liveStatus+"==='running'",'Current live process is running')
       await until(liveStatus+"==='exited'",'Natural exit pushes realtime UI update',120)
+      assert.ok(await js(lastResult+".querySelector('[data-terminal-snapshot-status=running]').textContent.includes('Running at capture')"),'Natural exit preserves the captured launch status')
       assert.ok(!await js(lastResult+".textContent.includes('Stop process')"),'Natural exit removes stop action')
       await type('Message','Keep second terminal fixture');await click('Send message')
       await answer('Second persistent terminal started.')
@@ -2207,7 +2212,7 @@ app.whenReady().then(async () => {
       const discoveryRows=`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]')`
       await js(`${discoveryRows}[0].querySelector('button').click()`)
       await js(`${discoveryRows}[1].querySelector('button').click()`)
-      await until(`${discoveryRows}[0].innerText.includes('routes.check_subdomain')&&${discoveryRows}[1].innerText.includes('return await tools.mcp.Fixture')`,'Debug displays the actual concise discovery results')
+      await until(`${discoveryRows}[0].innerText.includes('routes.check_subdomain')&&${discoveryRows}[1].innerText.includes('return tools.mcp')`,'Debug displays the actual concise discovery results')
       const listed=await js(`${discoveryRows}[0].innerText`)
       const described=await js(`${discoveryRows}[1].innerText`)
       assert.doesNotMatch(listed,/· mcp|\(mcp\)|Available functions/)

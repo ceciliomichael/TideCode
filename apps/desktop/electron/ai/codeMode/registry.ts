@@ -86,7 +86,7 @@ function boundedRows<T>(rows: T[], limit: number, budget = 12_000) {
 }
 
 async function read(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false, aliasDisplay?:string) {
-  fields(args, ['path', 'startLine', 'lineCount', 'limit', 'cursor'])
+  fields(args, ['path', 'startLine', 'lineCount'])
   const relative = projectReference(root, args.path)
   const parts = parseProjectReference(relative)
   let info: Awaited<ReturnType<typeof inspectProjectTarget>>['info']
@@ -102,8 +102,7 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
     return { kind: 'missing' as const, status: 'error', code: 'NOT_FOUND', path: (aliasDisplay??publicPath(root,relative,external)), message: 'The target does not exist in its existing parent directory.' }
   }
   signal.throwIfAborted()
-  if (info.isDirectory()) return listDirectory(root, relative, args, signal, external, aliasDisplay)
-  if (args.limit!==undefined||args.cursor!==undefined)fail('limit and cursor are directory paging options; use startLine and lineCount for a text file, or only path for an image.')
+  if (info.isDirectory()) fail('This path is a directory. Use tools.list to list its files and folders.')
   const mediaType=visionMediaType(relative)
   if(mediaType) {
     if(args.startLine!==undefined||args.lineCount!==undefined)fail('Image reads require only path, not line ranges.')
@@ -130,6 +129,7 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
 }
 
 async function listDirectory(root: string, relative: string, args: Record<string, unknown>, signal: AbortSignal, external=false, aliasDisplay?:string) {
+  fields(args, ['path', 'limit', 'cursor'])
   const limit = integer(args.limit, 100, 256)
   const key = 'directory:' + (aliasDisplay??absoluteToolPath(root,relative))
   const page = await readProjectDirectory(root, relative, cursor(args.cursor, key))
@@ -445,10 +445,10 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         await onReceipt?.({id:randomUUID(),kind:'terminal',label:name==='monitor'?'Monitored terminal':'Stopped terminal',process:result})
         return result
       }
-      if (name !== 'read' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
+      if (name !== 'read' && name !== 'list' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
       const alias=attachmentPath(args.path)
       const skillAlias=typeof args.path==='string'&&/^@skills(?:[\\/]|$)/i.test(args.path)?args.path:undefined
-      if(skillAlias&&(name!=='read'||!skills||!policy))fail('Skill resources are read-only. Use tools.read with an enabled skill alias.')
+      if(skillAlias&&((name!=='read'&&name!=='list')||!skills||!policy))fail('Skill resources are read-only. Use tools.read or tools.list with an enabled skill alias.')
       if(alias&&name!=='read')fail('Chat attachments are read-only; use tools.read with the exact alias.')
       const mutation=name==='create_file'||name==='edit_file'||name==='delete'
       if(mutation){
@@ -561,7 +561,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
           else { const root=await rootForProject(); signal.throwIfAborted(); relative=location(root,args.path??'',!!policy).display }
           deferred=true
         } finally {reviewPreparing=false}
-        const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:relative||'.',summary:name==='read'?'Read '+(relative||'.'):'Search '+String(args.query).slice(0,100),files:[],diffs:[]}
+        const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:relative||'.',summary:name==='read'?'Read '+(relative||'.'):name==='list'?'List '+(relative||'.'):'Search '+String(args.query).slice(0,100),files:[],diffs:[]}
 
         return new DeferredOperation(preview,async runSignal=>{
           try{
@@ -585,9 +585,14 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       const workspace = await rootForProject()
       signal.throwIfAborted()
       const skillLocation=skillAlias?await skills!.resolveAlias(skillAlias):undefined
-      const {root,relative,external}=skillLocation?{...skillLocation,external:false}:location(workspace,args.path??(name==='search'?'':undefined),!!policy)
+      const {root,relative,external}=skillLocation?{...skillLocation,external:false}:location(workspace,args.path??(name==='search'||name==='list'?'':undefined),!!policy)
       if(!skillLocation)protectControlRead(absoluteToolPath(root,relative))
       const scopedArgs={...args,path:relative}
+      if (name === 'list') {
+        const result = await listDirectory(root,relative,scopedArgs,signal,external,skillLocation?.display)
+        await onReceipt?.({id:randomUUID(),label:'Listed '+(result.path||'.'),kind:'list',path:result.path,entries:result.entries.map(entry=>entry.name),limited:!!result.nextCursor})
+        return result
+      }
       if (name === 'read') {
         const result = await read(root, scopedArgs, signal, external, skillLocation?.display)
         if(result instanceof ImageRead) {
@@ -595,9 +600,6 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         } else if (result.kind === 'file' && typeof result.text === 'string') {
           await onReceipt?.({ id: randomUUID(), label: 'Read ' + result.path, kind: 'read', path: result.path,
             startLine: result.startLine!, endLine: result.endLine!, text: result.text, limited: result.limited })
-        } else if (result.kind === 'directory') {
-          await onReceipt?.({ id: randomUUID(), label: 'Listed ' + (result.path || '.'), kind: 'list', path: result.path,
-            entries: result.entries.map(entry => entry.name), limited: !!result.nextCursor })
         } else if (result.kind === 'missing') {
           await onReceipt?.({ id: randomUUID(), kind: 'error', label: 'Not found: ' + result.path, message: result.message })
         }

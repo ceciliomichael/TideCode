@@ -92,7 +92,7 @@ test('legacy primer and stored result wrapper are upgraded without exposing appr
     assert.doesNotMatch(JSON.stringify(primer),/approvalMode|requireApproval|Approve for me/)
     const first=[]
     await store.begin({...request('new-auto-run','new-auto-thread'),approvalMode:'Approve for me'},undefined,undefined,first)
-    assert.match(first[0].content,/<tool_options>.*requireApproval:true/)
+    assert.match(first[0].content,/<tool_options>.*"requireApproval": True/)
     assert.doesNotMatch(first[0].content,/Approve for me/)
   }finally{await store.close()}
 })

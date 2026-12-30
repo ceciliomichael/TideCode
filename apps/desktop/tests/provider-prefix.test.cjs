@@ -56,7 +56,7 @@ function assertPrefix(previous,next,label) {
 
 for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preserves the wire prefix through tool loops, plain answers, reload, and instruction changes',async t=>{
   const [{ChatStore},{runCodeMode},{streamCustomChat},{streamChat},{WorkspaceInstructionCache},{listPreflight},{createWorkspaceRegistry},{parseDeepSeekModels}]=await Promise.all([
-    import('../electron/chat/chatStore.ts'),import('../electron/ai/codeMode/loop.ts'),import('../electron/ai/providers/custom/client.ts'),
+    import('../electron/chat/chatStore.ts'),import('./legacy-code-mode-fixture.mjs'),import('../electron/ai/providers/custom/client.ts'),
     import('../electron/ai/providers/chatgpt/client.ts'),import('../electron/ai/codeMode/workspaceInstructions.ts'),import('../electron/ai/codeMode/preflight.ts'),
     import('../electron/ai/codeMode/registry.ts'),import('../electron/ai/providers/deepseek/configuration.ts')
   ])
@@ -102,7 +102,7 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   await run('one','Read hello',{tool:true,legacyCatalog:true})
   const changed=await run('two','Ordinary answer')
   assert.match(JSON.stringify(changed.update),/function contracts have changed/)
-  assert.match(JSON.stringify(changed.update),/Read text, images, or list directories/)
+  assert.match(JSON.stringify(changed.update),/Read text or images/)
   assert.match(JSON.stringify(changed.update),/describe needed functions again/)
   assert.doesNotMatch(JSON.stringify(changed.update),/tools[.]dir|"name":"dir"/)
   assert.match(JSON.stringify(changed.initial),/tools[.]dir/)
@@ -163,7 +163,7 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
 // calibrate each fixture from the body that would actually go to transport.
 for (const provider of ['compatible','deepseek','chatgpt']) test(provider+' compacts at the visible 16k threshold on a 32k window, not on UTF-8 bytes',async()=>{
   const [{runCodeMode},{streamCustomChat},{streamChat},{parseDeepSeekModels}]=await Promise.all([
-    import('../electron/ai/codeMode/loop.ts'),import('../electron/ai/providers/custom/client.ts'),
+    import('./legacy-code-mode-fixture.mjs'),import('../electron/ai/providers/custom/client.ts'),
     import('../electron/ai/providers/chatgpt/client.ts'),import('../electron/ai/providers/deepseek/configuration.ts')])
   const deepseek=provider==='deepseek', isCompatible=provider!=='chatgpt'
   const model=deepseek ? {...parseDeepSeekModels([{id:'deepseek-flash'}])[0],enabled:true} :

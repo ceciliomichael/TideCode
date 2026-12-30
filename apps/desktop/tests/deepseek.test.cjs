@@ -20,7 +20,7 @@ const signal=()=>new AbortController().signal
 const meta=import('../electron/ai/providers/deepseek/configuration.ts')
 const custom=import('../electron/ai/providers/custom/client.ts')
 const config=import('../electron/ai/providers/custom/configuration.ts')
-const mode=import('../electron/ai/codeMode/loop.ts')
+const mode=import('./legacy-code-mode-fixture.mjs')
 async function fixture(){
   const {parseDeepSeekModels}=await meta
   const models=parseDeepSeekModels(rows).map(model=>({...model,enabled:true}))

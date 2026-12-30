@@ -84,7 +84,7 @@ test('actual Code Mode dispatch preflight, discovery, load and read aliases with
   assert.match(JSON.stringify(loaded),/Read references/)
   const resource=await dispatch('read',{path:'@skills/website-design/references/design.md'},signal())
   assert.equal(resource.path,'@skills/website-design/references/design.md');assert.match(resource.text,/navy palette/)
-  const dir=await dispatch('read',{path:'@skills/website-design'},signal())
+  const dir=await dispatch('list',{path:'@skills/website-design'},signal())
   assert.equal(dir.path,'@skills/website-design');assert.ok(dir.entries.some(e=>e.name==='references'))
   assert.equal((await dispatch('create_file',{path:'@skills/website-design/test.txt',content:'x'},signal())).status,'error')
   assert.equal((await dispatch('read',{path:'@skills/website-design/../secret'},signal())).status,'error')

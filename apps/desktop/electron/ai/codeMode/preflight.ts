@@ -4,7 +4,7 @@ import { codeModeToolName, type CodeModeInput } from '../../../src/shared/codeMo
 import { workspaceContracts, terminalContracts, skillContracts } from '../../../src/shared/builtinFunctions.ts'
 import { builtinCatalogPreflight, preflightDescribeHint } from '../../../src/shared/builtinCatalog.ts'
 import type { CodeModeDispatch } from './registry.ts'
-import { executeCodeMode } from './executor.ts'
+import { executePythonCodeMode } from './executor.ts'
 
 export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}}|{toolName:"find_tools";input:{category:string;limit:number}})&{result:unknown}
 
@@ -18,7 +18,7 @@ export async function listPreflight(dispatch:CodeModeDispatch,terminalEnabled:bo
   const results:PreflightCall[]=[]
   for(const call of builtinCatalogPreflight(terminalEnabled,skillsEnabled)){
     signal.throwIfAborted()
-    const result=await executeCodeMode(call.input.code,dispatch,signal)
+    const result=await executePythonCodeMode(call.input.code,dispatch,signal)
     if(JSON.stringify(result)!==JSON.stringify(call.result))
       throw new Error('Could not list the complete TideCode '+call.result.tools[0].category+' catalog.')
     results.push({...call,result})

@@ -109,7 +109,7 @@ function replayProviderHistory(db:DatabaseSync,threadId:string,profileId:string,
       // Only the optional confirmation capability is disclosed, once on a
       // transition. Saved user text and the stable system prefix stay intact.
       const update=option===previousOption?'':option
-        ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
+        ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using _options={"requireApproval": True} on that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
         : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
       if(row.user_text.trim())providerHistory.push({role:'user',content:row.user_text+update})
       previousOption=option

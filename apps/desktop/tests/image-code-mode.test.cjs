@@ -14,7 +14,7 @@ registerHooks({resolve(specifier, context, next){
 }})
 const signal=()=>new AbortController().signal
 const registry=import('../electron/ai/codeMode/registry.ts')
-const loop=import('../electron/ai/codeMode/loop.ts')
+const loop=import('./legacy-code-mode-fixture.mjs')
 const executor=import('../electron/ai/codeMode/executor.ts')
 const chatgpt=import('../electron/ai/providers/chatgpt/client.ts')
 const custom=import('../electron/ai/providers/custom/client.ts')

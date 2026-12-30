@@ -54,19 +54,20 @@ function describeType(value: unknown, depth = 0): string {
 
 export function mcpExecUsage(description: string, schema: Schema, code: string): string {
   const lines: string[] = []
-  if (description.trim()) lines.push('// '+line(description))
-  if(typeof schema.description==='string'&&line(schema.description)!==line(description)&&schema.description.trim())lines.push('// '+line(schema.description))
+  const comment = code.startsWith('return tools.') ? '# ' : '// '
+  if (description.trim()) lines.push(comment+line(description))
+  if(typeof schema.description==='string'&&line(schema.description)!==line(description)&&schema.description.trim())lines.push(comment+line(schema.description))
   const properties = object(schema.properties) ? schema.properties : {}
   const required = new Set(Array.isArray(schema.required) ? schema.required : [])
   for (const name of new Set([...Object.keys(properties),...required].filter((item): item is string => typeof item === 'string'))) {
-    lines.push('// '+key(name)+(required.has(name)?' (required): ':' (optional): ')+describeType(properties[name]))
+    lines.push(comment+key(name)+(required.has(name)?' (required): ':' (optional): ')+describeType(properties[name]))
   }
   // Top-level restrictions (e.g. combinations, references, additional keys)
   // still matter, even when every individual property is documented.
   const {type: _type, properties: _properties, required: _required, description: _description, ...constraints} = schema
   if (Object.keys(constraints).some(name=>!['title','examples','$schema','$id'].includes(name))) {
     const details = describeType(constraints)
-    if(details!=='any') lines.push('// Arguments: '+details)
+    if(details!=='any') lines.push(comment+'Arguments: '+details)
   }
   lines.push(code)
   return lines.map(line=>line.replace(/[\u2028\u2029]/g,' ')).join('\n')
@@ -77,18 +78,21 @@ const purposes: Record<string,string> = { ...builtinPurposes, dir:'List files an
 export function discoverySummary(name:string, description:string, category?:string) {
   // Historical lists may contain the older compact summary or full contract.
   // Only the unified contract (or its own summary) gets the new wording.
-  if(category!=='mcp'&&name==='read'&&description==='Read files, images or list directories.')return description
-  if(category!=='mcp'&&name==='read'&&description!==purposes.read&&!description.startsWith('Read text, images or list directory entries by path.'))return 'Read text or images.'
+  if(category!=='mcp'&&name==='read'){
+    if(description==='Read files, images or list directories.'||description==='Read text, images, or list directories.')return description
+    if(description.startsWith('Read text, images or list directory entries by path.'))return 'Read text, images, or list directories.'
+  }
   if (category!=='mcp' && Object.hasOwn(purposes,name)) return purposes[name]
   const clean=line(description)
   return clean.length<=160?clean:clean.slice(0,157).trimEnd()+'...'
 }
 
 export function builtinExecUsage(description: string, parameters: Record<string,string | undefined>, result: string, code: string) {
+  const comment = code.startsWith('return tools.') ? '# ' : '// '
   return [
-    '// '+line(description),
-    '// Params: '+Object.entries(parameters).filter(([,type])=>type!==undefined).map(([name,type])=>name+': '+type).join(', '),
-    '// Returns: '+line(result),
+    comment+line(description),
+    comment+'Params: '+Object.entries(parameters).filter(([,type])=>type!==undefined).map(([name,type])=>name+': '+type).join(', '),
+    comment+'Returns: '+line(result),
     code,
   ].join('\n')
 }

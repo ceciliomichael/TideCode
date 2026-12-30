@@ -48,7 +48,7 @@ global.fetch=async(input,init)=>{
     assert.match(JSON.stringify(body.messages),/Initial native instruction/)
     assert.equal(body.model,'deepseek-flash')
     assert.deepEqual(body.thinking,{type:'enabled'});assert.equal(body.reasoning_effort,'high')
-    return response(body.model,[[{reasoning_content:'Synthetic thinking one.'},null],[{tool_calls:[{index:0,id:'fixture-read',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return await tools.read({path:"hello.txt"})'})}}]},null],[{},'tool_calls',{prompt_tokens:100,completion_tokens:8,total_tokens:108}]])
+    return response(body.model,[[{reasoning_content:'Synthetic thinking one.'},null],[{tool_calls:[{index:0,id:'fixture-read',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return tools.read(path="hello.txt")'})}}]},null],[{},'tool_calls',{prompt_tokens:100,completion_tokens:8,total_tokens:108}]])
   }
   if(count===2){
     assert.match(body.messages.find(m=>m.tool_call_id==='fixture-read').content,/Hello from DeepSeek fixture/)

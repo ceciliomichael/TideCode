@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import { DeferredOperation } from './approval.ts'
+import { compilePythonToolCode } from './pythonSyntax.ts'
 import { isMcpFunctionName } from '../../../src/shared/mcpNames.ts'
 import type { CodeModeDispatch } from './registry.ts'
 
@@ -68,7 +69,7 @@ const { getQuickJS } = require(workerData.modulePath);
   });
   vm.setProp(vm.global, '__tidecodeInvoke', bridge);
   bridge.dispose();
-  const setup = vm.evalCode('(()=>{const invoke=(name)=>async(args={},options)=>JSON.parse(await __tidecodeInvoke(name,JSON.stringify({args,options})));const member=name=>/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name)?"."+name:"["+JSON.stringify(name)+"]";const property=(name)=>typeof name==="string"&&name!=="then"&&name!=="toJSON";const mcp=new Proxy(Object.create(null),{get(_,server){if(!property(server))return undefined;return new Proxy(Object.create(null),{get(_,tool){return property(tool)?invoke("mcp"+member(server)+member(tool)):undefined;}})}});globalThis.tools=Object.freeze(Object.assign(Object.fromEntries(["discover","describe","read","search","create_file","edit_file","delete","terminal","monitor","terminal_input","terminate","skill_list","skill_load"].map(name=>[name,invoke(name)])),{mcp}));})()');
+  const setup = vm.evalCode('(()=>{const invoke=(name)=>async(args={},options)=>JSON.parse(await __tidecodeInvoke(name,JSON.stringify({args,options})));const member=name=>/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name)?"."+name:"["+JSON.stringify(name)+"]";const property=(name)=>typeof name==="string"&&name!=="then"&&name!=="toJSON";const mcp=new Proxy(Object.create(null),{get(_,server){if(!property(server))return undefined;return new Proxy(Object.create(null),{get(_,tool){return property(tool)?invoke("mcp"+member(server)+member(tool)):undefined;}})}});globalThis.tools=Object.freeze(Object.assign(Object.fromEntries(["discover","describe","read","list","search","create_file","edit_file","delete","terminal","monitor","terminal_input","terminate","skill_list","skill_load"].map(name=>[name,invoke(name)])),{mcp}));})()');
   if (setup.error) { setup.error.dispose(); finish({kind:'error',message:'Runtime initialization failed.'}); return; }
   setup.value.dispose();
   // The function's source is provided as data exclusively to the guest engine.
@@ -190,9 +191,9 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
           typeof message.json !== 'string' || ++calls > 24) {
         error('Invalid tool invocation.'); return
       }
-      if (!['discover','describe','read','search','create_file','edit_file','delete','terminal','monitor','terminal_input','terminate','skill_list','skill_load'].includes(message.name)&&!isMcpFunctionName(message.name)) { reply(message.id, {status:'error',message:'Discover exact function names using the tools.discover and tools.describe in exec.'}); return }
+      if (!['discover','describe','read','list','search','create_file','edit_file','delete','terminal','monitor','terminal_input','terminate','skill_list','skill_load'].includes(message.name)&&!isMcpFunctionName(message.name)) { reply(message.id, {status:'error',message:'Discover exact function names using the tools.discover and tools.describe in exec.'}); return }
       if(isMcpFunctionName(message.name)&&!extended){extended=true;clearTimeout(timeout);timeout=setTimeout(()=>error('MCP execution timed out. Verify any external effects before retrying.'),Math.max(0,120000-(Date.now()-began)))}
-      const readOnly = message.name === 'discover' || message.name === 'describe' || message.name === 'read' || message.name === 'search' || message.name === 'monitor' || message.name === 'skill_list' || message.name === 'skill_load'
+      const readOnly = message.name === 'discover' || message.name === 'describe' || message.name === 'read' || message.name === 'list' || message.name === 'search' || message.name === 'monitor' || message.name === 'skill_list' || message.name === 'skill_load'
       // Mutations are bounded by the 24-call cap and serialized by the
       // workspace registry. The four-operation read concurrency cap remains.
       if (readOnly && concurrentReads >= 4) { reply(message.id, { status: 'error', message: 'Too many concurrent reads.' }); return }
@@ -209,4 +210,18 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
     worker.on('message', receive)
     if (signal.aborted) abort()
   })
+}
+
+// Public provider-facing experiment: only parsed Python syntax is admitted.
+export async function executePythonCodeMode(code:unknown,dispatch:CodeModeDispatch,signal:AbortSignal):Promise<unknown>{
+  signal.throwIfAborted()
+  if(typeof code!=='string'||!code.trim())return {status:'error',code:'INVALID_CODE',message:'Provide Python code, e.g. return tools.read(path=".").'}
+  let compiled:string
+  try{compiled=compilePythonToolCode(code)}
+  catch(error){return {status:'error',code:'EXEC_ERROR',message:error instanceof Error?error.message:'Invalid Python tool code.'}}
+  const result=await executeCodeMode(compiled,dispatch,signal)
+  if(result&&typeof result==='object'&&'status' in result&&result.status==='error'&&'code' in result&&result.code==='EXEC_ERROR'&&'message' in result&&typeof result.message==='string'){
+    return {...result,message:result.message.replace(/Invalid JavaScript\./g,'Invalid Python tool expression.').replace(/JavaScript/g,'tool').replace('return await tools.NAME','return tools.NAME(...)')}
+  }
+  return result
 }

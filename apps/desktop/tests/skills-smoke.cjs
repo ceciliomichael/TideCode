@@ -33,15 +33,15 @@ global.fetch=async(input,init)=>{
   if(count===1){
     assert.match(json,/skill_list/);assert.match(json,/skill_load/)
     assert.doesNotMatch(json,/BRAND_INSTRUCTION|BRAND_PALETTE/)
-    return exec('find-skill','return await tools.skill_list({query:"brand"})')
+    return exec('find-skill','return tools.skill_list(query="brand")')
   }
   if(count===2){
     assert.match(json,/codex--brand-design/);assert.doesNotMatch(json,/GLOBAL_INSTRUCTION|GLOBAL_PALETTE/)
-    return exec('load-skill','return await tools.skill_load({name:"codex--brand-design"})')
+    return exec('load-skill','return tools.skill_load(name="codex--brand-design")')
   }
   if(count===3){
     assert.match(json,/GLOBAL_INSTRUCTION/);assert.doesNotMatch(json,/GLOBAL_PALETTE/)
-    return exec('read-resource','return await tools.read({path:"@skills/codex--brand-design/references/colors.md"})')
+    return exec('read-resource','return tools.read(path="@skills/codex--brand-design/references/colors.md")')
   }
   assert.equal(count,4);assert.match(json,/GLOBAL_PALETTE: midnight blue/)
   return stream({content:'I will use midnight blue.'},'stop')

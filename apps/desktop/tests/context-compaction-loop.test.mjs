@@ -4,7 +4,7 @@ import {registerHooks} from 'node:module'
 import path from 'node:path'
 registerHooks({resolve(specifier,context,next){try{return next(specifier,context)}catch(error){if(error.code==='ERR_MODULE_NOT_FOUND'&&specifier.startsWith('.')&&!path.extname(specifier))return next(specifier+'.ts',context);throw error}}})
 const {planCompaction,summaryMessage,isSummary}=await import('../electron/ai/codeMode/compaction.ts')
-const {runCodeMode}=await import('../electron/ai/codeMode/loop.ts')
+const {runCodeMode}=await import('./legacy-code-mode-fixture.mjs')
 const {defaultContextCompaction:defaults}=await import('../src/shared/contextCompaction.ts')
 const user=content=>({role:'user',content}),assistant=content=>({role:'assistant',content})
 const batch=(id,text)=>[

@@ -1,3 +1,4 @@
+import { pythonToolCall } from './pythonToolExamples.ts'
 import { discoverySummary } from './discoveryPresentation.ts'
 import { workspaceContracts, terminalContracts, skillContracts } from './builtinFunctions.ts'
 
@@ -8,7 +9,7 @@ export const preflightDescribeHint = 'Please describe the tools you need with to
 export function builtinCatalogPreflight(terminalEnabled:boolean,skillsEnabled=true){
   return [workspaceContracts,...(terminalEnabled?[terminalContracts]:[]),...(skillsEnabled?[skillContracts]:[])].map(contracts=>({
     toolName:'exec' as const,
-    input:{code:'return await tools.discover('+JSON.stringify({category:contracts[0].category,limit:10})+')'},
+    input:{code:pythonToolCall('discover',{category:contracts[0].category,limit:10})},
     result:{kind:'tool-list' as const,tools:contracts.map(contract=>({
       name:contract.name,category:contract.category,description:discoverySummary(contract.name,contract.description,contract.category)
     })),nextCursor:null}

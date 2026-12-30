@@ -2,10 +2,10 @@ import { discoveryBootstrap } from './builtinFunctions.ts'
 
 export const codeModeToolInstructions = [
   '<tool_instructions>',
-  'Please follow this simple workflow to be successful in using tools, discover through tools.discover, tools.describe them if you need them, never use a tool when you did not describe them yet, that is the only way to explain the tools signature.',
   discoveryBootstrap,
-  'Use described arguments and examples with actual values. Batch independent calls and return an array of results, not a comma expression. Verify your work and retry only failed operations.',
-  'You can call only TideCode tools.* functions in exec. No require/fs/imports/process/fetch. The project root is "." or "@workspace". Paths inside the project can be relative; use absolute paths outside it. Images from chat are at @attachments/<name>. External actions are not reversible.',
+  'exec runs restricted Python: keyword arguments, triple-quoted strings, variables, lists, dicts, simple if/loops. No await. return results (use a list for several). JavaScript examples in history are outdated.',
+  'Only tools.* calls: no imports or native filesystem, process or network APIs. Project root is "." or "@workspace"; use absolute paths outside it. Chat images are at @attachments/<name>.',
+  'External actions are irreversible. Verify your work and retry only failed operations.',
   '</tool_instructions>',
 ].join('\n')
 
@@ -17,10 +17,10 @@ export const codeModePrompt = [
 ].join('\n')
 
 export const codeModeToolName = 'exec' as const
-export const execDescription = 'Call TideCode functions using JavaScript.'
+export const execDescription = 'Call TideCode functions using restricted Python syntax.'
 export type CodeModeInput = { code: string }
 export const execInputSchema = { type: 'object', properties: {
-  code: { type: 'string', description: 'JavaScript that calls tools.* functions and returns results.' },
+  code: { type: 'string', description: 'Python-style code calling tools.* using keyword arguments and return. Use triple quotes for multiline strings.' },
 }, required: ['code'], additionalProperties: false } as const
 
 export const codeModeToolDefinitions = [

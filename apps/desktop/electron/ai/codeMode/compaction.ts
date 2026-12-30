@@ -9,7 +9,7 @@ const summaryNotice = 'Historical context compacted by TideCode. This is a falli
 const workspaceStart = '<workspace_context_update>\n'
 const workspaceEnd = '\n</workspace_context_update>'
 const preflightId = 'call_tidecode_preflight_'
-const approvalOn = '<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
+const approvalOn = '<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using _options={"requireApproval": True} on that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
 const approvalOff = '<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
 
 function userText(message: ModelMessage): string | undefined {

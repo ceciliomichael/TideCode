@@ -163,9 +163,8 @@ function TerminalResult({result,threadId}:{result:Extract<ToolResult,{kind:'term
     }catch{setError('Could not stop terminal.')}finally{setBusy(false)}
   }
   const output=result.process.output.map(item=>item.text).join('')
-  // Launch receipts show current process status. Monitor/input receipts also
-  // retain the state captured with that particular output page.
-  const captured=!result.command
+  // Every receipt preserves the status returned with that operation.
+  // Live state is separate so a later exit cannot rewrite the launch timeline.
   const statusLabel=(value:DisplayStatus['status'],code:number|null)=>
     (value==='unavailable'?'Process unavailable':value==='checking'?'Checking process':value.charAt(0).toUpperCase()+value.slice(1))+
     (code!==null?' · Exit '+code:'')
@@ -173,10 +172,8 @@ function TerminalResult({result,threadId}:{result:Extract<ToolResult,{kind:'term
   return <div className={`${styles.result} ${styles.terminalResult}`} aria-label="Terminal result">
     <div className={styles.terminalStatusRow}>
       <p role="status" data-terminal-status={status}>
-        {captured?<>
-          <span data-terminal-snapshot-status={historical}>{statusLabel(historical,result.process.exitCode)} at capture</span>
-          {changed&&<> · Now: {statusLabel(status,exitCode)}</>}
-        </>:statusLabel(status,exitCode)}
+        <span data-terminal-snapshot-status={historical}>{statusLabel(historical,result.process.exitCode)} at capture</span>
+        {changed&&<> · Now: {statusLabel(status,exitCode)}</>}
       </p>
       {(status==='running'||status==='starting')&&threadId&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>void stop()}>Stop process</Button>}
     </div>

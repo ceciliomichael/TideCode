@@ -16,3 +16,7 @@ export function mcpFunctionName(server:string,tool:string){
 export function isMcpFunctionName(value:string){
   return value.length<=maxMcpFunctionNameLength&&(value.startsWith('mcp.')||value.startsWith('mcp['))
 }
+
+export function pythonMcpAccess(server:string,tool:string){
+  return 'mcp['+JSON.stringify(key(server))+']['+JSON.stringify(key(tool))+']'
+}

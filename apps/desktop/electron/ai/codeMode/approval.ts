@@ -12,7 +12,7 @@ export class DeferredOperation {
     this.completed=true
     signal.throwIfAborted()
     const result=await this.completeOperation(signal)
-    return {result, scriptInterrupted:true, message:'Execution stopped for the approval. Any remaining JavaScript statements were not run.'}
+    return {result, scriptInterrupted:true, message:'Execution stopped for the approval. Any remaining tool statements were not run.'}
   }
 }
 

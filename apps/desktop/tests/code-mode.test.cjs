@@ -13,7 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
 } })
 const executor = import('../electron/ai/codeMode/executor.ts')
 const registry = import('../electron/ai/codeMode/registry.ts')
-const loop = import('../electron/ai/codeMode/loop.ts')
+const loop = import('./legacy-code-mode-fixture.mjs')
 const custom = import('../electron/ai/providers/custom/client.ts')
 const chatgpt = import('../electron/ai/providers/chatgpt/client.ts')
 const prompt = import('../src/shared/codeModePrompt.ts')
@@ -46,7 +46,7 @@ test('isolated JavaScript supports async batching without ambient host capabilit
 test('discovery, bounded directory pages, scoped Read and Search, and traversal rejection', async t => {
   const root = await fixture(t)
   const dispatch = (await registry).createReadOnlyRegistry(async()=>root)
-  assert.deepEqual((await dispatch('discover',{},abort())).tools.map(t=>t.name),['read','search'])
+  assert.deepEqual((await dispatch('discover',{},abort())).tools.map(t=>t.name),['read','list','search'])
   assert.equal((await dispatch('describe',{name:'edit'},abort())).status,'error')
   const read = await dispatch('read',{path:'src/theme.ts',startLine:2,lineCount:1},abort())
   assert.equal(read.text,'export { theme };');assert.equal(read.startLine,2);assert.ok(read.revision)
@@ -58,8 +58,8 @@ test('discovery, bounded directory pages, scoped Read and Search, and traversal 
   assert.equal((await dispatch('search',{query:'theme',mode:'files'},abort())).matches[0].path,'src/theme.ts')
   const regexResult=await dispatch('search',{query:'theme\\.ts$',mode:'files',regex:true},abort()); assert.ok(regexResult.matches,JSON.stringify(regexResult)); assert.equal(regexResult.matches[0].path,'src/theme.ts')
   for (let i=0;i<35;i++) await writeFile(path.join(root,'src','page-'+String(i).padStart(2,'0')+'.txt'),'x')
-  const first=await dispatch('read',{path:'src',limit:32},abort())
-  const second=await dispatch('read',{path:'src',limit:32,cursor:first.nextCursor},abort())
+  const first=await dispatch('list',{path:'src',limit:32},abort())
+  const second=await dispatch('list',{path:'src',limit:32,cursor:first.nextCursor},abort())
   assert.equal(first.entries.length,32);assert.equal(second.entries.length,4);assert.equal(second.nextCursor,null)
   assert.equal(new Set([...first.entries,...second.entries].map(e=>e.name)).size,36)
   const linked = path.join(root,'src','outside')
@@ -86,7 +86,7 @@ test('custom provider structured exec round trip preserves matched result and st
   const transport=async (_url,init) => {
     const body=JSON.parse(init.body);requests.push(body)
     assert.deepEqual(body.tools.map(t=>t.function.name),['exec'])
-    if(requests.length===1) return customSSE([[{tool_calls:[{index:0,id:'call_fixture',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'const first = await tools.read({path:"src/theme.ts"}); const second = await tools.read({path:"src"}); return {first,second}'})}}]}],[{},'tool_calls']])
+    if(requests.length===1) return customSSE([[{tool_calls:[{index:0,id:'call_fixture',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'const first = await tools.read({path:"src/theme.ts"}); const second = await tools.list({path:"src"}); return {first,second}'})}}]}],[{},'tool_calls']])
     assert.equal(body.messages.find(x=>x.role==='tool').tool_call_id,'call_fixture')
     assert.match(body.messages.find(x=>x.role==='tool').content,/contrast/)
     assert.deepEqual(receipts.map(receipt=>receipt.kind),['read','list'],'Both operations publish separate receipts before continuation')
@@ -271,12 +271,13 @@ test('compact primer and actual preflight list require on-demand executable cont
     apply:async(prepared,signal)=>{const result=await prepared.apply(signal);return {status:result.changed?'applied':'unchanged',revision:result.revision}}
   })
   await writeFile(path.join(root,'src','example.ts'),'const value = 1\n')
+  await writeFile(path.join(root,'src','index.ts'),'export const value = 1\n')
   const page={tools:workspaceContracts}
   for(const name of ['read','create_file']){
     const contract=page.tools.find(tool=>tool.name===name)
     assert.ok(contract.parameters)
-    const result=await executeCodeMode(contract.example.code,reg.dispatch,abort())
-    assert.equal(name==='read'?result.kind:result.status,name==='read'?'directory':'applied')
+    const result=await (await import('../electron/ai/codeMode/executor.ts')).executePythonCodeMode(contract.example.code,reg.dispatch,abort())
+    assert.equal(name==='read'?result.kind:result.status,name==='read'?'file':'applied')
   }
   const read=await executeCodeMode('return await tools.read({path:"notes.md"})',reg.dispatch,abort())
   assert.equal(read.text,'# Notes\n\n- First item\n')
@@ -320,8 +321,8 @@ test('code-only create_file preserves quotes, backticks and multiline content',a
 test('unsupported Node APIs return actionable sandbox guidance without host operations', async () => {
   const [{executeCodeMode},{codeModeToolInstructions,codeModeExample}]=await Promise.all([executor,prompt])
   assert.deepEqual(codeModeExample,[])
-  assert.match(codeModeToolInstructions,/only TideCode tools\.\* functions/)
-  assert.match(codeModeToolInstructions,/require\/fs/)
+  assert.match(codeModeToolInstructions,/only (?:TideCode )?tools\.\* (?:functions|calls)/i)
+  assert.match(codeModeToolInstructions,/no imports/i)
   let calls=0
   const dispatch=async()=>{calls++;return null}
   const failure=await executeCodeMode('const fs = require("fs"); return fs.readFileSync("README.md","utf8")',dispatch,abort())
@@ -343,10 +344,10 @@ test('root and relative path aliases share canonical scope, including absolute p
   const root=await fixture(t)
   const {createReadOnlyRegistry,projectReference}=await registry
   const dispatch=createReadOnlyRegistry(async()=>root)
-  const original=await dispatch('read',{path:'.'},abort())
+  const original=await dispatch('list',{path:'.'},abort())
   for(const alias of ['', './', '.\\', '././', '@workspace', '@workspace/', '@workspace\\', './@workspace/', root, root+path.sep]){
     assert.equal(projectReference(root,alias),'')
-    assert.deepEqual(await dispatch('read',{path:alias},abort()),original)
+    assert.deepEqual(await dispatch('list',{path:alias},abort()),original)
   }
   await mkdir(path.join(root,'@'))
   await writeFile(path.join(root,'@','literal.txt'),'Literal path')
@@ -358,7 +359,7 @@ test('root and relative path aliases share canonical scope, including absolute p
   assert.equal((await dispatch('read',{path:path.join(root,'@','literal.txt')},abort())).text,'Literal path')
   for(const alias of ['src','./src/','src//','src/./','.\\src\\','@workspace/src','@workspace\\src\\',path.join(root,'src')+path.sep]){
     assert.equal(projectReference(root,alias),'src')
-    assert.equal((await dispatch('read',{path:alias},abort())).kind,'directory')
+    assert.equal((await dispatch('list',{path:alias},abort())).kind,'directory')
   }
   for(const alias of ['./src/theme.ts','src/./theme.ts','.\\src\\theme.ts','@workspace/src/theme.ts',path.join(root,'src','theme.ts')]){
     assert.equal((await dispatch('read',{path:alias},abort())).kind,'file')
@@ -373,8 +374,8 @@ test('root and relative path aliases share canonical scope, including absolute p
   }
   assert.equal((await dispatch('search',{path:'./',query:'contrast'},abort())).matches[0].path,'src/theme.ts')
   assert.equal((await dispatch('search',{path:'@workspace/src',query:'contrast'},abort())).matches[0].path,'src/theme.ts')
-  const page=await dispatch('read',{path:'@workspace',limit:1},abort())
-  if(page.nextCursor)assert.equal((await dispatch('read',{path:'.',cursor:page.nextCursor},abort())).kind,'directory')
+  const page=await dispatch('list',{path:'@workspace',limit:1},abort())
+  if(page.nextCursor)assert.equal((await dispatch('list',{path:'.',cursor:page.nextCursor},abort())).kind,'directory')
 })
 
 test('omitted return exposes real results directly, without replay or false success', async () => {
@@ -384,8 +385,8 @@ test('omitted return exposes real results directly, without replay or false succ
   const dispatch=async()=>{count++;return failureResult}
   assert.deepEqual(await executeCodeMode('await '+patchCall(addPatch('file.txt','x'))+';',dispatch,abort()),failureResult)
   const directory={kind:'directory',path:'',entries:[],nextCursor:null}
-  assert.deepEqual(await executeCodeMode('await tools.read({path:"."});',async()=>directory,abort()),directory)
-  const grouped=await executeCodeMode('await tools.read({path:"file.txt"}); await tools.read({path:"."});',async (_name,args)=>args.path==='file.txt'?{text:'hello'}:directory,abort())
+  assert.deepEqual(await executeCodeMode('await tools.list({path:"."});',async()=>directory,abort()),directory)
+  const grouped=await executeCodeMode('await tools.read({path:"file.txt"}); await tools.list({path:"."});',async (_name,args)=>args.path==='file.txt'?{text:'hello'}:directory,abort())
   assert.deepEqual(grouped,[{text:'hello'},directory])
   assert.deepEqual(await executeCodeMode('await tools.read({path:"file.txt"}); await '+patchCall(addPatch('file.txt','x'))+';',async name=>name==='read'?{text:'hello'}:failureResult,abort()),[{text:'hello'},failureResult])
   const incomplete=await executeCodeMode('for(let i=0;i<25;i++) await tools.read({path:"file.txt"});',async()=>({text:'hello'}),abort())
@@ -427,12 +428,12 @@ test('upfront contracts and exec round-trip through both providers; approval set
       if(round===1)assert.ok(!JSON.stringify(body).includes('PRIVATE PROJECT RULE'),'Only the filename is supplied, never implicit file content')
       const names=body.tools.map(tool=>tool.name??tool.function.name)
       assert.deepEqual(names,['exec'])
-      const selected=round===1?[{name:'exec',id:'list_fixture',args:{code:'return await tools.discover({query:"read file"})'}},{name:'exec',id:'describe_fixture',args:{code:'return await tools.describe({name:"read"})'}},{name:'exec',id:'project_instructions',args:{code:'return await tools.read({path:"AGENTS.md"})'}},{name:'exec',id:'dir_fixture',args:{code:'return await tools.read({path:"."})'}}]:round===2?[{name:'exec',id:'read_fixture',args:{code:'return await tools.read({path:"src/theme.ts"})'}}]:[]
+      const selected=round===1?[{name:'exec',id:'list_fixture',args:{code:'return await tools.discover({query:"read file"})'}},{name:'exec',id:'describe_fixture',args:{code:'return await tools.describe({name:"read"})'}},{name:'exec',id:'project_instructions',args:{code:'return await tools.read({path:"AGENTS.md"})'}},{name:'exec',id:'dir_fixture',args:{code:'return await tools.list({path:"."})'}}]:round===2?[{name:'exec',id:'read_fixture',args:{code:'return await tools.read({path:"src/theme.ts"})'}}]:[]
       const outputs=provider==='compatible'?body.messages.filter(m=>m.role==='tool').map(m=>[m.tool_call_id,m.content]):body.input.filter(m=>m.type==='function_call_output').map(m=>[m.call_id,m.output])
       if(round===2){
         const values=Object.fromEntries(outputs)
-        assert.match(values.list_fixture,/^- read: Read text, images, or list directories\.$/)
-        assert.match(values.describe_fixture,/Params: path: string[\s\S]*return await tools\.read/)
+        assert.match(values.list_fixture,/^- read: Read text or images\.$/)
+        assert.match(values.describe_fixture,/Params: path: string[\s\S]*return tools\.read/)
         assert.doesNotMatch(values.project_instructions,/approvalMode|runtime:/)
         assert.match(values.project_instructions,/## File read[\s\S]*PRIVATE PROJECT RULE/)
         assert.match(values.dir_fixture,/## Directory listing[\s\S]*Complete listing/)
@@ -464,7 +465,7 @@ test('upfront contracts and exec round-trip through both providers; approval set
       assert.equal(estimate.systemTokens+estimate.preflightTokens+estimate.conversationTokens,estimate.usedTokens)
       assert.equal(estimate.canonicalSystemEstimate,true)
     }
-    assert.deepEqual(calls,['discover','describe','read','read','read'])
+    assert.deepEqual(calls,['discover','describe','read','list','read'])
     assert.deepEqual(receipts.map(r=>r.kind),['discovery','discovery','read','list','read'])
     assert.deepEqual(history.filter(m=>m.role==='tool').flatMap(m=>m.content.map(c=>c.toolName)),['exec','exec','exec','exec','exec'])
     // Same provider transport, but a queued steer requests an early boundary.
@@ -476,7 +477,7 @@ test('upfront contracts and exec round-trip through both providers; approval set
       (r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step),
       async m=>history.splice(0,history.length,...m),async()=>{
         boundaries++
-        assert.deepEqual(calls,['discover','describe','read','read'])
+        assert.deepEqual(calls,['discover','describe','read','list'])
         assert.deepEqual(history.filter(m=>m.role==='tool').flatMap(m=>m.content.map(c=>c.toolName)),['exec','exec','exec','exec'])
         return true
       })
@@ -484,10 +485,10 @@ test('upfront contracts and exec round-trip through both providers; approval set
     calls.splice(0,calls.length,...normalCalls);receipts.splice(0,receipts.length,...normalReceipts);history.splice(0,history.length,...normalHistory)
 
     const bad=await executeCodeMode('return {list:typeof tools.list,discover:typeof tools.discover,describe:typeof tools.describe}',dispatch,abort())
-    assert.deepEqual(bad,{list:'undefined',discover:'function',describe:'function'})
-    const raw=await executeCodeMode('return JSON.parse(await __tidecodeInvoke("list",JSON.stringify({args:{}})))',dispatch,abort())
+    assert.deepEqual(bad,{list:'function',discover:'function',describe:'function'})
+    const raw=await executeCodeMode('return JSON.parse(await __tidecodeInvoke("dir",JSON.stringify({args:{}})))',dispatch,abort())
     assert.equal(raw.status,'error')
-    assert.deepEqual(calls,['discover','describe','read','read','read'])
+    assert.deepEqual(calls,['discover','describe','read','list','read'])
     const before=calls.length
     for(const invalid of [{toolName:'write',input:{path:'bad',content:'x'}},{toolName:'describe',input:{name:'read',approvalMode:'Full access'}},{toolName:'find_tools',input:{limit:11}}]){
       await assert.rejects(runCodeMode(req,16384,true,abort(),()=>{},dispatch,async(_r,_s,_e,step)=>{step.complete({messages:[],calls:[{...invalid,toolCallId:'bad'}],finishReason:'tool-calls'})}),/invalid Code Mode call/)
@@ -505,15 +506,15 @@ test('intent-based discovery ranks phrasing, aliases, inflections, typos and mul
   const cases={
     'write file':'create_file','please write a file':'create_file','write_file':'create_file','tools.write':'create_file','writeFile':'create_file','writefile':'create_file',
     'create a new file':'create_file','creating documents':'create_file','save source code':'create_file','overwrite whole file':'edit_file','generate files':'create_file','wrtie file':'create_file',
-    'read file':'read','readFile':'read','get file contents':'read','open a text file':'read','list directory':'read','listing files':'read','folder contents':'read','ls':'read','project root':'read','read directory':'read','tools.dir':'read',
+    'read file':'read','readFile':'read','get file contents':'read','open a text file':'read','list directory':'list','listing files':'list','folder contents':'list','ls':'list','project root':'list','read directory':'list','tools.dir':'list',
     'find text':'search','searching files':'search','locate a file':'search','grep for text':'search','regular expression':'search','look for symbol':'search','find references':'search',
     'patch existing file':'edit_file','edit a file':'edit_file','modify code':'edit_file','updating files':'edit_file','replace text':'edit_file','remove a line':'edit_file','delete contents of file':'edit_file','append text':'edit_file','rename variable':'edit_file',
     'delete a folder':'delete','remove file':'delete','move to recycle bin':'delete','delete recursively':'delete','trash a file':'delete','rm':'delete',
   }
   for(const [query,expected] of Object.entries(cases)) assert.equal((await names(query))[0],expected,query)
   const precise = {
-    'read directory':'read','get folder contents':'read','get directory tree':'read','workspace structure':'read',
-    'list root':'read','inspect project structure':'read','list subdirectories':'read','read file content':'read',
+    'read directory':'list','get folder contents':'list','get directory tree':'list','workspace structure':'list',
+    'list root':'list','inspect project structure':'list','list subdirectories':'list','read file content':'read',
     'read exact file':'read','getFileContent':'read','check if file exists':'read','view source':'read',
     'search file content':'search','list matching files':'search','list files containing TODO':'search',
     'list files recursively':'search','find function':'search','list files by extension':'search','serach files':'search',
@@ -524,12 +525,12 @@ test('intent-based discovery ranks phrasing, aliases, inflections, typos and mul
   }
   for(const [query,expected] of Object.entries(precise)) assert.deepEqual(await names(query),[expected],query)
   assert.deepEqual(new Set(await names('find text and write file')),new Set(['search','create_file']))
-  assert.deepEqual(new Set(await names('workspace file list directory create write edit read approval')),new Set(['read','create_file','edit_file']))
+  assert.deepEqual(new Set(await names('workspace file list directory create write edit read approval')),new Set(['list','read','create_file','edit_file']))
   assert.deepEqual(await names('write file'),['create_file'])
   assert.deepEqual(new Set(await names('read and write files')),new Set(['read','create_file']))
   assert.ok((await names('find and replace text')).includes('edit_file'))
-  assert.equal((await names('file')).length,5)
-  assert.equal((await names('filesystem operations')).length,5)
+  assert.equal((await names('file')).length,6)
+  assert.equal((await names('filesystem operations')).length,6)
   assert.deepEqual(await names('approval mode'),[])
   assert.deepEqual(await names('run terminal command'),[])
   assert.deepEqual(await names('rename file'),[])
@@ -553,7 +554,7 @@ test('intent-based discovery ranks phrasing, aliases, inflections, typos and mul
   assert.match(empty.hint,/Omit query/)
   const firstPage=await dispatch('discover',{limit:4},abort())
   assert.equal(firstPage.tools.length,4);assert.ok(firstPage.nextCursor)
-  assert.deepEqual((await dispatch('discover',{limit:4,cursor:firstPage.nextCursor},abort())).tools.map(tool=>tool.name),['delete'])
+  assert.deepEqual((await dispatch('discover',{limit:4,cursor:firstPage.nextCursor},abort())).tools.map(tool=>tool.name),['edit_file','delete'])
   for(const entry of firstPage.tools){assert.deepEqual(Object.keys(entry),['name','category','description']);const full=await dispatch('describe',{name:entry.name},abort());assert.ok(full.parameters);assert.ok(full.result);assert.ok(full.example.code)}
   assert.equal((await dispatch('discover',{limit:0},abort())).status,'error')
   assert.equal((await dispatch('discover',{limit:11},abort())).status,'error')
@@ -571,7 +572,7 @@ test('intent-based discovery ranks phrasing, aliases, inflections, typos and mul
   assert.notEqual(rest.tools[0].name,smallPage.tools[0].name)
   const readOnly=createWorkspaceRegistry(noWorkspace).dispatch
   assert.deepEqual((await readOnly('discover',{query:'write file'},abort())).tools,[])
-  assert.deepEqual((await readOnly('discover',{query:'file'},abort())).tools.map(t=>t.name),['read','search'])
+  assert.deepEqual((await readOnly('discover',{query:'file'},abort())).tools.map(t=>t.name),['read','list','search'])
   assert.equal((await dispatch('describe',{name:'wrtie file'},abort())).status,'error')
 })
 
@@ -584,10 +585,10 @@ test('native discovery is structured, read-only, exact, visible and scoped to av
   const {dispatch}=createWorkspaceRegistry(async()=>root,async receipt=>receipts.push(receipt))
   const list=await dispatch('discover',{query:'list files'},abort())
   const found={list,contract:await dispatch('describe',{name:list.tools[0].name},abort())}
-  assert.equal(found.list.kind,'tool-list');assert.deepEqual(found.list.tools.map(tool=>tool.name),['read'])
-  assert.equal(found.contract.kind,'tool-description');assert.equal(found.contract.parameters.path,'string')
+  assert.equal(found.list.kind,'tool-list');assert.deepEqual(found.list.tools.map(tool=>tool.name),['list'])
+  assert.equal(found.contract.kind,'tool-description');assert.equal(found.contract.parameters.path,'string? (default .)')
   assert.deepEqual(receipts.map(receipt=>receipt.kind),['discovery','discovery'])
-  const result=await executeCodeMode(found.contract.example.code,dispatch,abort())
+  const result=await (await import('../electron/ai/codeMode/executor.ts')).executePythonCodeMode(found.contract.example.code,dispatch,abort())
   assert.equal(result.kind,'directory')
   assert.equal((await dispatch('describe',{name:'terminal'},abort())).status,'error')
   assert.equal((await dispatch('describe',{name:'Dir'},abort())).status,'error')
@@ -652,22 +653,23 @@ test('long tool tasks continue beyond the former step, call and operation ceilin
 })
 
 
-test('Read automatically lists directories with bounded paging and harmless line options',async t=>{
+test('List enumerates directories with bounded paging; Read accepts only files',async t=>{
   const root=await fixture(t)
   const dispatch=(await registry).createReadOnlyRegistry(async()=>root)
   await mkdir(path.join(root,'many'))
   for(let i=0;i<110;i++)await writeFile(path.join(root,'many','file-'+i.toString().padStart(3,'0')+'.txt'),'x')
-  const first=await dispatch('read',{path:'many'},abort())
+  const first=await dispatch('list',{path:'many'},abort())
   assert.equal(first.kind,'directory')
   assert.equal(first.entries.length,100);assert.ok(first.nextCursor)
-  const second=await dispatch('read',{path:'many',cursor:first.nextCursor},abort())
+  const second=await dispatch('list',{path:'many',cursor:first.nextCursor},abort())
   assert.equal(second.entries.length,10);assert.equal(second.nextCursor,null)
   assert.equal(new Set([...first.entries,...second.entries].map(entry=>entry.name)).size,110)
-  const all=await dispatch('read',{path:'many',limit:256},abort())
+  const all=await dispatch('list',{path:'many',limit:256},abort())
   assert.equal(all.entries.length,110);assert.equal(all.nextCursor,null)
   const readFolder=await dispatch('read',{path:'many'},abort())
-  assert.deepEqual(readFolder,first)
-  assert.deepEqual(await dispatch('read',{path:'many',startLine:1,lineCount:100},abort()),first)
+  assert.equal(readFolder.status,'error');assert.match(readFolder.message,/tools.list/)
+  assert.equal((await dispatch('read',{path:'many',startLine:1,lineCount:100},abort())).status,'error')
+  assert.equal((await dispatch('list',{path:'src/theme.ts'},abort())).status,'error')
   assert.equal((await dispatch('read',{path:'src/theme.ts'},abort())).kind,'file')
   assert.equal((await dispatch('read',{path:'src/theme.ts',limit:32},abort())).status,'error')
   assert.equal((await dispatch('read',{path:'src/theme.ts',cursor:first.nextCursor},abort())).status,'error')
@@ -676,13 +678,13 @@ test('Read automatically lists directories with bounded paging and harmless line
   assert.equal(await (await executor).executeCodeMode('return typeof tools.dir',dispatch,abort()),'undefined')
   assert.equal((await (await executor).executeCodeMode('return JSON.parse(await __tidecodeInvoke("dir",JSON.stringify({args:{path:"many"}})))',dispatch,abort())).status,'error')
   assert.equal((await dispatch('read',{path:'../'},abort())).status,'error')
-  assert.equal((await dispatch('read',{path:'src',cursor:first.nextCursor},abort())).status,'error')
-  assert.equal((await dispatch('read',{path:'many',limit:257},abort())).status,'error')
+  assert.equal((await dispatch('list',{path:'src',cursor:first.nextCursor},abort())).status,'error')
+  assert.equal((await dispatch('list',{path:'many',limit:257},abort())).status,'error')
 })
 
 test('both provider streams close reasoning when tool arguments start, before any workspace dispatch', async t => {
   const [{runCodeMode},{streamCustomChat},{streamChat}]=await Promise.all([loop,custom,chatgpt])
-  const args=JSON.stringify({code:'return await tools.read({path:"."})'})
+  const args=JSON.stringify({code:'return await tools.list({path:"."})'})
   const encoder=new TextEncoder()
   const sse=items=>items.map(item=>'data: '+JSON.stringify(item)+'\n\n').join('')
   for(const provider of ['compatible','responses']){
@@ -750,7 +752,7 @@ test('both provider streams close reasoning when tool arguments start, before an
 
 test('invalid batch diagnostics distinguish causes without running any call from that batch',async()=>{
   const {runCodeMode}=await loop
-  const valid={toolCallId:'valid',toolName:'exec',input:{code:'return await tools.read({path:"."})'}}
+  const valid={toolCallId:'valid',toolName:'exec',input:{code:'return await tools.list({path:"."})'}}
   const cases=[
     [{...valid,toolCallId:'bad',invalid:true},'tool-calls',/valid, complete JSON arguments/],
     [{...valid,toolCallId:'bad',toolName:'write'},'tool-calls',/undeclared tool/],

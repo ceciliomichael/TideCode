@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { mcpFunctionName, maxMcpFunctionNameLength } from '../../src/shared/mcpNames.ts'
+import { pythonToolCall } from '../../src/shared/pythonToolExamples.ts'
+import { mcpFunctionName, pythonMcpAccess, maxMcpFunctionNameLength } from '../../src/shared/mcpNames.ts'
 import path from 'node:path'
 import { homedir } from 'node:os'
 import type { Client, Tool, Transport } from '@modelcontextprotocol/client'
@@ -35,10 +36,12 @@ function sampleRequired(schema:unknown,depth=0):unknown{
 function contractFor(server:McpServerConfig,tool:Tool):McpContract {
   const name=mcpFunctionName(server.name,tool.name)
   if(name.length>maxMcpFunctionNameLength)throw new Error('MCP function name is too long.')
+  const sample=sampleRequired(tool.inputSchema)
+  const args=sample&&typeof sample==='object'&&!Array.isArray(sample)?sample as Record<string,unknown>:{}
   return {name,category:'mcp',description:(tool.description??tool.title??tool.name).slice(0,1800),server:server.name,tool:tool.name,
     inputSchema:tool.inputSchema,
     searchText:[tool.title??'',...Object.entries(tool.inputSchema.properties??{}).map(([key,value])=>key+' '+(value&&typeof value==='object'&&'description' in value&&typeof value.description==='string'?value.description.slice(0,160):''))].join(' ').slice(0,2000),
-    example:{code:'return await tools.'+name+'('+JSON.stringify(sampleRequired(tool.inputSchema))+')'}}
+    example:{code:pythonToolCall(pythonMcpAccess(server.name,tool.name),args)}}
 }
 
 export class McpManager {

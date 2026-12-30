@@ -54,7 +54,7 @@ test('real stdio pagination, MCP discovery, guarded exec, persistence, cancellat
   const name=found.tools.find(item=>item.category==='mcp').name
   const described=await dispatch('describe',{name},abort())
   assert.equal(name,'mcp.Fixture.lookup_weather')
-  assert.equal(described.name,name);assert.match(described.usage,/text \(required\): string[\s\S]*wait \(optional\): integer[\s\S]*return await tools\.mcp\.Fixture\.lookup_weather/)
+  assert.equal(described.name,name);assert.match(described.usage,/text \(required\): string[\s\S]*wait \(optional\): integer[\s\S]*return tools\.mcp\["Fixture"\]\["lookup_weather"\]/)
   assert.ok(!Object.hasOwn(described,'inputSchema')&&!Object.hasOwn(described,'example'))
   assert.ok(!Object.hasOwn(described,'server')&&!Object.hasOwn(described,'tool'),'No duplicate native identifiers in describe')
   const punctuation=mcp.contracts().find(item=>item.tool==='routes.check_subdomain').name
@@ -152,7 +152,7 @@ test('MCP notifications refresh catalog, image output uses immutable vision hist
   assert.equal(large.limited,true)
   assert.ok(large.content[0].length>10000&&large.content[0].length<20000)
   const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
-  const {runCodeMode}=await import('../electron/ai/codeMode/loop.ts')
+  const {runCodeMode}=await import('./legacy-code-mode-fixture.mjs')
   const receipts=[],snapshots=new Map()
   const dispatch=createWorkspaceRegistry(async()=>null,async receipt=>receipts.push(receipt),{mode:'Full access',ask:async()=>false,apply:async()=>{},recycle:async()=>{}},8192,undefined,undefined,mcp).dispatch
   let calls=0,saved

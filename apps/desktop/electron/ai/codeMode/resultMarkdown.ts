@@ -86,10 +86,10 @@ function format(value: unknown, depth = 0): string {
       ...value.tools.map(tool=>format(tool,depth+1))].join('\n\n')
   }
   if(value.kind==='tool-description'&&value.category==='mcp'){
-    if(typeof value.usage==='string')return fenced(value.usage,'js')
+    if(typeof value.usage==='string')return fenced(value.usage,value.usage.split('\n').some(line=>line.startsWith('return tools.'))?'python':'js')
     // Compact older saved descriptions on outbound copies, without changing history.
     if(record(value.inputSchema)&&record(value.example)&&typeof value.example.code==='string'){
-      try{return fenced(mcpExecUsage(typeof value.description==='string'?value.description:'',value.inputSchema,value.example.code),'js')}
+      try{return fenced(mcpExecUsage(typeof value.description==='string'?value.description:'',value.inputSchema,value.example.code),value.example.code.startsWith('return tools.')?'python':'js')}
       catch{return 'Parameter details exceed the description limit. Describe this function again.'}
     }
   }
@@ -124,7 +124,7 @@ function format(value: unknown, depth = 0): string {
       record(value.parameters)&&Object.values(value.parameters).every(parameter=>typeof parameter==='string')&&
       typeof value.result==='string'&&record(value.example)&&typeof value.example.code==='string'&&
       hasOnly(value.example,['code','data'])&&hasOnly(value,['kind','name','category','description','parameters','result','example'])) {
-    return fenced(builtinExecUsage(value.description,value.parameters as Record<string,string>,value.result,value.example.code),'js')
+    return fenced(builtinExecUsage(value.description,value.parameters as Record<string,string>,value.result,value.example.code),value.example.code.startsWith('return tools.')?'python':'js')
   }
   if (value.kind==='directory' && typeof value.path==='string' && Array.isArray(value.entries) &&
       value.entries.every(entry=>record(entry)&&typeof entry.name==='string'&&typeof entry.kind==='string'&&hasOnly(entry,['name','kind'])) &&

@@ -76,7 +76,7 @@ global.fetch=async(input,init)=>{
   if(captures.length===taskRequest){
     assert.ok(body.messages.some(m=>m.role==='user'&&m.content===user))
     assert.doesNotMatch(JSON.stringify(body.messages),/<conversation_summary>/)
-    return response(body.model,[[{reasoning_content:deepSeek?taskReasoning:'Need to read the file.'},null],[{tool_calls:[{index:0,id:'retained-read',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return await tools.read({path:"large.txt",lineCount:100})'})}}]},null],[{},'tool_calls']])
+    return response(body.model,[[{reasoning_content:deepSeek?taskReasoning:'Need to read the file.'},null],[{tool_calls:[{index:0,id:'retained-read',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return tools.read(path="large.txt",lineCount=100)'})}}]},null],[{},'tool_calls']])
   }
   assert.equal(captures.length,compactedRequest,'Exactly one continuation')
   assert.equal(summaries.length,1,'Summary provider used before continuation')

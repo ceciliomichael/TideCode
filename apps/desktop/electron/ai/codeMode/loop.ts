@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
 import type { AiContextEstimate, AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
 import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
-import { executeCodeMode } from './executor.ts'
+import { executePythonCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens, tokensForCharacters } from '../../../src/shared/tokenEstimate.ts'
 import { contextPrefixEstimate } from '../../../src/shared/contextSystem.ts'
@@ -71,7 +71,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   saveStep?: (messages: ModelMessage[]) => Promise<void>,
   yieldForSteering?: () => Promise<boolean>,
   imageStorage?: CodeModeImageStorage,
-  options?:{maxOutputTokens?:number;multipartToolImages?:boolean;compaction?:CodeModeCompaction},
+  options?:{maxOutputTokens?:number;multipartToolImages?:boolean;compaction?:CodeModeCompaction;executeToolCode?:typeof executePythonCodeMode},
 ) {
   // The provider adapters check the actual serialized payload immediately
   // before transmission. All providers budget in the same units as the meter.
@@ -323,7 +323,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       }
       const scopedDispatch:CodeModeDispatch=async(name,args,readSignal,options)=>
         collectImage(await dispatch(name,args,readSignal,options),readSignal)
-      const outcome = await executeCodeMode(input.code, scopedDispatch, signal)
+      const outcome = await (options?.executeToolCode??executePythonCodeMode)(input.code, scopedDispatch, signal)
       let actual:unknown=outcome
       if(outcome instanceof DeferredOperation){
         const approved=await outcome.complete(signal)
