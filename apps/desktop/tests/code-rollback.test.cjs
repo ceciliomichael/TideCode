@@ -440,3 +440,90 @@ test('external absolute mutations and workspace-relative mutations share a durab
    assert.equal(await readFile(inside,'utf8'),'inside');assert.equal(await readFile(external,'utf8'),'outside updated')
  }finally{await store.close()}
 })
+
+
+test('Nested create parent ownership survives reopen, empty-only revert and redo identity renewal',async t=>{
+ const {root,temp,recycle}=await fixture(t)
+ const {ChatStore}=await storeModule
+ const {prepareMutation,appliedReceipt}=await import('../electron/ai/codeMode/mutations.ts')
+ const {captureSnapshot,planRollback,executeRollback,planRedo}=await rollback
+ const home=path.join(temp,'home');await mkdir(home);await mkdir(path.join(root,'existing'))
+ let store=new ChatStore(home,async()=>root)
+ const signal=new AbortController().signal
+ async function create(relative,content){
+   const prepared=await prepareMutation(root,'write',relative,{path:relative,content},signal,recycle)
+   const receipt=appliedReceipt(prepared.preview)
+   await store.beginMutation('one',root,prepared.preview,prepared.beforeHash,prepared.afterHash,receipt,await captureSnapshot(root,relative))
+   const applied=await prepared.apply(signal)
+   const after=await captureSnapshot(root,relative);after[0].createdParents=applied.createdParents
+   await store.finishMutation('one',prepared.preview.id,'applied',receipt,after)
+ }
+ async function undo(){
+   const source=await store.rollbackSource('thread','one','one')
+   const s={...session(root,await planRollback(root,source.operations)),tailId:'one'}
+   await store.createRollback(s)
+   await executeRollback(s,false,false,(state,inflight)=>store.markRollback(s.id,state,inflight),recycle)
+ }
+ async function redo(){
+   const pending=await store.revertById('revert')
+   await store.prepareRedo(pending,await planRedo(pending))
+   await executeRollback(await store.revertById('revert'),true,false,(state,inflight)=>store.markRollback('revert',state,inflight),recycle,false,(root,previous,current)=>store.refreshRecreatedParent('revert',root,previous,current))
+   await store.clearRollback('revert')
+ }
+ try{
+   await store.begin(request('one'))
+   await create('existing/new/inner/a.txt','A');await create('existing/new/inner/b.txt','B')
+   await create('existing/preserved/other.txt','C')
+   await store.checkpoint('one','done','',1,null,{id:'one',type:'completed'})
+   await writeFile(path.join(root,'existing/preserved/unrelated.txt'),'peer')
+   await store.close();store=new ChatStore(home,async()=>root)
+   await undo()
+   assert.equal(await existence(path.join(root,'existing/new')),false)
+   assert.equal(await existence(path.join(root,'existing')),true)
+   assert.equal(await readFile(path.join(root,'existing/preserved/unrelated.txt'),'utf8'),'peer')
+   assert.equal(await existence(path.join(root,'existing/preserved/other.txt')),false)
+   await store.close();store=new ChatStore(home,async()=>root)
+   await redo()
+   assert.equal(await readFile(path.join(root,'existing/new/inner/a.txt'),'utf8'),'A')
+   assert.equal(await readFile(path.join(root,'existing/new/inner/b.txt'),'utf8'),'B')
+   assert.equal(await readFile(path.join(root,'existing/preserved/other.txt'),'utf8'),'C')
+   // A second undo safely recognizes the redo-created inode.
+   await undo();assert.equal(await existence(path.join(root,'existing/new')),false)
+   // A second chat may repopulate the same directories before explicit redo.
+   await mkdir(path.join(root,'existing/new/inner'),{recursive:true})
+   await writeFile(path.join(root,'existing/new/inner/peer.txt'),'new peer')
+   await redo()
+   assert.equal(await readFile(path.join(root,'existing/new/inner/peer.txt'),'utf8'),'new peer')
+   assert.equal(await readFile(path.join(root,'existing/new/inner/a.txt'),'utf8'),'A')
+   await undo();assert.equal(await readFile(path.join(root,'existing/new/inner/peer.txt'),'utf8'),'new peer')
+   assert.equal(await existence(path.join(root,'existing/new/inner/a.txt')),false)
+   await redo();assert.equal(await readFile(path.join(root,'existing/preserved/other.txt'),'utf8'),'C')
+ }finally{await store.close()}
+})
+
+
+test('Redo never overwrites a racing file at an implicit parent and does not claim a recreated empty directory',async t=>{
+ const {root,recycle}=await fixture(t)
+ const {prepareMutation}=await import('../electron/ai/codeMode/mutations.ts')
+ const {captureSnapshot,planRollback,executeRollback,planRedo}=await rollback
+ const signal=new AbortController().signal
+ const p=await prepareMutation(root,'write','new/sub/file.txt',{path:'new/sub/file.txt',content:'A'},signal,recycle)
+ const result=await p.apply(signal),after=await captureSnapshot(root,'new/sub/file.txt')
+ after[0].createdParents=result.createdParents
+ const operations=[{path:'new/sub/file.txt',before:[],after}]
+ const s=session(root,await planRollback(root,operations))
+ await executeRollback(s,false,false,mark(s),recycle);assert.equal(await existence(path.join(root,'new')),false)
+ await writeFile(path.join(root,'new'),'unrelated obstacle')
+ await assert.rejects(planRedo(s),/Links|conflict/i)
+ assert.equal(await readFile(path.join(root,'new'),'utf8'),'unrelated obstacle')
+ await rename(path.join(root,'new'),path.join(root,'preserve.txt'))
+ await mkdir(path.join(root,'new','sub'),{recursive:true}) // user-created replacement
+ s.changes=await planRedo(s);s.state='redoing'
+ let claimed=0
+ await executeRollback(s,true,false,mark(s),recycle,false,async()=>{claimed++})
+ assert.equal(claimed,0)
+ const again=session(root,await planRollback(root,operations))
+ await executeRollback(again,false,false,mark(again),recycle)
+ assert.equal(await existence(path.join(root,'new','sub')),true,'Even empty directories of another owner remain')
+ assert.equal(await existence(path.join(root,'new','sub','file.txt')),false)
+})

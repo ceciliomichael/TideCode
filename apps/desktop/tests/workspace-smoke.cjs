@@ -563,6 +563,12 @@ app.whenReady().then(async () => {
             const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='recovered_batch')
             assert.match(result.output,/const answer = 42/)
             events=[begin,...thought('Verified the file and directory'),...progress('Recovered successfully.',1),end]
+          } else if(round===13){
+            events=[begin,...call('return await Promise.all([tools.create_file({path:"nested-feature/sub/a.txt",content:"A"}),tools.create_file({path:"nested-feature/sub/b.txt",content:"B"})])','nested_create'),end]
+          } else if(round===14){
+            const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='nested_create')
+            assert.equal(markdownValues(result.output,'status').filter(status=>status==='applied').length,2)
+            events=[begin,...progress('Nested files created.',0),end]
           } else {
             if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(markdownValue(next.output,'runtime'),undefined,'No approval mode metadata in results')}
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
@@ -2197,6 +2203,38 @@ app.whenReady().then(async () => {
       await failedSetting(false)
       await until(`!${lastActivity}.textContent.includes('Create_file failed')&&${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length===2`,'Debug hides failed calls again')
       assert.deepEqual((await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value.at(-1).live,savedRecovery,'Debug does not alter history')
+      await type('Message','Create two files in a missing nested directory.')
+      await click('Send message')
+      await until(`${lastActivity}.textContent.includes('Nested files created.')&&!!document.querySelector('button[aria-label="Send message"]')`,'Nested files created through actual Code Mode IPC')
+      assert.equal(codeModeRequests.length,14)
+      const nested=path.join(alpha,'nested-feature'),nestedSub=path.join(nested,'sub')
+      assert.equal(readFileSync(path.join(nestedSub,'a.txt'),'utf8'),'A');assert.equal(readFileSync(path.join(nestedSub,'b.txt'),'utf8'),'B')
+      await until(hasExplorerText('nested-feature'),'New parent directory appears in Explorer')
+      await clickText('[aria-label="Project files"] button','nested-feature')
+      await until(hasExplorerText('sub'),'Nested folder appears in Explorer')
+      await clickText('[aria-label="Project files"] button','sub')
+      await until(hasExplorerText('a.txt'),'Nested file appears in Explorer')
+      const nestedTurn=await js("[...document.querySelectorAll('[aria-label=You]')].at(-1).dataset.turnId")
+      const undoNested=async()=>{
+        await js('document.querySelector('+JSON.stringify('button[data-revert-turn="'+nestedTurn+'"]')+').click()')
+        await until("!!document.querySelector('[data-revert-preview=true]')",'Nested create revert preview')
+      }
+      const redoNested=async()=>{
+        await js("document.querySelector('textarea[aria-label=\x22Edit message\x22]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+        await until("!document.querySelector('[data-revert-preview=true]')",'Nested create redo')
+        assert.equal(readFileSync(path.join(nestedSub,'a.txt'),'utf8'),'A');assert.equal(readFileSync(path.join(nestedSub,'b.txt'),'utf8'),'B')
+      }
+      await undoNested();assert.equal(existsSync(nested),false)
+      await until(`!(${hasExplorerText('nested-feature')})`,'Reverted empty directories disappear from Explorer')
+      await redoNested()
+      await until(hasExplorerText('nested-feature'),'Redo restores nested directory in Explorer')
+      writeFileSync(path.join(nestedSub,'peer.txt'),'keep unrelated content')
+      await undoNested()
+      assert.equal(existsSync(path.join(nestedSub,'a.txt')),false);assert.equal(existsSync(path.join(nestedSub,'b.txt')),false)
+      assert.equal(readFileSync(path.join(nestedSub,'peer.txt'),'utf8'),'keep unrelated content')
+      await until(hasExplorerText('nested-feature'),'Revert preserves a directory with unrelated content')
+      await redoNested();assert.equal(readFileSync(path.join(nestedSub,'peer.txt'),'utf8'),'keep unrelated content')
+      console.log('PASS: nested create_file, Explorer update, empty-only revert and redo preserves unrelated sibling')
       // The selected thread, not the sidebar's All/other project filter,
       // determines the destination of the restored direct action.
       await click('Settings')

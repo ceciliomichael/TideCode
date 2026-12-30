@@ -2,7 +2,7 @@ const {wrap,addSection,updateSection,addPatch,updatePatch,patchCall}=require('./
 const test=require('node:test')
 const assert=require('node:assert/strict')
 const {registerHooks}=require('node:module')
-const {mkdtemp,realpath,writeFile,readFile,mkdir,rename,rm,stat}=require('node:fs/promises')
+const {mkdtemp,realpath,writeFile,readFile,mkdir,rename,rm,stat,symlink,lstat}=require('node:fs/promises')
 const path=require('node:path')
 const {tmpdir}=require('node:os')
 registerHooks({resolve(specifier,context,next){
@@ -401,4 +401,55 @@ test('all text types support exact edits and safe boundary matching with no Read
   await writeFile(path.join(root,'duplicate.txt'),'  x\n  x\n')
   assert.equal((await reg.dispatch('edit_file',{path:'duplicate.txt',oldText:'x',newText:'y'},signal)).status,'error')
   assert.equal(await readFile(path.join(root,'duplicate.txt'),'utf8'),'  x\n  x\n')
+})
+
+
+test('Create_file creates nested parents only after approval, without clobbering folders, files or links',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode},{DeferredOperation},{prepareMutation}]=await Promise.all([registry,executor,approval,mutations])
+  const absent=relative=>assert.rejects(lstat(path.join(root,relative)),{code:'ENOENT'})
+  let allow=false,shown
+  const applied=[]
+  const policy={mode:'Manual',recycle:async()=>{},ask:async preview=>{shown=preview;return allow},apply:async(prepared,s)=>{const result=await prepared.apply(s);applied.push(result);return result}}
+  const reg=createWorkspaceRegistry(async()=>root,async()=>{},policy)
+  const code='return await tools.create_file({path:"src/new/deeper/page.ts",content:"one\\ntwo\\n"})'
+  const denied=await executeCodeMode(code,reg.dispatch,signal)
+  assert.ok(denied instanceof DeferredOperation);await absent('src/new')
+  assert.equal((await denied.complete(signal)).result.status,'denied');await absent('src/new')
+  assert.match(shown.summary,/missing parent directories/)
+  allow=true
+  const approved=await executeCodeMode(code,reg.dispatch,signal)
+  await absent('src/new')
+  assert.equal((await approved.complete(signal)).result.status,'applied')
+  assert.equal(await readFile(path.join(root,'src/new/deeper/page.ts'),'utf8'),'one\ntwo\n')
+  assert.deepEqual(applied[0].createdParents.map(d=>d.path),['src/new','src/new/deeper'])
+  const stale=await prepareMutation(root,'write','racer/deeper/file.txt',{path:'racer/deeper/file.txt',content:'new'},signal,async()=>{})
+  await mkdir(path.join(root,'racer'));await writeFile(path.join(root,'racer/keep.txt'),'keep')
+  await assert.rejects(stale.apply(signal),/parent changed/)
+  await absent('racer/deeper');assert.equal(await readFile(path.join(root,'racer/keep.txt'),'utf8'),'keep')
+  await writeFile(path.join(root,'collision'),'file')
+  await assert.rejects(prepareMutation(root,'write','collision/f.txt',{path:'collision/f.txt',content:'no'},signal,async()=>{}),/not a directory/)
+  await symlink(path.join(root,'src'),path.join(root,'junction'),process.platform==='win32'?'junction':'dir')
+  await assert.rejects(prepareMutation(root,'write','junction/no/file.txt',{path:'junction/no/file.txt',content:'no'},signal,async()=>{}),/Links/)
+  await absent('src/no')
+  const cancelled=await prepareMutation(root,'write','cancelled/nested/file.txt',{path:'cancelled/nested/file.txt',content:'no'},signal,async()=>{})
+  const controller=new AbortController();controller.abort()
+  await assert.rejects(cancelled.apply(controller.signal),{name:'AbortError'});await absent('cancelled')
+  const brokenPath='failed-publication/nested/'+ 'x'.repeat(260)+'.txt'
+  const broken=await prepareMutation(root,'write',brokenPath,{path:brokenPath,content:'cannot publish'},signal,async()=>{})
+  await assert.rejects(broken.apply(signal))
+  await absent('failed-publication')
+})
+
+test('Concurrent same-parent siblings create each parent only once and preserve both files',async t=>{
+  const {root}=await fixture(t)
+  const [{createWorkspaceRegistry},{executeCodeMode}]=await Promise.all([registry,executor])
+  const applied=[]
+  const reg=createWorkspaceRegistry(async()=>root,async()=>{},{mode:'Full access',recycle:async()=>{},ask:async()=>{throw Error('unexpected approval')},apply:async(p,s)=>{const result=await p.apply(s);applied.push(result);return result}})
+  const result=await executeCodeMode('return await Promise.all([tools.create_file({path:"same/new/a.txt",content:"A"}),tools.create_file({path:"same/new/b.txt",content:"B"})])',reg.dispatch,signal)
+  assert.match(JSON.stringify(result),/"applied"/)
+  assert.equal(applied.length,2)
+  assert.deepEqual(applied.flatMap(r=>(r.createdParents??[]).map(p=>p.path)),['same','same/new'])
+  assert.equal(await readFile(path.join(root,'same/new/a.txt'),'utf8'),'A')
+  assert.equal(await readFile(path.join(root,'same/new/b.txt'),'utf8'),'B')
 })

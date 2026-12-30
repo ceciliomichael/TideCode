@@ -475,7 +475,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         forgetPreview(session.id)
         session={...session,changes,state:'redoing',inflight:null}
       }
-      await executeRollback(session,redo,recover,(state,inflight)=>history.markRollback(session.id,state,inflight),target=>shell.trashItem(target),!!owner)
+      await executeRollback(session,redo,recover,(state,inflight)=>history.markRollback(session.id,state,inflight),target=>shell.trashItem(target),!!owner,(root,previous,current)=>history.refreshRecreatedParent(session.id,root,previous,current))
       if(redo){await history.clearRollback(session.id);forgetPreview(session.id)}
     }finally{
       if(owner&&!owner.isDestroyed()){
@@ -544,7 +544,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         // recovery has an external conflict or an uncertain intermediate state.
         const current=await history.revertById(preparedSession.id)
         if(current){
-          try{await executeRollback(current,true,true,(state,inflight)=>history.markRollback(current.id,state,inflight),target=>shell.trashItem(target));await history.clearRollback(current.id)}
+          try{await executeRollback(current,true,true,(state,inflight)=>history.markRollback(current.id,state,inflight),target=>shell.trashItem(target),false,(root,previous,created)=>history.refreshRecreatedParent(current.id,root,previous,created));await history.clearRollback(current.id)}
           catch{const latest=await history.revertStatus(current.id);if(latest)await history.markRollback(latest.id,'blocked',latest.inflight)}
         }
         throw error
@@ -776,6 +776,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
               applied=await prepared.apply(signal)
               after=await captureSnapshot(prepared.root,internalPath)
               if(snapshotHash(after)!==prepared.afterHash)throw new WorkspaceAccessError('Post-operation bytes could not be confirmed.')
+              if(applied.createdParents?.length)after[0].createdParents=applied.createdParents
 
             }catch(error){
               let detail=workspaceErrorMessage(error,'The operation could not be completed. Inspect the target before retrying.')
@@ -798,7 +799,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
             await history.finishMutation(request.id,prepared.preview.id,applied.changed?'applied':'unchanged',applied.changed?success:undefined,after)
             if(applied.changed){
               publishReceipt(success)
-              if(!owner.isDestroyed())await notifyChanged(owner,start.projectId,[prepared.preview.path,...prepared.preview.files.map(file=>file.path)])
+              if(!owner.isDestroyed())await notifyChanged(owner,start.projectId,[prepared.preview.path,...prepared.preview.files.map(file=>file.path),...(applied.createdParents??[]).map(parent=>path.isAbsolute(prepared.preview.path)?absoluteToolPath(prepared.root,parent.path):parent.path)])
             }
             return {status:applied.changed?'applied':'unchanged',path:prepared.preview.path,revision:applied.revision}
           }finally{if(guardId&&!owner.isDestroyed())owner.send('tidecode:ai:mutation-guard-release',guardId);mutatingProjects.delete(start.projectId)}

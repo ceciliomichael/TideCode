@@ -5,6 +5,7 @@ import path from 'node:path'
 import { inspectProjectTarget, parseProjectReference, readProjectBytes } from '../projects/projectFilesystem.ts'
 import { profileDirectory, isMissing } from '../projects/profileStorage.ts'
 import type { ModelMessage } from 'ai'
+import type { CreatedParent } from '../ai/codeMode/createdParents.ts'
 import { nextPreflightCheckpoint, parsePreflightCheckpoint, type PreflightCall } from '../ai/codeMode/preflight.ts'
 import type { AiRunEvent, AiTextMessage, AiContextEstimate, WorkspaceToolReceipt, MutationPreview, WorkspaceDiff } from '../../src/shared/ai'
 import type { FollowUpEntry, ChatStartRequest, ChatThreadMetadata, ChatThreadPatch, StoredChatMessage } from '../../src/shared/chatHistory'
@@ -579,6 +580,32 @@ export class ChatStore {
   async markRollback(id:string,state:RollbackSession['state'],inflight:string|null){
     const db=await this.db()
     if(!db.prepare('UPDATE code_reverts SET state=?,inflight=? WHERE id=?').run(state,inflight,id).changes)throw new Error('Rollback session was lost.')
+  }
+  /** A redo-created directory has a new filesystem identity. Persist its
+   * ownership only for the exact original mutation, before restoring files. */
+  async refreshRecreatedParent(id:string, root:string, previous:CreatedParent, current:CreatedParent) {
+    const db=await this.db()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const session=db.prepare('SELECT thread_id,target_id FROM code_reverts WHERE id=? AND owner_pid=?').get(id,process.pid)
+      if(!session)throw new Error('Rollback session was lost.')
+      const rows=db.prepare(`SELECT m.run_id,m.id,m.root,m.after_snapshot FROM code_mutations m
+        JOIN turns t ON t.run_id=m.run_id WHERE t.thread_id=? AND t.seq>=(SELECT seq FROM turns WHERE run_id=?)
+        AND m.state='applied' AND m.owned=1 AND m.after_snapshot LIKE '%"createdParents"%'`).all(session.thread_id,session.target_id)
+      for(const row of rows){
+        if(path.relative(root,String(row.root))!=='')continue
+        const snapshot=JSON.parse(String(row.after_snapshot)) as Snapshot
+        let changed=false
+        for(const entry of snapshot)if(entry.createdParents){
+          entry.createdParents=entry.createdParents.map(parent=>{
+            if(parent.path!==previous.path||parent.dev!==previous.dev||parent.ino!==previous.ino||parent.birthtimeMs!==previous.birthtimeMs)return parent
+            changed=true;return current
+          })
+        }
+        if(changed)db.prepare('UPDATE code_mutations SET after_snapshot=? WHERE run_id=? AND id=?').run(JSON.stringify(snapshot),row.run_id,row.id)
+      }
+      db.exec('COMMIT')
+    }catch(error){db.exec('ROLLBACK');throw error}
   }
   async clearRollback(id:string){
     const db=await this.db();db.prepare('DELETE FROM code_reverts WHERE id=?').run(id)

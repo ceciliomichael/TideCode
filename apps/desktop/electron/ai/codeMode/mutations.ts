@@ -6,6 +6,7 @@ import type { MutationFile, MutationPreview, WorkspaceDiff, WorkspaceToolReceipt
 import { decodeProjectText, inspectProjectTarget, maxPreviewBytes, normalizeProjectLineEndings, parseProjectReference, readProjectBytes, WorkspaceAccessError } from '../../projects/projectFilesystem.ts'
 import { createProjectDocumentBytes, projectDocumentVersion, saveProjectDocumentBytes } from '../../projects/projectDocuments.ts'
 import { applyTextEdits, preferredEnding, type TextEdit } from './patch.ts'
+import { createParents, prepareParents, removeOwnedParent, type CreatedParent } from './createdParents.ts'
 
 const reject=(message: string): never=>{throw new WorkspaceAccessError(message)}
 const missing=(error: unknown)=>(error as NodeJS.ErrnoException)?.code==='ENOENT'
@@ -21,7 +22,7 @@ export type PreparedMutation = {
   preview: MutationPreview
   beforeHash: string|null
   afterHash: string|null
-  apply(signal: AbortSignal): Promise<{ revision?: string; changed: boolean }>
+  apply(signal: AbortSignal): Promise<{ revision?: string; changed: boolean; createdParents?: CreatedParent[] }>
 }
 function assertPath(relative: string) {
   const parts=parseProjectReference(relative)
@@ -160,18 +161,24 @@ export async function prepareMutation(root:string,name:MutationName,relative:str
     if(typeof args.content!=='string')reject('New file content must be a string.')
     const draft=text(args.content,'file content')
     if(args.revision===undefined||args.revision===null){
-      const parent=await inspectProjectTarget(root,parts.slice(0,-1))
-      if(!parent.info.isDirectory())reject('The destination parent is not a directory.')
+      const parent=await prepareParents(root,parts.slice(0,-1))
       try{await inspectProjectTarget(root,parts);reject('The destination already exists. Use tools.edit_file instead.')}
       catch(error){if(!missing(error))throw error}
       const ending=await newEnding(root,parts)
       const content=normalizeProjectLineEndings(draft).replace(/\n/g,ending)
       const bytes=withBom(content,false),{file,diff}=makeDiff(relative,'',content,'added')
-      const preview:MutationPreview={id:randomUUID(),kind:'create',path:relative,summary:'Create '+relative,files:[file],diffs:[diff]}
+      const preview:MutationPreview={id:randomUUID(),kind:'create',path:relative,summary:'Create '+relative+(parent.missing.length?' and missing parent directories':''),files:[file],diffs:[diff]}
       enforcePreview(preview)
       return {root,preview,beforeHash:null,afterHash:hash(bytes),async apply(signal){
-        const saved=await createProjectDocumentBytes(root,relative,bytes,signal,parent.info)
-        return {changed:true,revision:saved.version}
+        const owned:CreatedParent[]=[]
+        try {
+          const destination=await createParents(root,parts.slice(0,-1),parent,signal,owned)
+          const saved=await createProjectDocumentBytes(root,relative,bytes,signal,destination.info)
+          return {changed:true,revision:saved.version,...(owned.length?{createdParents:owned}:{})}
+        } catch(error) {
+          for(const directory of owned.reverse())await removeOwnedParent(root,directory).catch(()=>undefined)
+          throw error
+        }
       }}
     }
     if(typeof args.revision!=='string')reject('Omit revision (or use null) to create; replacement requires the current Read revision.')

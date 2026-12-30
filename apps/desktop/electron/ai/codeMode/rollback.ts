@@ -7,14 +7,17 @@ import { hideActiveSaveStage, inspectProjectTarget, parseProjectReference, readP
 import { captureProjectFile, captureProjectFolder, moveDirectoryWithoutReplacing, recycleProjectEntry } from '../../projects/projectTransfer.ts'
 import { decodeProjectText } from '../../projects/projectFilesystem.ts'
 import { projectDocumentVersion, saveProjectDocumentBytes } from '../../projects/projectDocuments.ts'
+import { removeOwnedParent, restoreOwnedParent, type CreatedParent } from './createdParents.ts'
 
 export type SnapshotEntry = {
   path: string; kind: 'file' | 'directory'; bytes?: string
   mode: number; mtime: number; atime: number
+  /** Implicit directories owned by the file creation, not recursive snapshots. */
+  createdParents?: CreatedParent[]
 }
 export type Snapshot = SnapshotEntry[]
 export interface RollbackOperation { root?: string; path: string; before: Snapshot; after: Snapshot }
-export interface RollbackChange { root?: string; path: string; original: Snapshot; reverted: Snapshot; redoTarget?: Snapshot; undoDisplace?: boolean; redoSource?: Snapshot; redoPrepared?: true }
+export interface RollbackChange { root?: string; path: string; original: Snapshot; reverted: Snapshot; redoTarget?: Snapshot; undoDisplace?: boolean; redoSource?: Snapshot; redoPrepared?: true; createdParent?: CreatedParent }
 export interface RollbackSession {
   id: string; threadId: string; turnId: string; tailId: string; projectId: string
   root: string | null; changes: RollbackChange[]
@@ -40,6 +43,8 @@ function checked(relative: string) {
 const conflict = (relative: string) => new WorkspaceAccessError('Rollback conflict: ' + relative + '. The workspace changed; no conflicting entry was overwritten.')
 const maxBytes = 64 * 1024 * 1024
 const maxEntries = 2048
+const snapshotEntries=(snapshot:Snapshot)=>snapshot.reduce((count,entry)=>count+1+(entry.createdParents?.length??0),0)
+const changeEntries=(change:RollbackChange)=>snapshotEntries(change.original)+snapshotEntries(change.reverted)+snapshotEntries(change.redoTarget??[])+snapshotEntries(change.redoSource??[])+(change.createdParent?1:0)
 
 /** Capture exact primary file bytes, directory topology and supported metadata.
  * Never follow links, hard links, special files or repository metadata. */
@@ -122,7 +127,7 @@ function checkedRoot(root:string|null,change:Pick<RollbackChange,'root'|'path'>)
   return actual
 }
 export async function planRollback(root: string|null, operations: RollbackOperation[]): Promise<RollbackChange[]> {
-  if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+op.before.length+op.after.length,0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
+  if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+snapshotEntries(op.before)+snapshotEntries(op.after),0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   const groups=new Map<string,{actual:string;operations:RollbackOperation[]}>()
   for(const op of operations){
     const actual=checkedRoot(root,op),identity=key(actual)
@@ -134,11 +139,11 @@ export async function planRollback(root: string|null, operations: RollbackOperat
     const changes=await planRootRollback(actual,group)
     combined.push(...changes.map(change=>group[0].root?{...change,root:actual}:change))
   }
-  if(Buffer.byteLength(JSON.stringify(combined))>maxBytes||combined.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0),0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
+  if(Buffer.byteLength(JSON.stringify(combined))>maxBytes||combined.reduce((n,c)=>n+changeEntries(c),0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   return combined
 }
 async function planRootRollback(root: string, operations: RollbackOperation[]): Promise<RollbackChange[]> {
-  if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+op.before.length+op.after.length,0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
+  if(Buffer.byteLength(JSON.stringify(operations))>maxBytes || operations.reduce((n,op)=>n+snapshotEntries(op.before)+snapshotEntries(op.after),0)>maxEntries)throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   const roots: string[] = []
   for (const op of operations) {
     checked(op.path)
@@ -146,6 +151,13 @@ async function planRootRollback(root: string, operations: RollbackOperation[]): 
     for (let i=roots.length-1;i>=0;i--) if (within(roots[i],op.path)) roots.splice(i,1)
     roots.push(op.path)
   }
+  const implicit=new Map<string,CreatedParent>()
+  for(const op of operations)for(const entry of op.after)for(const parent of entry.createdParents??[]){
+    checked(parent.path)
+    if(key(parent.path)===key(op.path)||!within(op.path,parent.path))throw conflict(parent.path)
+    implicit.set(key(parent.path),parent)
+  }
+  const ownedWithinRoots=(relative:string)=>roots.some(root=>within(relative,root))
   const originals = new Map<string,Snapshot>()
   let state: Snapshot = []
   for (const relative of roots) {
@@ -160,11 +172,23 @@ async function planRootRollback(root: string, operations: RollbackOperation[]): 
       if(affected)displaced.add(affected)
     }
     state = [...state.filter(entry => !within(entry.path, op.path)), ...op.before]
+    // A later explicit directory mutation may already cover these parents.
+    // Remove the implicit empty ancestors from its simulated inverse state.
+    for(const entry of op.after)for(const parent of [...(entry.createdParents??[])].reverse()) {
+      if(ownedWithinRoots(parent.path)&&!state.some(e=>key(e.path)!==key(parent.path)&&within(e.path,parent.path)))
+        state=state.filter(e=>key(e.path)!==key(parent.path)||e.kind!=='directory')
+    }
   }
   // A chat's redo restores its own historical after-snapshot, not whichever
   // version happened to exist on disk when its Revert was requested.
   let historicalAfter=state
-  for(const op of operations) historicalAfter=[...historicalAfter.filter(entry=>!within(entry.path,op.path)),...op.after]
+  for(const op of operations) {
+    historicalAfter=[...historicalAfter.filter(entry=>!within(entry.path,op.path)),...op.after]
+    for(const entry of op.after)for(const parent of entry.createdParents??[]){
+      if(ownedWithinRoots(parent.path)&&!historicalAfter.some(e=>key(e.path)===key(parent.path)))
+        historicalAfter.push({path:parent.path,kind:'directory',mode:parent.mode,mtime:parent.mtime,atime:parent.atime})
+    }
+  }
   const changes:RollbackChange[] = roots.map(relative => {
     const original=originals.get(relative)!,reverted=subtree(state,relative),after=subtree(historicalAfter,relative)
     return {path:relative,original,reverted,...(!sameSnapshot(original,after)?{redoTarget:after}:{}),...(displaced.has(relative)?{undoDisplace:true}:{})}
@@ -174,11 +198,22 @@ async function planRootRollback(root: string, operations: RollbackOperation[]): 
     validateTopology(change.path,change.reverted)
     validateTopology(change.path,change.redoTarget??change.original)
     if(change.reverted.length||change.redoTarget?.length){
-      const parent=await inspectProjectTarget(root,checked(change.path).slice(0,-1))
-      if(!parent.info.isDirectory())throw conflict(change.path)
+      const parentParts=checked(change.path).slice(0,-1)
+      try {
+        const parent=await inspectProjectTarget(root,parentParts)
+        if(!parent.info.isDirectory())throw conflict(change.path)
+      } catch(error) {
+        if(!missing(error)||!implicit.has(key(parentParts.join('/'))))throw error
+      }
     }
   }
-  if (Buffer.byteLength(JSON.stringify(result)) > maxBytes || result.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0),0)>maxEntries)
+  // Separate shallow parent changes from normal file snapshots. Undo removes
+  // them after files, and only by identity + empty rmdir. Redo restores them
+  // before publishing files, allowing unrelated siblings to remain untouched.
+  for(const parent of [...implicit.values()].filter(parent=>!ownedWithinRoots(parent.path)).sort((a,b)=>b.path.split('/').length-a.path.split('/').length)) {
+    result.push({path:parent.path,original:[],reverted:[],createdParent:parent})
+  }
+  if (Buffer.byteLength(JSON.stringify(result)) > maxBytes || result.reduce((n,c)=>n+changeEntries(c),0)>maxEntries)
     throw new WorkspaceAccessError('Rollback is too large. Revert a shorter range.')
   return result
 }
@@ -245,16 +280,24 @@ export async function planRedo(session: RollbackSession): Promise<RollbackChange
   if(session.state!=='preview'||session.inflight!==null)throw new WorkspaceAccessError('The revert preview is not ready.')
   const changes: RollbackChange[]=[]
   for(const change of session.changes) {
+    if(change.createdParent){
+      // Directory presence is not a recursive snapshot or grounds to displace
+      // anything during redo. Refuse files/links before touching the workspace.
+      try {if(!(await inspectProjectTarget(checkedRoot(session.root,change),checked(change.path))).info.isDirectory())throw conflict(change.path)}
+      catch(error){if(!missing(error))throw error}
+      changes.push({...change,redoPrepared:true});continue
+    }
     const redoSource=await captureSnapshot(checkedRoot(session.root,change),change.path)
     changes.push({...change,redoPrepared:true,...(!sameSnapshot(redoSource,change.reverted)?{redoSource}:{})})
   }
-  if(Buffer.byteLength(JSON.stringify(changes))>maxBytes || changes.reduce((n,c)=>n+c.original.length+c.reverted.length+(c.redoTarget?.length??0)+(c.redoSource?.length??0),0)>maxEntries)
+  if(Buffer.byteLength(JSON.stringify(changes))>maxBytes || changes.reduce((n,c)=>n+changeEntries(c),0)>maxEntries)
     throw new WorkspaceAccessError('Redo snapshot exceeds its backup limit.')
   return changes
 }
 
 export async function verifyRollback(root: string, changes: RollbackChange[], reverted: boolean) {
   for (const change of changes) {
+    if(change.createdParent)continue // Implicit directories may have unrelated contents.
     if (!sameSnapshot(await captureSnapshot(checkedRoot(root,change),change.path),reverted?change.reverted:change.redoTarget??change.original)) throw conflict(change.path)
   }
 }
@@ -341,12 +384,18 @@ async function applyChange(root: string, change: RollbackChange, current: Snapsh
 /** For normal undo/redo require the complete expected state first. Recovery
  * accepts only a known original/reverted state, or a journaled absent midpoint. */
 export async function executeRollback(session: RollbackSession, redo: boolean, recover: boolean,
-  mark: (state: RollbackSession['state'], inflight: string|null)=>Promise<void>, recycle:(path:string)=>Promise<void>, allowAbsent=false) {
+  mark: (state: RollbackSession['state'], inflight: string|null)=>Promise<void>, recycle:(path:string)=>Promise<void>, allowAbsent=false, recordParent?: (root:string, previous:CreatedParent, current:CreatedParent)=>Promise<void>) {
   if(!session.changes.length) { await mark(redo?'redoing':'preview',null);return }
   const ordered=redo?[...session.changes].reverse():session.changes
   const planned: {change:RollbackChange;current:Snapshot;desired:Snapshot}[]=[]
   for(const change of ordered) {
     const root=checkedRoot(session.root,change)
+    if(change.createdParent){
+      if(key(change.createdParent.path)!==key(change.path))throw conflict(change.path)
+      try{if(!(await inspectProjectTarget(root,checked(change.path))).info.isDirectory())throw conflict(change.path)}
+      catch(error){if(!missing(error))throw error}
+      planned.push({change,current:[],desired:[]});continue
+    }
     const current=await captureSnapshot(root,change.path)
     const from=redo?(change.redoSource??change.reverted):change.original
     // Automatic recovery of interrupted undo restores actual pre-undo bytes.
@@ -359,8 +408,16 @@ export async function executeRollback(session: RollbackSession, redo: boolean, r
   }
   const state=redo?'redoing':'undoing'
   for(const {change,current,desired} of planned) {
-    if(sameSnapshot(current,desired)) continue
     const root=checkedRoot(session.root,change)
+    if(change.createdParent){
+      await mark(state,rollbackDisplayPath(change))
+      if(redo){
+        const created=await restoreOwnedParent(root,change.path)
+        if(created)await recordParent?.(root,change.createdParent,created)
+      }else await removeOwnedParent(root,change.createdParent)
+      await mark(state,null);continue
+    }
+    if(sameSnapshot(current,desired)) continue
     await mark(state,rollbackDisplayPath(change))
     await applyChange(root,change,current,desired,recycle,redo?(change.redoSource!==undefined&&!sameSnapshot(change.redoSource,change.reverted)):!!change.undoDisplace)
     if(!sameSnapshot(await captureSnapshot(root,change.path),desired)) throw conflict(change.path)

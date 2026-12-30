@@ -5,7 +5,7 @@ export const readContracts = [
 ] as const
 
 export const mutationContracts = [
-  { name:'create_file', category:'workspace', description:'Create a new text file; never overwrite an existing file. Preserve readable formatting and line breaks.', parameters:{path:'string',content:'string'},result:'status,path,revision',example:{code:'return await tools.create_file({path:"notes.md",content:"# Notes\\n\\n- First item\\n"})'} },
+  { name:'create_file', category:'workspace', description:'Create a new text file and any missing parent directories; never overwrite an existing file. Preserve readable formatting and line breaks.', parameters:{path:'string',content:'string'},result:'status,path,revision',example:{code:'return await tools.create_file({path:"notes.md",content:"# Notes\\n\\n- First item\\n"})'} },
   { name:'edit_file', category:'workspace', description:'Replace a unique existing text block with new text. Read if uncertain; copy oldText exactly including blank lines. Use complete lines for safe indentation matching. Do not delete then recreate. For multiple edits in one file, await each edit before the next.', parameters:{path:'string',oldText:'string',newText:'string'},result:'status,path,revision',example:{code:'return await tools.edit_file({path:"src/example.ts",oldText:"const value = 1",newText:"const value = 2"})'} },
   { name:'delete', category:'workspace', description:'Recycle; nonempty folder needs recursive:true.', parameters:{path:'string',recursive:'boolean?'},result:'status,path',example:{code:'return await tools.delete({path:"obsolete.txt"})'} },
 ] as const
