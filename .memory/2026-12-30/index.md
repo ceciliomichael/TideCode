@@ -11,3 +11,4 @@
 
 - [Reversible automatic context compaction](context-compaction.md): summary model, threshold, safe boundary, exact context projection, SQLite v10 and Windows regression.
 - [Live context and chat anchors](live-context-chat-anchors.md): streamed reasoning, replayable context and compaction boundaries; blank instructions, nested scrollbars and stable Revert actions.
+- [Interactive AI terminal and Sync Changes](terminal-and-git-sync.md): managed ConPTY input and lifecycle, safe Git synchronization, integrated verification.

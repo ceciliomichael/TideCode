@@ -18,6 +18,8 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 
 - [Live context and chat anchors](2026-12-30/live-context-chat-anchors.md): streamed estimates, retained replay and stationary chat controls.
 
+- [Interactive AI terminal and Git Sync Changes](2026-12-30/terminal-and-git-sync.md): Windows ConPTY input and controlled branch synchronization.
+
 ## Timeline
 
 - [2026-12-11](2026-12-11/index.md): V2 repository, chat workspace and settings foundation.
