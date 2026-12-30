@@ -326,9 +326,10 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         const {manager,scope}=terminal!
         const wait=(value:unknown,fallback:number)=>{
           if(value===undefined)return fallback
-          if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>5000)fail('waitMs must be between 0 and 5000.')
-          return value as number
+          if(typeof value!=='number'||!Number.isInteger(value)||value<0)fail('waitMs must be a nonnegative integer in milliseconds. It waits for output, not process completion; values above 5000 are capped.')
+          return Math.min(value as number,5000)
         }
+        if(name!=='terminate'&&Object.hasOwn(args,'timeoutMs'))fail('Use waitMs instead of timeoutMs. It waits up to 5000 ms for output, not process completion. A running process keeps its ID; use monitor for later output.')
         if(name==='terminal'){
           fields(args,['command','cwd','waitMs'])
           const command=string(args.command,'command',4096)

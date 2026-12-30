@@ -37,9 +37,14 @@ export class WindowsTerminalLauncher {
     if(!choice)throw new Error('No supported Windows shell is installed.')
     if(this.closed)throw new Error('Terminal engine is shutting down.')
     const {shell,shellNotice}=choice
-    const isCmd=path.basename(shell.executable).toLowerCase()==='cmd.exe'
+    const shellName=path.basename(shell.executable).toLowerCase()
+    const isCmd=shellName==='cmd.exe'
+    // Windows PowerShell defaults to legacy encodings for native pipelines.
+    // Set UTF-8 in this isolated session, leaving the user's profile untouched.
+    const script=shellName!=='powershell.exe'?command:
+      '$OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::OutputEncoding = $OutputEncoding;\n'+command
     const argumentsText=isCmd?'/d /s /c "'+command+'"':
-      '-NoLogo -NoProfile -EncodedCommand '+Buffer.from(command,'utf16le').toString('base64')
+      '-NoLogo -NoProfile -EncodedCommand '+Buffer.from(script,'utf16le').toString('base64')
     // C# receives argument data, not interpolated PowerShell instructions.
     return {shell:path.basename(shell.executable),shellNotice,process:spawn(executable,[shell.executable,Buffer.from(argumentsText,'utf16le').toString('base64')],{
       cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],env:terminalEnvironment()
@@ -74,7 +79,7 @@ async function resolveCommandShell(){
     if(/\\WindowsApps\\/i.test(executable))continue
     try{
       const info=await lstat(executable)
-      if(info.isFile()&&!info.isSymbolicLink())return {shell:candidate,...(candidate!==candidates[0]?{shellNotice:'The preferred shell is not a safe standalone executable; using '+path.basename(candidate.executable)+' for managed AI sessions.'}:{})}
+      if(info.isFile()&&!info.isSymbolicLink())return {shell:candidate,...(candidate!==candidates[0]?{shellNotice:/\\WindowsApps\\/i.test(candidates[0].executable)?'Using '+path.basename(candidate.executable)+' because the preferred Microsoft Store shell cannot be tracked reliably.':'Using '+path.basename(candidate.executable)+' because the preferred shell cannot be launched as a managed process.'}:{})}
     }catch{continue}
   }
 }

@@ -316,3 +316,51 @@ test('stop under heavy native output and input cancellation stay bounded',window
   assert.equal(stopped.status,'stopped')
   assert.equal((await queued).status,'stopped')
 })
+
+test('managed native shell preserves Unicode through a native pipeline',windows,async t=>{
+  const root=await fixture(t)
+  const {AiTerminalProcesses}=await import('../electron/ai/terminal/processes.ts')
+  const manager=new AiTerminalProcesses();t.after(()=>manager.close())
+  const scope={owner:{},threadId:'a',projectId:'p',profileId:'p',runId:'r'}
+  const command='node -e "console.log(String.fromCodePoint(0x2713,0x20,0x4e16,0x754c))" | node -e "process.stdin.pipe(process.stdout)"'
+  let r=await manager.start(scope,command,root,1000,signal)
+  let combined=text(r)
+  for(let i=0;i<20&&(r.status==='running'||r.hasMore);i++){
+    r=await manager.monitor(scope,r.id,r.nextCursor,500,signal);combined+=text(r)
+  }
+  assert.equal(r.status,'exited')
+  assert.equal(r.exitCode,0)
+  assert.ok(combined.includes(String.fromCodePoint(0x2713,0x20,0x4e16,0x754c)),JSON.stringify(combined))
+})
+
+test('terminal waits clamp positive integers without changing process lifetime or approvals',windows,async t=>{
+  const root=await fixture(t)
+  const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
+  const waits=[]
+  const scope={owner:{},threadId:'a',projectId:'p',profileId:'p',runId:'r'}
+  const result={id:'fixture',status:'running',exitCode:null,shell:'powershell.exe',cwd:root,output:[],nextCursor:'cursor',hasMore:false,truncated:false}
+  const manager={
+    start:async(_scope,_command,_cwd,wait)=>{waits.push(wait);return result},
+    monitor:async(_scope,_id,_cursor,wait)=>{waits.push(wait);return result},
+    inputTarget:()=>root,
+    input:async(_scope,_id,_text,_key,_cursor,wait)=>{waits.push(wait);return result}
+  }
+  const policy={mode:'Full access',recycle:async()=>assert.fail(),apply:async()=>assert.fail(),ask:async()=>assert.fail()}
+  const {dispatch}=createWorkspaceRegistry(async()=>root,undefined,policy,8192,undefined,{manager,scope})
+  for(const [name,args,defaultWait] of [['terminal',{command:'echo test'},1000],['monitor',{id:'fixture'},2000],['terminal_input',{id:'fixture',key:'Enter'},1000]]){
+    for(const [waitMs,expected] of [[undefined,defaultWait],[0,0],[5000,5000],[120000,5000]]){
+      const response=await dispatch(name,{...args,...(waitMs===undefined?{}:{waitMs})},signal)
+      assert.equal(response.status,'running')
+      assert.equal(waits.pop(),expected)
+    }
+    for(const waitMs of [-1,1.5,'1000',Infinity]){
+      const response=await dispatch(name,{...args,waitMs},signal)
+      assert.equal(response.status,'error')
+      assert.match(response.message,/nonnegative integer/)
+    }
+    const response=await dispatch(name,{...args,timeoutMs:120000},signal)
+    assert.equal(response.status,'error')
+    assert.match(response.message,/Use waitMs instead of timeoutMs/)
+    assert.equal(waits.length,0)
+  }
+})
