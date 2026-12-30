@@ -1,3 +1,5 @@
+import { SkillsStore } from './skills/store'
+import { registerSkillsIpc } from './skills/registerSkillsIpc'
 import { McpManager } from './mcp/manager'
 import { EncryptedMcpStore } from './mcp/store'
 import { registerMcpIpc } from './mcp/registerMcpIpc'
@@ -109,7 +111,9 @@ void app.whenReady().then(() => {
   registerChatIpc(devServerUrl || pathToFileURL(rendererPath).href, history,id=>aiTerminals.stopMatching(scope=>scope.threadId===id))
   const mcp=new McpManager(new EncryptedMcpStore(app.getPath('home')))
   const closeMcp=registerMcpIpc(devServerUrl || pathToFileURL(rendererPath).href,mcp)
-  const closeAi = registerAiIpc(devServerUrl || pathToFileURL(rendererPath).href, history, rootForProject,aiTerminals,listProjectRoots,mcp)
+  const skills=new SkillsStore(app.getPath('home'))
+  registerSkillsIpc(devServerUrl || pathToFileURL(rendererPath).href,skills)
+  const closeAi = registerAiIpc(devServerUrl || pathToFileURL(rendererPath).href, history, rootForProject,aiTerminals,listProjectRoots,mcp,skills)
   app.once('will-quit', event => {
     event.preventDefault()
     closeTerminals()

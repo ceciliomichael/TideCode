@@ -1,3 +1,4 @@
+import type { SkillsStore } from '../skills/store'
 import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
@@ -64,7 +65,7 @@ function untilCancelled<T>(operation: Promise<T>, signal: AbortSignal) {
   })
 }
 
-export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForProject: (id: string) => Promise<string>, terminals=new AiTerminalProcesses(),listProjectRoots?:()=>Promise<{id:string;root:string}[]>,mcp?:McpManager) {
+export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForProject: (id: string) => Promise<string>, terminals=new AiTerminalProcesses(),listProjectRoots?:()=>Promise<{id:string;root:string}[]>,mcp?:McpManager,skills?:SkillsStore) {
   const instructionCache=new WorkspaceInstructionCache()
   const url = new URL(rendererUrl).href
   const store = new CredentialStore(app.getPath('home'))
@@ -202,7 +203,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const saved=await history.initialProviderPreflight(threadId,projectId,beforeTurnId as string|undefined)
       const terminalEnabled=process.platform==='win32'
       const root=saved===undefined?await workspaceRoot(projectId):null
-      const preflight=saved??initialPreflightMessages(previewDescribePreflight(terminalEnabled),await instructionCache.read(threadId,root,signal))
+      const preflight=saved??initialPreflightMessages(previewDescribePreflight(terminalEnabled,!!skills),await instructionCache.read(threadId,root,signal))
       signal.throwIfAborted()
       const {materializeReadImages,replayHistorySize}=await import('./codeMode/visionTransport')
       const formatted=await materializeReadImages(preflight,false,undefined,signal)
@@ -837,7 +838,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         const discoveryBudget=Math.min(8192,Math.max(768,Math.floor(connection.context/(connection.kind==='custom'?4:2))))
         observeTerminalOwner(owner)
         const terminal=request.terminalEnabled?{manager:terminals,scope:{owner,threadId:start.threadId,projectId:start.projectId,profileId:start.profileId,runId:start.id}}:undefined
-        const registry=createWorkspaceRegistry(()=>workspaceRoot(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)},discoveryBudget,(alias,signal)=>history.readAttachment(start.threadId,alias,signal),terminal,mcp)
+        const registry=createWorkspaceRegistry(()=>workspaceRoot(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)},discoveryBudget,(alias,signal)=>history.readAttachment(start.threadId,alias,signal),terminal,mcp,skills)
         const dispatch:typeof registry.dispatch=async(...args)=>{
           activeDispatches++
           try{return await registry.dispatch(...args)}
@@ -851,8 +852,8 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           mode:'Manual',ask:async()=>{throw new Error('Preflight cannot request approval.')},
           apply:async()=>{throw new Error('Preflight cannot write files.')},
           recycle:async()=>{throw new Error('Preflight cannot delete files.')},
-        },discoveryBudget,undefined,terminal)
-        const described=await describePreflight(hiddenRegistry.dispatch,Boolean(terminal),controller.signal)
+        },discoveryBudget,undefined,terminal,undefined,skills)
+        const described=await describePreflight(hiddenRegistry.dispatch,Boolean(terminal),controller.signal,!!skills)
         const instructions=await instructionCache.read(start.threadId,instructionRoot,controller.signal)
         if(instructionRoot!==await workspaceRoot(start.projectId))throw new WorkspaceAccessError('The project location changed while reading workspace instructions.')
         controller.signal.throwIfAborted()

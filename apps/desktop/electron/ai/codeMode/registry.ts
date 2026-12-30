@@ -1,5 +1,7 @@
 import { isMcpFunctionName, maxMcpFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
+import { skillContracts } from '../../../src/shared/skillFunctions.ts'
+import type { SkillsStore } from '../../skills/store.ts'
 import type { McpManager } from '../../mcp/manager.ts'
 import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.ts'
 import { validateTerminalInput } from '../terminal/terminalScreen.ts'
@@ -83,7 +85,7 @@ function boundedRows<T>(rows: T[], limit: number, budget = 12_000) {
   return result
 }
 
-async function read(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
+async function read(root: string, args: Record<string, unknown>, signal: AbortSignal, external=false, aliasDisplay?:string) {
   fields(args, ['path', 'startLine', 'lineCount', 'limit', 'cursor'])
   const relative = projectReference(root, args.path)
   const parts = parseProjectReference(relative)
@@ -97,17 +99,17 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
     const parent = await inspectProjectTarget(root, parts.slice(0, -1))
     if (!parent.info.isDirectory()) fail('The destination parent is not a directory.')
     signal.throwIfAborted()
-    return { kind: 'missing' as const, status: 'error', code: 'NOT_FOUND', path: publicPath(root,relative,external), message: 'The target does not exist in its existing parent directory.' }
+    return { kind: 'missing' as const, status: 'error', code: 'NOT_FOUND', path: (aliasDisplay??publicPath(root,relative,external)), message: 'The target does not exist in its existing parent directory.' }
   }
   signal.throwIfAborted()
-  if (info.isDirectory()) return listDirectory(root, relative, args, signal, external)
+  if (info.isDirectory()) return listDirectory(root, relative, args, signal, external, aliasDisplay)
   if (args.limit!==undefined||args.cursor!==undefined)fail('limit and cursor are directory paging options; use startLine and lineCount for a text file, or only path for an image.')
   const mediaType=visionMediaType(relative)
   if(mediaType) {
     if(args.startLine!==undefined||args.lineCount!==undefined)fail('Image reads require only path, not line ranges.')
     const {bytes}=await readProjectBytes(root,relative,maxImageBytes)
     signal.throwIfAborted()
-    return new ImageRead(publicPath(root,relative,external),bytes,mediaType)
+    return new ImageRead((aliasDisplay??publicPath(root,relative,external)),bytes,mediaType)
   }
   const startLine = integer(args.startLine, 1, 2_000_000)
   const lineCount = integer(args.lineCount, 80, 500)
@@ -124,17 +126,17 @@ async function read(root: string, args: Record<string, unknown>, signal: AbortSi
   }
   if (!output.length) fail('The selected line is too long; use Search to locate a shorter snippet.')
   const endLine = startLine + output.length - 1
-  return { kind: 'file' as const, path: publicPath(root,relative,external), text: output.join('\n'), startLine, endLine, totalLines: lines.length, revision: document.version, limited: startLine > 1 || endLine < lines.length }
+  return { kind: 'file' as const, path: (aliasDisplay??publicPath(root,relative,external)), text: output.join('\n'), startLine, endLine, totalLines: lines.length, revision: document.version, limited: startLine > 1 || endLine < lines.length }
 }
 
-async function listDirectory(root: string, relative: string, args: Record<string, unknown>, signal: AbortSignal, external=false) {
+async function listDirectory(root: string, relative: string, args: Record<string, unknown>, signal: AbortSignal, external=false, aliasDisplay?:string) {
   const limit = integer(args.limit, 100, 256)
-  const key = 'directory:' + absoluteToolPath(root,relative)
+  const key = 'directory:' + (aliasDisplay??absoluteToolPath(root,relative))
   const page = await readProjectDirectory(root, relative, cursor(args.cursor, key))
   signal.throwIfAborted()
   // Bound both count and bytes, retaining the opaque continuation cursor.
   const entries = boundedRows(page.entries, limit)
-  return { kind: 'directory' as const, path: publicPath(root,relative,external), entries, nextCursor: page.limited || entries.length < page.entries.length ? nextCursor(key, entries.at(-1)) : null }
+  return { kind: 'directory' as const, path: (aliasDisplay??publicPath(root,relative,external)), entries, nextCursor: page.limited || entries.length < page.entries.length ? nextCursor(key, entries.at(-1)) : null }
 }
 
 async function findNames(root: string, relative: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, signal: AbortSignal) {
@@ -199,8 +201,8 @@ async function search(root: string, args: Record<string, unknown>, signal: Abort
 }
 
 export type CodeModeDispatch = (name: string, args: unknown, signal: AbortSignal, options?: unknown) => Promise<unknown>
-export function createWorkspaceRegistry(rootForProject: () => Promise<string|null>, onReceipt?: (receipt: WorkspaceToolReceipt) => Promise<void>, policy?:WorkspaceMutationPolicy, discoveryBytes=8192, readAttachment?:ReadAttachment, terminal?:{manager:AiTerminalProcesses;scope:TerminalScope},mcp?:McpManager): {dispatch:CodeModeDispatch} {
-  const builtins=policy?[...readContracts,...mutationContracts,...(terminal?terminalContracts:[])]:[...readContracts]
+export function createWorkspaceRegistry(rootForProject: () => Promise<string|null>, onReceipt?: (receipt: WorkspaceToolReceipt) => Promise<void>, policy?:WorkspaceMutationPolicy, discoveryBytes=8192, readAttachment?:ReadAttachment, terminal?:{manager:AiTerminalProcesses;scope:TerminalScope},mcp?:McpManager,skills?:SkillsStore): {dispatch:CodeModeDispatch} {
+  const builtins=policy?[...readContracts,...mutationContracts,...(terminal?terminalContracts:[]),...(skills?skillContracts:[])]:[...readContracts]
   // Independent mutations submitted together are queued, not rejected.
   // Publication stays serial; overlapping targets remain a conflict.
   let mutationTail: Promise<void> = Promise.resolve()
@@ -262,6 +264,33 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         const result={kind:'tool-description' as const,...publicContract}
         await onReceipt?.({id:randomUUID(),kind:'discovery',label:'Described '+publicContract.name,entries:[publicContract]})
         return result
+      }
+      if(name==='skill_list'||name==='skill_load'){
+        if(!skills||!policy)fail('Skill functions are unavailable.')
+        if(name==='skill_list')fields(args,['query','limit','cursor'])
+        else fields(args,['name','startLine'])
+        const run=async(runSignal:AbortSignal)=>{
+          if(name==='skill_list'){
+            const result=await skills!.list(args.query,args.limit,args.cursor,runSignal)
+            await onReceipt?.({id:randomUUID(),kind:'skill-list',label:'Found skills',skills:result.skills,limited:!!result.nextCursor})
+            return result
+          }
+          const result=await skills!.load(args.name,args.startLine,runSignal)
+          await onReceipt?.({id:randomUUID(),kind:'skill-loaded',label:'Loaded skill '+result.name,name:result.name,path:result.path,instructions:result.instructions,limited:!!result.nextStartLine})
+          return result
+        }
+        if(requiresApproval){
+          if(deferred||reviewPreparing||mutationCount)return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending operation first.'}
+          const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:'@skills',summary:name==='skill_list'?'Find skills':'Load skill '+String(args.name),files:[],diffs:[]}
+          deferred=true
+          return new DeferredOperation(preview,async runSignal=>{
+            try{
+              if(!await policy!.ask(preview,runSignal)){await onReceipt?.({id:preview.id,kind:'denied',label:preview.summary,message:'Not run.'});return {status:'denied'}}
+              return await run(runSignal)
+            }finally{deferred=false}
+          })
+        }
+        return await run(signal)
       }
       if(isMcpFunctionName(name)){
         if(!mcp||!policy)fail('MCP functions are unavailable.')
@@ -387,6 +416,8 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       }
       if (name !== 'read' && name !== 'search' && !mutationContracts.some(tool=>tool.name===name)) fail('Unknown or unavailable tool.')
       const alias=attachmentPath(args.path)
+      const skillAlias=typeof args.path==='string'&&/^@skills(?:[\\/]|$)/i.test(args.path)?args.path:undefined
+      if(skillAlias&&(name!=='read'||!skills||!policy))fail('Skill resources are read-only. Use tools.read with an enabled skill alias.')
       if(alias&&name!=='read')fail('Chat attachments are read-only; use tools.read with the exact alias.')
       const mutation=name==='create_file'||name==='edit_file'||name==='delete'
       if(mutation){
@@ -495,7 +526,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         reviewPreparing=true
         let relative: string
         try {
-          if(alias)relative=alias
+          if(alias||skillAlias)relative=(alias??skillAlias)!
           else { const root=await rootForProject(); signal.throwIfAborted(); relative=location(root,args.path??'',!!policy).display }
           deferred=true
         } finally {reviewPreparing=false}
@@ -522,11 +553,12 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       }
       const workspace = await rootForProject()
       signal.throwIfAborted()
-      const {root,relative,external}=location(workspace,args.path??(name==='search'?'':undefined),!!policy)
-      protectControlRead(absoluteToolPath(root,relative))
+      const skillLocation=skillAlias?await skills!.resolveAlias(skillAlias):undefined
+      const {root,relative,external}=skillLocation?{...skillLocation,external:false}:location(workspace,args.path??(name==='search'?'':undefined),!!policy)
+      if(!skillLocation)protectControlRead(absoluteToolPath(root,relative))
       const scopedArgs={...args,path:relative}
       if (name === 'read') {
-        const result = await read(root, scopedArgs, signal, external)
+        const result = await read(root, scopedArgs, signal, external, skillLocation?.display)
         if(result instanceof ImageRead) {
           await onReceipt?.({id:randomUUID(),label:'Read '+result.metadata.path,...result.metadata})
         } else if (result.kind === 'file' && typeof result.text === 'string') {

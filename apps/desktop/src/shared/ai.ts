@@ -43,6 +43,8 @@ export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolea
   import('./contextCompaction').CompactionReceipt |
   { kind: 'steer'; text: string; draft: import('./composerMentions').ComposerDraft } |
   { kind: 'discovery'; entries: DiscoveryReceiptEntry[] } |
+  { kind:'skill-list'; skills:{name:string;description:string}[] } |
+  { kind:'skill-loaded'; name:string;path:string;instructions:string } |
   { kind: 'read'; path: string; startLine: number; endLine: number; text: string } |
   { kind: 'list'; path: string; entries: string[] } |
   { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] } |

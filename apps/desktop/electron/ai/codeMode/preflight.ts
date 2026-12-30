@@ -2,20 +2,21 @@ import type { ModelMessage, ToolCallPart, ToolResultPart } from 'ai'
 import { createHash } from 'node:crypto'
 import { codeModeToolName, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { workspaceContracts, terminalContracts } from '../../../src/shared/workspaceFunctions.ts'
+import { skillContracts } from '../../../src/shared/skillFunctions.ts'
 import type { CodeModeDispatch } from './registry.ts'
 
 export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}})&{result:unknown}
 
 /** Describe each canonical available function through the actual registry. Each result has its
  * own matching native Describe call. */
-export function previewDescribePreflight(terminalEnabled:boolean):PreflightCall[] {
-  return [...workspaceContracts,...(terminalEnabled?terminalContracts:[])].map(contract=>({
+export function previewDescribePreflight(terminalEnabled:boolean,skillsEnabled=false):PreflightCall[] {
+  return [...workspaceContracts,...(terminalEnabled?terminalContracts:[]),...(skillsEnabled?skillContracts:[])].map(contract=>({
     toolName:'describe',input:{name:contract.name},result:{kind:'tool-description',...contract}
   }))
 }
 
-export async function describePreflight(dispatch:CodeModeDispatch,terminalEnabled:boolean,signal:AbortSignal):Promise<PreflightCall[]> {
-  const contracts=[...workspaceContracts,...(terminalEnabled?terminalContracts:[])]
+export async function describePreflight(dispatch:CodeModeDispatch,terminalEnabled:boolean,signal:AbortSignal,skillsEnabled=false):Promise<PreflightCall[]> {
+  const contracts=[...workspaceContracts,...(terminalEnabled?terminalContracts:[]),...(skillsEnabled?skillContracts:[])]
   const results:PreflightCall[]=[]
   for(const {name} of contracts){
     signal.throwIfAborted()

@@ -68,7 +68,7 @@ const { getQuickJS } = require(workerData.modulePath);
   });
   vm.setProp(vm.global, '__tidecodeInvoke', bridge);
   bridge.dispose();
-  const setup = vm.evalCode('(()=>{const invoke=(name)=>async(args={},options)=>JSON.parse(await __tidecodeInvoke(name,JSON.stringify({args,options})));const member=name=>/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name)?"."+name:"["+JSON.stringify(name)+"]";const property=(name)=>typeof name==="string"&&name!=="then"&&name!=="toJSON";const mcp=new Proxy(Object.create(null),{get(_,server){if(!property(server))return undefined;return new Proxy(Object.create(null),{get(_,tool){return property(tool)?invoke("mcp"+member(server)+member(tool)):undefined;}})}});globalThis.tools=Object.freeze(Object.assign(Object.fromEntries(["read","search","create_file","edit_file","delete","terminal","monitor","terminal_input","terminate"].map(name=>[name,invoke(name)])),{mcp}));})()');
+  const setup = vm.evalCode('(()=>{const invoke=(name)=>async(args={},options)=>JSON.parse(await __tidecodeInvoke(name,JSON.stringify({args,options})));const member=name=>/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name)?"."+name:"["+JSON.stringify(name)+"]";const property=(name)=>typeof name==="string"&&name!=="then"&&name!=="toJSON";const mcp=new Proxy(Object.create(null),{get(_,server){if(!property(server))return undefined;return new Proxy(Object.create(null),{get(_,tool){return property(tool)?invoke("mcp"+member(server)+member(tool)):undefined;}})}});globalThis.tools=Object.freeze(Object.assign(Object.fromEntries(["read","search","create_file","edit_file","delete","terminal","monitor","terminal_input","terminate","skill_list","skill_load"].map(name=>[name,invoke(name)])),{mcp}));})()');
   if (setup.error) { setup.error.dispose(); finish({kind:'error',message:'Runtime initialization failed.'}); return; }
   setup.value.dispose();
   // The function's source is provided as data exclusively to the guest engine.
@@ -190,9 +190,9 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
           typeof message.json !== 'string' || ++calls > 24) {
         error('Invalid tool invocation.'); return
       }
-      if (!['read','search','create_file','edit_file','delete','terminal','monitor','terminal_input','terminate'].includes(message.name)&&!isMcpFunctionName(message.name)) { reply(message.id, {status:'error',message:'Discover exact function names using the native list and describe tools.'}); return }
+      if (!['read','search','create_file','edit_file','delete','terminal','monitor','terminal_input','terminate','skill_list','skill_load'].includes(message.name)&&!isMcpFunctionName(message.name)) { reply(message.id, {status:'error',message:'Discover exact function names using the native list and describe tools.'}); return }
       if(isMcpFunctionName(message.name)&&!extended){extended=true;clearTimeout(timeout);timeout=setTimeout(()=>error('MCP execution timed out. Verify any external effects before retrying.'),Math.max(0,120000-(Date.now()-began)))}
-      const readOnly = message.name === 'read' || message.name === 'search' || message.name === 'monitor'
+      const readOnly = message.name === 'read' || message.name === 'search' || message.name === 'monitor' || message.name === 'skill_list' || message.name === 'skill_load'
       // Mutations are bounded by the 24-call cap and serialized by the
       // workspace registry. The four-operation read concurrency cap remains.
       if (readOnly && concurrentReads >= 4) { reply(message.id, { status: 'error', message: 'Too many concurrent reads.' }); return }

@@ -10,5 +10,7 @@ Current system structure, responsibilities, dependencies and data flows. Verify 
 - [Workspace image mention and native Explorer transfer plan](explorer-native-transfers-plan.md): implemented Windows clipboard and native drag/drop, with verification limits.
 - [Development checkpoint](../../.memory/2026-12-15/development-checkpoint.md): recorded verification and open work (historical).
 
+- [Skills](skills.md): complete folder packages, settings, enablement, and on-demand Code Mode discovery and loading.
+
 [Documentation index](../index.md)
 - [MCP integrations](mcp.md): server configuration, transports, lifecycle, discovery and Code Mode execution.

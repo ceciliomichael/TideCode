@@ -1,0 +1,3 @@
+.instructions { font-family: var(--ss-font-mono, monospace); min-height: 200px; resize: vertical; }
+.actions { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; flex-wrap: wrap; }
+.trailing { display: flex; gap: 8px; margin-inline-start: auto; }

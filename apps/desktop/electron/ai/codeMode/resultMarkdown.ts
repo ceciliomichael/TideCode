@@ -81,6 +81,12 @@ function format(value: unknown, depth = 0): string {
       catch{return 'Parameter details exceed the description limit. Describe this function again.'}
     }
   }
+  if(value.kind==='skill-list'&&Array.isArray(value.skills)){
+    return [...value.skills.map(skill=>'- '+scalar(skill.name)+': '+scalar(skill.description)),...(value.skills.length?[]:['No matching enabled skills.']),...(value.nextCursor?[field('nextCursor',value.nextCursor)]:[])].join('\n')
+  }
+  if(value.kind==='skill-loaded'&&typeof value.instructions==='string'){
+    return ['Skill: '+scalar(value.name),'Resources: '+scalar(value.path),fenced(value.instructions),...(value.nextStartLine?[field('nextStartLine',value.nextStartLine)]:[])].join('\n')
+  }
   if(value.kind==='mcp'&&typeof value.status==='string'){
     const structured=value.structuredContent
     const content=Array.isArray(value.content)?value.content.filter((item):item is string=>{

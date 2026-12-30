@@ -24,6 +24,16 @@ const mcp: import('../src/shared/mcp').McpBridge = {
 }
 contextBridge.exposeInMainWorld('tidecodeMcp',mcp)
 
+const skills:import('../src/shared/skills').SkillsBridge={
+  state:()=>ipcRenderer.invoke('tidecode:skills:state'),
+  detail:name=>ipcRenderer.invoke('tidecode:skills:detail',name),
+  save:(draft,original)=>ipcRenderer.invoke('tidecode:skills:save',draft,original),
+  importFolder:()=>ipcRenderer.invoke('tidecode:skills:import'),
+  toggle:(name,enabled)=>ipcRenderer.invoke('tidecode:skills:toggle',name,enabled),
+  openFolder:name=>ipcRenderer.invoke('tidecode:skills:open-folder',name),
+}
+contextBridge.exposeInMainWorld('tidecodeSkills',skills)
+
 const projects: ProjectWorkspaceBridge = {
   gitSnapshot: (id, knownHistory) => ipcRenderer.invoke('tidecode:projects:git-snapshot', id, knownHistory),
   gitBranch: id => ipcRenderer.invoke('tidecode:projects:git-branch', id),

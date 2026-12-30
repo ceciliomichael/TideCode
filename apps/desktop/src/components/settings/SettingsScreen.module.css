@@ -8,7 +8,7 @@
   --ss-control-height-sm: 26px;
   --ss-control-height-md: 32px;
 }
-.content[data-page="models"] { display: flex; flex-direction: column; overflow: hidden; }
+.content[data-page="models"], .content[data-page="skills"] { display: flex; flex-direction: column; overflow: hidden; }
 .navigationTitle {
   display: flex;
   align-items: center;
