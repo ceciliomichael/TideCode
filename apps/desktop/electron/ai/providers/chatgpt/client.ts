@@ -80,7 +80,6 @@ export async function streamChat(token: string, request: AiRunRequest, signal: A
       }
       else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
         if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
-        if(part.type==='tool-input-delta')step.recordToolInput?.(part.delta)
       }
       else if (part.type === 'raw') {
         const raw = part.rawValue as { type?: string; response?: {service_tier?:string;error?:{code?:string;param?:string}} } | null

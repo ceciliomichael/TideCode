@@ -114,7 +114,6 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
       else if (part.type === 'reasoning-delta' && part.text) { toolStreaming = false; emit({ id: request.id, type: 'reasoning', delta: part.text }) }
       else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
         if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
-        if(part.type==='tool-input-delta')step.recordToolInput?.(part.delta)
       }
       else if (part.type === 'error') throw new Error('Custom provider request failed.')
       else if (part.type === 'finish') {

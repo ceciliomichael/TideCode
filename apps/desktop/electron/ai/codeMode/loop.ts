@@ -48,7 +48,6 @@ export interface CodeModeStep {
   imageCount?:number
   admit: (serialized: string) => Promise<string>
   complete: (outcome: StepOutcome) => void
-  recordToolInput?: (delta:string) => void
 }
 type Stream = (request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, step: CodeModeStep) => Promise<Usage | undefined>
 
@@ -139,6 +138,9 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     if(contextTimer===undefined)contextTimer=setTimeout(flushContext,100)
   }
   const stepEmit=(event:AiRunEvent)=>{
+    // Settle the last streamed text before a tool starts. Tool arguments
+    // themselves never advance the meter; count the saved exchange together.
+    if(event.type==='working'&&contextTimer!==undefined)flushContext()
     emit(event)
     if(event.type==='text'||event.type==='reasoning')countCharacters(event.delta.length)
   }
@@ -150,11 +152,10 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     const output=part.output.type==='text'?{...part.output,value:formatToolResultMarkdown(part.output.value)}:part.output
     deltaCharacters+=JSON.stringify({...wirePart,output}).length
     for(const ref of refs)deltaImageTokens+=256+Math.ceil(ref.width/28)*Math.ceil(ref.height/28)
-    flushContext()
   }
-  const retainCompleted=()=>{
+  const retainCompleted=(publish=true)=>{
     retained=liveEstimate()
-    if(retained)publishContext(retained)
+    if(publish&&retained)publishContext(retained)
     clearContextTimer()
   }
   const textForEstimate=(body:Record<string,unknown>)=>{
@@ -229,7 +230,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     imageCount=materialized.imageCount;imageTokens=materialized.imageTokens
     try {
       usage = await stream({ ...request, system: codeModePrompt }, signal, stepEmit, {
-        messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },recordToolInput:delta=>countCharacters(delta.length),
+        messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
       })
     } catch(error) {
       if(!(error instanceof CompactionRequested)||!compaction)throw error
@@ -250,9 +251,11 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     signal.throwIfAborted()
     if (!outcome) throw new Error('The provider did not complete its response.')
     const { calls, messages: response, finishReason } = outcome
+    // Do not let a pending text timer publish completed tool arguments or
+    // partial results. Only publish the whole saved tool exchange.
+    clearContextTimer()
     deltaCharacters=JSON.stringify(response).length
     deltaImageTokens=0
-    flushContext()
     if (!calls.length) {
       if (finishReason !== 'stop') throw new Error('The provider stopped before completing the response.')
       steps.push(...response)
@@ -322,7 +325,9 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     messages.push(...response, toolMessage)
     steps.push(...response, toolMessage)
     await saveStep?.(steps)
-    retainCompleted()
+    // The next admission publishes the complete exchange in one exact jump.
+    // Keep its settled estimate for Stop/Steer if no continuation is sent.
+    retainCompleted(false)
     signal.throwIfAborted()
     if(await yieldForSteering?.())return usage
   } } finally {

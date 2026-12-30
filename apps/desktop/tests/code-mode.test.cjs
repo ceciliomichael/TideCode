@@ -725,6 +725,9 @@ test('both provider streams close reasoning when tool arguments start, before an
       assert.equal(requests,1)
       const before=events.filter(event=>event.type==='working').length
       assert.equal(before,1,'Only one early working notification')
+      const contextEvents=events.filter(event=>event.type==='context').length
+      await new Promise(resolve=>setTimeout(resolve,150))
+      assert.equal(events.filter(event=>event.type==='context').length,contextEvents,'Partial tool arguments do not update the context meter')
       release()
       await pending
       assert.equal(calls,1)

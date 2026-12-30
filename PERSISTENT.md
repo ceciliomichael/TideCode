@@ -32,7 +32,7 @@ Settings → MCP is implemented with V1-style individual tool chips and compact 
 
 ## Live context and chat anchors (Dec 30, 17:00 PH)
 
-Live context now grows with streamed reasoning, answers, tool arguments and completed results; System/Preflight/Chat history split, only replayable context retained on Stop, old estimates repaired from scoped replay. No change to actual admission/compaction policy. Empty AGENTS.md omitted; primer demonstrates multiple-result arrays. Local scrollbar hosts anchor code/table thumbs through parent scroll, and message action footers stay in flow while disabled during Revert. Native tests and measured verification in [live context and chat anchors](.memory/2026-12-30/live-context-chat-anchors.md). UI commit 1889c57; context commit f5dac27; blank-instructions commit dbe2599. Restart the dev app to load backend changes; no push.
+Live context grows with streamed reasoning and answers; tool arguments and results count together at the completed batch boundary, never incrementally; System/Preflight/Chat history split, only replayable context retained on Stop, old estimates repaired from scoped replay. No change to actual admission/compaction policy. Empty AGENTS.md omitted; primer demonstrates multiple-result arrays. Local scrollbar hosts anchor code/table thumbs through parent scroll, and message action footers stay in flow while disabled during Revert. Native tests and measured verification in [live context and chat anchors](.memory/2026-12-30/live-context-chat-anchors.md). UI commit 1889c57; context commit f5dac27; blank-instructions commit dbe2599. Restart the dev app to load backend changes; no push.
 
 ## Current performance checkpoint (Dec 29 evening)
 

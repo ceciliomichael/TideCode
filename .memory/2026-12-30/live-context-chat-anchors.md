@@ -24,3 +24,8 @@ The scrollbar screenshot showed a horizontal thumb detached from its moving code
 - Typecheck reports only four pre-existing SSUI unused declarations; no new type errors. No user app restart.
 - Context implementation local commit f5dac27; chat UI commit 1889c57. No push.
 - Final integrated Windows Chat/Editor full chat-edit smoke passed with the settled hover timing and actual pointer press/release on second-turn Revert. Earlier retry failed the pre-existing animated ghost-background assertion after the Revert regression had passed; waiting for the pointer's hover transition to settle resolved the test race without changing hover styling.
+
+## 17:05 PH follow-up
+
+Michael clarified that tool streaming must not grow the ring incrementally. Streamed text/thinking still updates normally, with the last text settled when tools begin. Tool arguments and all results count together only when the saved batch is admitted on continuation (or retained at Stop/Steer). Removed the tool-delta context callback from both adapters. Actual provider serialization, compaction policy, and retained history unchanged. 33 targeted backend tests passed, including held streams on both providers and an intentionally delayed two-tool batch that publishes exactly once before compaction.
+Native Windows live context/Stop/reload smoke and actual mid-task compaction smoke passed after the batching change (5902 -> 5008 display estimate). Production build passed.

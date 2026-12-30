@@ -102,7 +102,7 @@ test('soft threshold never compacts only current user; hard context still fails'
  assert.equal(f.sends.length,0);assert.equal(f.checkpoints.length,0)
 })
 
-test('live reasoning and tool args grow the estimate, but compaction waits for complete retained exchange',async()=>{
+test('live reasoning grows the estimate; tool batches count once after complete retained exchange',async()=>{
  const {setTimeout:wait}=await import('node:timers/promises')
  const events=[],sent=[],saved=[],summaries=[],checkpoints=[]
  const reasoning='Detailed model thought '.repeat(350)
@@ -111,6 +111,7 @@ test('live reasoning and tool args grow the estimate, but compaction waits for c
  const request={id:'live-context',messages:[history.at(-1)],codeModeHistory:history}
  const window=65536
  const signal=new AbortController().signal
+ let beforeTools,toolCalls=0
  const stream=async(r,s,emit,step)=>{
    const body=await step.admit(JSON.stringify({messages:step.messages,max_tokens:window}))
    sent.push(JSON.parse(body))
@@ -122,16 +123,24 @@ test('live reasoning and tool args grow the estimate, but compaction waits for c
      assert.ok(reasoningEstimate>events[0].estimate.usedTokens+1000)
      assert.equal(summaries.length,0,'Never compacts during model reasoning')
      const input={code}
-     step.recordToolInput(JSON.stringify(input).repeat(8))
+     emit({id:r.id,type:'working'})
      await wait(130)
-     assert.ok(events.at(-1).estimate.usedTokens>reasoningEstimate,'Streamed arguments increase live occupancy')
+     assert.equal(events.at(-1).estimate.usedTokens,reasoningEstimate,'Tool argument streaming does not advance the estimate')
      assert.equal(summaries.length,0)
-     step.complete({messages:[assistant([{type:'reasoning',text:reasoning},{type:'tool-call',toolName:'exec',toolCallId:'live-read',input}])],calls:[{toolCallId:'live-read',toolName:'exec',input}],finishReason:'tool-calls'})
+     beforeTools=events.length
+     const calls=['live-read','second-read'].map(toolCallId=>({toolCallId,toolName:'exec',input}))
+     step.complete({messages:[assistant([{type:'reasoning',text:reasoning},...calls.map(call=>({type:'tool-call',...call}))])],calls,finishReason:'tool-calls'})
    }else step.complete({messages:[assistant('Finished and verified.')],calls:[],finishReason:'stop'})
  }
- await runCodeMode(request,window,true,signal,e=>{if(e.type==='context')events.push(e)},async()=>({text:'Result '.repeat(500)}),stream,
-   async messages=>saved.push(structuredClone(messages)),undefined,undefined,
-   {compaction:{settings:{...settings,thresholdTokens:3300},model:'fixture-summary',summarize:async older=>{summaries.push(older);assert.equal(saved.length,1,'Complete exchange saved before compaction');return 'Earlier task handoff'},save:async(...args)=>checkpoints.push(args)}})
+ await runCodeMode(request,window,true,signal,e=>{if(e.type==='context')events.push(e)},async()=>{
+   toolCalls++
+   await wait(130)
+   assert.equal(events.length,beforeTools,'Neither tool arguments nor partial results publish while the batch runs')
+   return {text:'Result '.repeat(500)}
+ },stream,
+   async messages=>{if(!saved.length)assert.equal(events.length,beforeTools,'No context jump before the tool exchange is saved');saved.push(structuredClone(messages))},undefined,undefined,
+   {compaction:{settings:{...settings,thresholdTokens:3300},model:'fixture-summary',summarize:async older=>{summaries.push(older);assert.equal(saved.length,1,'Complete exchange saved before compaction');assert.equal(events.length,beforeTools+1,'Exactly one context update for the complete batch');return 'Earlier task handoff'},save:async(...args)=>checkpoints.push(args)}})
+ assert.equal(toolCalls,2)
  assert.equal(summaries.length,1)
  assert.equal(checkpoints.length,1)
  const retained=sent.at(-1).messages
@@ -148,10 +157,10 @@ test('Stop discards incomplete reasoning and arguments from provider replay occu
   async(r,s,emit,step)=>{
     await step.admit(JSON.stringify({messages:step.messages,max_tokens:65536}))
     emit({id:r.id,type:'reasoning',delta:'Long unfinished thought '.repeat(700)})
-    step.recordToolInput('x'.repeat(2048))
+    emit({id:r.id,type:'working'})
     await wait(130)
     assert.ok(events.at(-1).provisional)
-    assert.ok(events.at(-1).estimate.usedTokens>events[0].estimate.usedTokens+4000)
+    assert.ok(events.at(-1).estimate.usedTokens>events[0].estimate.usedTokens+3500)
     controller.abort()
     s.throwIfAborted()
   },async m=>saved.push(m)))
