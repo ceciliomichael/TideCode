@@ -133,4 +133,4 @@ export const builtinPurposes = Object.freeze(summaries)
 
 // These two bootstrap functions are already known through the system prompt.
 // They do not need to appear in the on-demand catalog.
-export const discoveryBootstrap = `Find tools with return tools.discover(query="..."), ALWAYS run return tools.describe(name="exact_name" or [up to 24 names]) before using one, and never guess (discover's query/category/limit/cursor are optional: omit query to browse, pass nextCursor as cursor for more).`
+export const discoveryBootstrap = `Find tools with return tools.discover(query="..."), ALWAYS run return tools.describe(name="exact_name") or return tools.describe(name=["first_name", "second_name"]) (max 24) before first using a tool, but only once per tool (if you already have its description, just use it), and never guess (discover options query/category/limit/cursor are optional: omit query to browse, pass nextCursor as cursor for more).`
