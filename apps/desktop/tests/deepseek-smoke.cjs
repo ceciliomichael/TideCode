@@ -150,7 +150,7 @@ app.whenReady().then(async()=>{
   },'Completed context snapshot')
   assert.equal(saved.contextEstimate.characterEstimate,true)
   assert.equal(saved.contextEstimate.canonicalSystemEstimate,true)
-  assert.equal(saved.contextEstimate.systemTokens,emptyContext,'The full system estimate is stable from blank composer through the actual first request')
+  assert.equal(saved.contextEstimate.systemTokens+saved.contextEstimate.preflightTokens,emptyContext,'The full fixed estimate is stable from blank composer through the actual first request')
   assert.equal(saved.usage.inputTokens,110,'Actual provider usage is retained independently')
 
   const oldContext=await js(()=>Number([...document.querySelectorAll('[data-context-indicator]')].find(el=>el.getClientRects().length)?.dataset.contextUsed))

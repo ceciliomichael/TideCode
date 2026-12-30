@@ -7,10 +7,11 @@ import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens } from '../tokenEstimate.ts'
 import { estimateDisplayTokens } from '../../../src/shared/chatContext.ts'
-import { createContextSystemText } from '../../../src/shared/contextSystem.ts'
+import { createContextSystemText, contextPrefixEstimate } from '../../../src/shared/contextSystem.ts'
 import { ImageRead } from './imageRead.ts'
 import { materializeReadImages, snapshotReadImage, withoutEncodedImages, type CodeModeImageStorage, type ReadImageReference } from './visionTransport.ts'
 import type { CodeModeDispatch } from './registry.ts'
+import { formatToolResultMarkdown } from './resultMarkdown.ts'
 import type { ContextCompactionSettings, CompactionReceipt } from '../../../src/shared/contextCompaction.ts'
 import { isSummary, compactionThreshold, planCompaction, summaryMessage, type CompactionPlan } from './compaction.ts'
 
@@ -47,6 +48,7 @@ export interface CodeModeStep {
   imageCount?:number
   admit: (serialized: string) => Promise<string>
   complete: (outcome: StepOutcome) => void
+  recordToolInput?: (delta:string) => void
 }
 type Stream = (request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void, step: CodeModeStep) => Promise<Usage | undefined>
 
@@ -94,7 +96,8 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const preflight=request.codeModePreflight??[]
   const formattedPreflight=(await materializeReadImages(preflight,custom&&!options?.multipartToolImages,undefined,signal)).messages
   const systemText=createContextSystemText(example,request.terminalEnabled,formattedPreflight)
-  const systemTokens=estimateDisplayTokens(systemText)
+  const prefixEstimate=contextPrefixEstimate(example,request.terminalEnabled,formattedPreflight)
+  const systemTokens=prefixEstimate.systemTokens+prefixEstimate.preflightTokens
   const prefix:ModelMessage[]=[...example,...preflight]
   const messages: ModelMessage[] = [...prefix, ...(request.codeModeHistory ?? request.messages)]
   const compaction=options?.compaction?.settings.enabled?options.compaction:undefined
@@ -107,6 +110,53 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const steps: ModelMessage[] = []
   let usage: Usage | undefined
   let imageTokens=0,imageCount=0
+  // A display-only estimate. Exact admission always replaces this estimate;
+  // only completed, saved exchanges contribute to retained context on Stop.
+  let admitted:AiContextEstimate|undefined, retained:AiContextEstimate|undefined, published:AiContextEstimate|undefined
+  let deltaCharacters=0,deltaImageTokens=0
+  let contextTimer:ReturnType<typeof setTimeout>|undefined
+  const clearContextTimer=()=>{if(contextTimer!==undefined){clearTimeout(contextTimer);contextTimer=undefined}}
+  let publishedProvisional=false
+  const publishContext=(estimate:AiContextEstimate,provisional=false)=>{
+    if(publishedProvisional===provisional&&(published===estimate || (published?.usedTokens===estimate.usedTokens&&published.compacted===estimate.compacted&&published.systemTokens===estimate.systemTokens&&published.preflightTokens===estimate.preflightTokens)))return
+    published=estimate
+    publishedProvisional=provisional
+    emit({id:request.id,type:'context',estimate,...(provisional?{provisional:true}:{})})
+  }
+  const liveEstimate=():AiContextEstimate|undefined=>{
+    if(!admitted)return
+    const extra= Math.ceil(deltaCharacters/4)+deltaImageTokens
+    return {...admitted,usedTokens:admitted.usedTokens+extra,conversationTokens:admitted.conversationTokens+extra}
+  }
+  const flushContext=()=>{
+    clearContextTimer()
+    const estimate=liveEstimate()
+    if(estimate)publishContext(estimate,true)
+  }
+  const countCharacters=(characters:number)=>{
+    if(!admitted||!characters)return
+    deltaCharacters+=characters
+    if(contextTimer===undefined)contextTimer=setTimeout(flushContext,100)
+  }
+  const stepEmit=(event:AiRunEvent)=>{
+    emit(event)
+    if(event.type==='text'||event.type==='reasoning')countCharacters(event.delta.length)
+  }
+  // The actual response fragments replace provisional streamed characters.
+  // Newly completed results are estimated from their model-facing Markdown,
+  // with image tokens estimated separately rather than counting raw pixels.
+  const countResult=(part:ToolResultPart,refs:ReadImageReference[]=[])=>{
+    const {providerOptions:_,...wirePart}=part
+    const output=part.output.type==='text'?{...part.output,value:formatToolResultMarkdown(part.output.value)}:part.output
+    deltaCharacters+=JSON.stringify({...wirePart,output}).length
+    for(const ref of refs)deltaImageTokens+=256+Math.ceil(ref.width/28)*Math.ceil(ref.height/28)
+    flushContext()
+  }
+  const retainCompleted=()=>{
+    retained=liveEstimate()
+    if(retained)publishContext(retained)
+    clearContextTimer()
+  }
   const textForEstimate=(body:Record<string,unknown>)=>{
     if(!imageCount)return JSON.stringify(body)
     const sanitized=withoutEncodedImages(body)
@@ -130,7 +180,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     const countableText = imageCount ? textForEstimate(serialized) : body
     const admittedTokens = await estimateContext(countableText, custom)+imageTokens
     const usedTokens = Math.max(systemTokens,estimateDisplayTokens(countableText)+imageTokens)
-    const estimate:AiContextEstimate={ usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true, canonicalSystemEstimate:true, ...(messages.some(isSummary)?{compacted:true}:{}) }
+    const estimate:AiContextEstimate={ usedTokens, ...prefixEstimate, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true, canonicalSystemEstimate:true, ...(messages.some(isSummary)?{compacted:true}:{}) }
     const exceedsBudget=contextWindow - admittedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)
     if (pendingCompaction && compaction) {
       const pending=pendingCompaction
@@ -151,7 +201,10 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       pendingCompaction=undefined
       signal.throwIfAborted()
     }
-    emit({ id: request.id, type: 'context', estimate })
+    clearContextTimer()
+    admitted=retained=estimate
+    deltaCharacters=deltaImageTokens=0
+    publishContext(estimate)
     if(compaction && attemptedBoundary!==steps.length && (usedTokens>=compactionThreshold(compaction.settings,contextWindow)||exceedsBudget)) {
       const plan=planCompaction(messages.slice(prefix.length),currentUser,compaction.settings,{
         beforeDisplay:usedTokens,beforeAdmission:admittedTokens,systemDisplay:systemTokens,systemAdmission,
@@ -169,14 +222,14 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   }
   // Every continuation admits its actual growing history. Stop, context and
   // provider failures remain authoritative; no arbitrary turn-wide step cap.
-  for (;;) {
+  try { for (;;) {
     signal.throwIfAborted()
     let outcome: StepOutcome | undefined
     const materialized = await materializeReadImages(messages,custom&&!options?.multipartToolImages,imageStorage,signal)
     imageCount=materialized.imageCount;imageTokens=materialized.imageTokens
     try {
-      usage = await stream({ ...request, system: codeModePrompt }, signal, emit, {
-        messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
+      usage = await stream({ ...request, system: codeModePrompt }, signal, stepEmit, {
+        messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },recordToolInput:delta=>countCharacters(delta.length),
       })
     } catch(error) {
       if(!(error instanceof CompactionRequested)||!compaction)throw error
@@ -197,10 +250,14 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     signal.throwIfAborted()
     if (!outcome) throw new Error('The provider did not complete its response.')
     const { calls, messages: response, finishReason } = outcome
+    deltaCharacters=JSON.stringify(response).length
+    deltaImageTokens=0
+    flushContext()
     if (!calls.length) {
       if (finishReason !== 'stop') throw new Error('The provider stopped before completing the response.')
       steps.push(...response)
       await saveStep?.(steps)
+      retainCompleted()
       return usage
     }
     // Never execute a partial stream, unknown provider-owned function, or
@@ -223,7 +280,9 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       if(call.toolName==='list'||call.toolName==='describe'){
         const value=await dispatch(call.toolName,call.input,signal)
         signal.throwIfAborted()
-        results.push({type:'tool-result',toolCallId:call.toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(value)}})
+        const part:ToolResultPart={type:'tool-result',toolCallId:call.toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(value)}}
+        results.push(part)
+        countResult(part)
         continue
       }
       const input = call.input as CodeModeInput
@@ -252,16 +311,24 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
         const approved=await outcome.complete(signal)
         actual={...approved,result:await collectImage(approved.result,signal)}
       }
-      results.push({
+      const part:ToolResultPart={
         type:'tool-result',toolCallId:call.toolCallId,toolName:call.toolName,output:{type:'text',value:JSON.stringify(actual)},
         ...(refs.length?{providerOptions:{tidecode:{readImages:refs.map(ref=>({...ref}))}}}:{})
-      })
+      }
+      results.push(part)
+      countResult(part,refs)
     }
     const toolMessage: ModelMessage = { role: 'tool', content: results }
     messages.push(...response, toolMessage)
     steps.push(...response, toolMessage)
     await saveStep?.(steps)
+    retainCompleted()
     signal.throwIfAborted()
     if(await yieldForSteering?.())return usage
+  } } finally {
+    clearContextTimer()
+    // Incomplete provider steps are not in the replayable history. Never
+    // leave an inflated provisional estimate on Stop or an error.
+    if(retained)publishContext(retained)
   }
 }

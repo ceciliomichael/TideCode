@@ -18,6 +18,7 @@ export interface ContextEstimate {
   usedTokens?: number
   conversationTokens?: number
   systemTokens?: number
+  preflightTokens?: number
   contextWindowTokens?: number
   lastInputTokens?: number
 }

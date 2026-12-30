@@ -25,7 +25,7 @@ export interface AiProfile { id: string; label: string; email?: string; connecte
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
 export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; taskOutputTokens?:number; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample; codeModePreflight?: import('ai').ModelMessage[] }
-export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number; characterEstimate?: true; canonicalSystemEstimate?: true; compacted?: true }
+export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; preflightTokens?: number; contextWindowTokens?: number; characterEstimate?: true; canonicalSystemEstimate?: true; compacted?: true }
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
 export interface MutationPreview {
@@ -55,7 +55,7 @@ export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolea
 export type AiRunEvent = ({ id: string; type: 'text' | 'reasoning'; delta: string }
   | { id: string; type: 'working' }
   | { id: string; type: 'compacting' }
-  | { id: string; type: 'context'; estimate: AiContextEstimate }
+  | { id: string; type: 'context'; estimate: AiContextEstimate; provisional?: true }
   | { id: string; type: 'tool'; receipts: WorkspaceToolReceipt[] }
   | { id: string; type: 'approval'; proposal: MutationPreview }
   | { id: string; type: 'approval-cleared'; proposalId: string }
@@ -72,7 +72,7 @@ export interface RevertPreview {
 }
 export interface AiBridge {
   state(): Promise<AiResult<AiProviderState>>
-  previewSystemContext(projectId:string,threadId:string,beforeTurnId?:string):Promise<AiResult<number>>
+  previewSystemContext(projectId:string,threadId:string,beforeTurnId?:string,includeHistory?:boolean):Promise<AiResult<{systemTokens:number;preflightTokens:number;conversationTokens?:number;compacted?:true}>>
   signIn(profileId?: string): Promise<AiResult<AiProviderState>>
   cancelSignIn(): Promise<AiResult<void>>
   select(profileId: string): Promise<AiResult<AiProviderState>>

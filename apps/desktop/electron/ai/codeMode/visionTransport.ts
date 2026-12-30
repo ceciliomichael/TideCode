@@ -124,3 +124,24 @@ export function withoutEncodedImages(value:unknown) {
   }
   return {value:walk(value),count}
 }
+
+/** Preview older saved context without materializing image bytes or replaying
+ * tools. Only the replayable messages, with actual Markdown results, count. */
+export function replayHistorySize(messages:readonly ModelMessage[]) {
+  let characters=0,imageTokens=0
+  for(const message of messages){
+    if(message.role!=='tool'){characters+=JSON.stringify(message).length+1;continue}
+    const content=message.content.map(part=>{
+      if(part.type!=='tool-result')return part
+      const refs=references(part)
+      for(const ref of refs)imageTokens+=256+Math.ceil(ref.width/28)*Math.ceil(ref.height/28)
+      const providerOptions={...part.providerOptions}
+      delete providerOptions.tidecode
+      const output=part.output.type==='text'&&['exec','list','describe','run_tools'].includes(part.toolName)
+        ? {...part.output,value:formatToolResultMarkdown(part.output.value)}:part.output
+      return {...part,output,providerOptions}
+    })
+    characters+=JSON.stringify({...message,content}).length+1
+  }
+  return {characters,imageTokens}
+}

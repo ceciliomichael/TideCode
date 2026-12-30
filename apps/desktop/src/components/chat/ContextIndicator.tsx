@@ -16,7 +16,7 @@ function formatTokens(tokens: number) {
 }
 
 export function ContextIndicator({ usage, maxTokens, side = 'top' }: ContextIndicatorProps) {
-  const { usedTokens, conversationTokens, systemTokens } = usage
+  const { usedTokens, conversationTokens, systemTokens, preflightTokens } = usage
   const hasUsage = typeof usedTokens === 'number' && Number.isFinite(usedTokens) && usedTokens >= 0
   const hasLimit = typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens > 0
   const ratio = hasUsage && hasLimit ? usedTokens / maxTokens : 0
@@ -32,6 +32,7 @@ export function ContextIndicator({ usage, maxTokens, side = 'top' }: ContextIndi
         <span className={styles.breakdown} data-context-breakdown>
           <span><span>Chat history</span><strong data-conversation-tokens>{conversationTokens === undefined ? '—' : exactTokens.format(conversationTokens)}</strong></span>
           <span><span>System</span><strong data-system-tokens>{systemTokens===undefined?'-':exactTokens.format(systemTokens)}</strong></span>
+          <span><span>Preflight</span><strong data-preflight-tokens>{preflightTokens===undefined?'-':exactTokens.format(preflightTokens)}</strong></span>
           {usage.lastInputTokens!==undefined&&<span><span>Last API input</span><strong>{exactTokens.format(usage.lastInputTokens)}</strong></span>}
         </span>
       </span>

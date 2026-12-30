@@ -233,7 +233,7 @@ test('system instructions remain stable and saved user messages stay unchanged',
     assert.equal((JSON.stringify(request.messages).match(/<tool_instructions>/g)||[]).length,1)
   }
   const estimates=events.filter(event=>event.type==='context').map(event=>event.estimate)
-  assert.ok(estimates.length===2&&estimates.every(e=>e.systemTokens>0&&e.systemTokens+e.conversationTokens===e.usedTokens))
+  assert.ok(estimates.length>2&&estimates.every(e=>e.systemTokens>0&&e.preflightTokens>0&&e.systemTokens+e.preflightTokens+e.conversationTokens===e.usedTokens))
   assert.deepEqual(requests[0].messages,requests[1].messages)
 })
 
@@ -450,11 +450,12 @@ test('upfront contracts and exec round-trip through both providers; approval set
     }
     await runCodeMode(provider==='compatible'?{...req,codeModeExample:baseExample,terminalEnabled:true}:{...req,model:'gpt-6.1-sol',codeModeExample:baseExample,terminalEnabled:true},16384,provider==='compatible',abort(),event=>{if(event.type==='context')estimates.push(event.estimate)},dispatch,
       (r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step),async m=>history.splice(0,history.length,...m))
-    assert.equal(estimates.length,requests.length)
+    assert.ok(estimates.length>requests.length)
     const {createContextSystemText}=await import('../src/shared/contextSystem.ts')
-    const systemTokens=Math.ceil(createContextSystemText(baseExample,true,[]).length/4)
+    const fixedTokens=Math.ceil(createContextSystemText(baseExample,true,[]).length/4)
     for(const estimate of estimates){
-      assert.equal(estimate.systemTokens,systemTokens)
+      assert.equal(estimate.systemTokens+estimate.preflightTokens,fixedTokens)
+      assert.equal(estimate.systemTokens+estimate.preflightTokens+estimate.conversationTokens,estimate.usedTokens)
       assert.equal(estimate.canonicalSystemEstimate,true)
     }
     assert.deepEqual(calls,['list','describe','read','read','read'])
@@ -783,6 +784,9 @@ test('custom output allowance uses remaining model context rather than a 4096-to
   await runCodeMode(req,contextWindow,true,abort(),event=>{if(event.type==='context')estimates.push(event.estimate)},reg.dispatch,(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step))
   assert.equal(requests.length,2)
   assert.ok(requests[1].body.max_tokens<requests[0].body.max_tokens,'Continuation accounts for the newly generated file content')
-  assert.deepEqual(estimates.map(e=>e.usedTokens),requests.map(r=>Math.ceil(JSON.stringify(r.body).length/4)))
+  const exactInputs=requests.map(r=>Math.ceil(JSON.stringify(r.body).length/4))
+  assert.equal(estimates[0].usedTokens,exactInputs[0])
+  assert.ok(estimates.some(e=>e.usedTokens===exactInputs[1]),'Continuation reconciles the exact serialized request, not a double count')
+  assert.ok(estimates.at(-1).usedTokens>exactInputs[1],'Completed reply remains in the estimate')
   assert.equal(await readFile(path.join(root,'landing.html'),'utf8'),html)
 })

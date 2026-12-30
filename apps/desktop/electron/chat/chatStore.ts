@@ -87,6 +87,67 @@ function plainProviderHistory(messages:ModelMessage[]):AiTextMessage[] {
   }
   return result
 }
+/** One replay path for real requests and legacy display-only estimates.
+ * A preview never creates a user turn or rewrites a saved provider trace. */
+function replayProviderHistory(db:DatabaseSync,threadId:string,profileId:string,providerHistory:ModelMessage[],beforeSeq:number|null=null,visit?:(messages:readonly ModelMessage[])=>void,signal?:AbortSignal) {
+  const latest=db.prepare('SELECT seq,compaction_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq<?) AND compaction_json IS NOT NULL ORDER BY seq DESC LIMIT 1').get(threadId,beforeSeq,beforeSeq)
+  let history:AiTextMessage[]=[]
+  let previousOption=false
+  const rows=db.prepare('SELECT seq,user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option,preflight_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq>=?) AND (? IS NULL OR seq<?) ORDER BY seq').iterate(threadId,latest?.seq??null,latest?.seq??null,beforeSeq,beforeSeq) as Iterable<Pick<TurnRow,'user_text'|'assistant_text'|'status'>&{seq:number;provider_json:string|null;tool_receipts_json:string|null;approval_option:string|null;preflight_json:string|null}>
+  for(const row of rows){
+    signal?.throwIfAborted()
+    const option=row.approval_option==='1'
+    const trace=providerTrace(row.provider_json)
+    if(latest&&row.seq===latest.seq){
+      const compacted=parseCompaction(String(latest.compaction_json),trace)
+      appendProviderHistory(providerHistory,compacted.history,compacted.profileId===profileId)
+      // The owning prompt and host transitions already belong to the
+      // projection. Replay only newly saved genuine output after it.
+      if(trace)appendProviderHistory(providerHistory,trace.messages.slice(compacted.stepCount),trace.profileId===profileId)
+      previousOption=option
+    }else{
+      // Only the optional confirmation capability is disclosed, once on a
+      // transition. Saved user text and the stable system prefix stay intact.
+      const update=option===previousOption?'':option
+        ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
+        : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
+      if(row.user_text.trim())providerHistory.push({role:'user',content:row.user_text+update})
+      previousOption=option
+      if(row.preflight_json){
+        const preflight=parsePreflightCheckpoint(row.preflight_json)
+        if(!preflight.initial)providerHistory.push(...preflight.messages)
+      }
+      if(trace){
+        const saved=trace.messages
+        if(row.approval_option===null){
+          const first=saved.find(message=>message.role==='tool')
+          if(first?.role==='tool'){
+            const part=first.content[0]
+            if(part?.type==='tool-result'&&part.output.type==='text'){
+              try{
+                const envelope=JSON.parse(part.output.value)
+                if(envelope&&Object.keys(envelope).length===2&&Object.hasOwn(envelope,'result')&&['Manual','Approve for me','Full access'].includes(envelope.runtime?.approvalMode))
+                  part.output={type:'text',value:JSON.stringify(envelope.result)}
+              }catch{/* Leave non-envelope historical output unchanged. */}
+            }
+          }
+        }
+        appendProviderHistory(providerHistory,saved,trace.profileId===profileId)
+      }else if(row.status==='completed'&&row.assistant_text.trim())providerHistory.push({role:'assistant',content:row.assistant_text})
+    }
+    if(row.status!=='completed'&&row.tool_receipts_json){
+      const operations=(JSON.parse(row.tool_receipts_json) as WorkspaceToolReceipt[]).filter(receipt=>receipt.kind==='mutation')
+      if(operations.length)providerHistory.push({role:'assistant',content:'Recorded workspace operations before the interrupted response (do not replay): '+operations.map(operation=>operation.label).join('; ')})
+    }
+    if(visit){visit(providerHistory);providerHistory.length=0}
+    else if(!latest){
+      if(row.user_text.trim())history.push({role:'user',content:row.user_text})
+      if(row.status==='completed'&&row.assistant_text.trim())history.push({role:'assistant',content:row.assistant_text})
+    }
+  }
+  if(latest&&!visit)history=plainProviderHistory(providerHistory)
+  return {history,compacted:!!latest}
+}
 export class ChatStore {
   private database?: Promise<DatabaseSync>
   private closing = false
@@ -379,61 +440,9 @@ export class ChatStore {
       // The latest surviving compaction is part of its owning turn. Replacing
       // that turn automatically removes the checkpoint. Query only the active
       // suffix, never load earlier summarized provider traces or text again.
-      const latest=providerHistory?db.prepare("SELECT seq,compaction_json FROM turns WHERE thread_id=? AND compaction_json IS NOT NULL ORDER BY seq DESC LIMIT 1").get(request.threadId):undefined
       let history:AiTextMessage[]=[]
       if(providerHistory){
-        let previousOption=false
-        const rows=db.prepare('SELECT seq,user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option,preflight_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq>=?) ORDER BY seq').iterate(request.threadId,latest?.seq??null,latest?.seq??null) as Iterable<Pick<TurnRow,'user_text'|'assistant_text'|'status'>&{seq:number;provider_json:string|null;tool_receipts_json:string|null;approval_option:string|null;preflight_json:string|null}>
-        for(const row of rows){
-          const option=row.approval_option==='1'
-          const trace=providerTrace(row.provider_json)
-          if(latest&&row.seq===latest.seq){
-            const compacted=parseCompaction(String(latest.compaction_json),trace)
-            appendProviderHistory(providerHistory,compacted.history,compacted.profileId===request.profileId)
-            // The owning prompt and host transitions already belong to the
-            // projection. Replay only newly saved genuine output after it.
-            if(trace)appendProviderHistory(providerHistory,trace.messages.slice(compacted.stepCount),trace.profileId===request.profileId)
-            previousOption=option
-          }else{
-            // Only the optional confirmation capability is disclosed, once on a
-            // transition. Saved user text and the stable system prefix stay intact.
-            const update=option===previousOption?'':option
-              ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
-              : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
-            if(row.user_text.trim())providerHistory.push({role:'user',content:row.user_text+update})
-            previousOption=option
-            if(row.preflight_json){
-              const preflight=parsePreflightCheckpoint(row.preflight_json)
-              if(!preflight.initial)providerHistory.push(...preflight.messages)
-            }
-            if(trace){
-              const saved=trace.messages
-              if(row.approval_option===null){
-                const first=saved.find(message=>message.role==='tool')
-                if(first?.role==='tool'){
-                  const part=first.content[0]
-                  if(part?.type==='tool-result'&&part.output.type==='text'){
-                    try{
-                      const envelope=JSON.parse(part.output.value)
-                      if(envelope&&Object.keys(envelope).length===2&&Object.hasOwn(envelope,'result')&&['Manual','Approve for me','Full access'].includes(envelope.runtime?.approvalMode))
-                        part.output={type:'text',value:JSON.stringify(envelope.result)}
-                    }catch{/* Leave non-envelope historical output unchanged. */}
-                  }
-                }
-              }
-              appendProviderHistory(providerHistory,saved,trace.profileId===request.profileId)
-            }else if(row.status==='completed'&&row.assistant_text.trim())providerHistory.push({role:'assistant',content:row.assistant_text})
-          }
-          if(row.status!=='completed'&&row.tool_receipts_json){
-            const operations=(JSON.parse(row.tool_receipts_json) as WorkspaceToolReceipt[]).filter(receipt=>receipt.kind==='mutation')
-            if(operations.length)providerHistory.push({role:'assistant',content:'Recorded workspace operations before the interrupted response (do not replay): '+operations.map(operation=>operation.label).join('; ')})
-          }
-          if(!latest){
-            if(row.user_text.trim())history.push({role:'user',content:row.user_text})
-            if(row.status==='completed'&&row.assistant_text.trim())history.push({role:'assistant',content:row.assistant_text})
-          }
-        }
-        if(latest)history=plainProviderHistory(providerHistory)
+        history=replayProviderHistory(db,request.threadId,request.profileId,providerHistory).history
         // Actual provider admission and compaction own the active context
         // budget; an arbitrary stored-history size cap cannot prevent rescue.
       }else{
@@ -662,6 +671,16 @@ export class ChatStore {
   }
   async clearRollback(id:string){
     const db=await this.db();db.prepare('DELETE FROM code_reverts WHERE id=?').run(id)
+  }
+  async providerHistoryPreview(threadId:string,projectId:string,beforeTurnId:string|undefined,visit:(messages:readonly ModelMessage[])=>void,signal:AbortSignal) {
+    const db=await this.db()
+    const owner=db.prepare('SELECT project_id,profile_id FROM threads WHERE id=?').get(threadId)
+    if(!owner)return undefined
+    if(owner.project_id!==projectId)throw new Error('Conversation belongs to a different project.')
+    const boundary=beforeTurnId?db.prepare('SELECT seq FROM turns WHERE thread_id=? AND run_id=?').get(threadId,beforeTurnId):undefined
+    if(beforeTurnId&&!boundary)throw new Error('Conversation changed.')
+    const {compacted}=replayProviderHistory(db,threadId,String(owner.profile_id),[],boundary?Number(boundary.seq):null,visit,signal)
+    return {compacted}
   }
   async initialProviderPreflight(threadId:string,projectId:string,beforeTurnId?:string):Promise<ModelMessage[]|undefined> {
     const db=await this.db()

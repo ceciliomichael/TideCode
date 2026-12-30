@@ -3,7 +3,7 @@ import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
 import { describePreflight, preflightMessages, previewDescribePreflight } from './codeMode/preflight'
 import { estimateDisplayTokens } from '../../src/shared/chatContext'
-import { createContextSystemText } from '../../src/shared/contextSystem'
+import { contextPrefixEstimate } from '../../src/shared/contextSystem'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
 import { captureSnapshot, snapshotHash, planRollback, executeRollback, planRedo, rollbackDisplayPath, type RollbackSession } from './codeMode/rollback'
 import type { ModelMessage } from 'ai'
@@ -193,8 +193,8 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   }
   handle('state', async () => { await load(); return snapshot() })
   const contextPreviews=new WeakMap<WebContents,AbortController>()
-  handle('preview-system-context',async(event,projectId,threadId,beforeTurnId)=>{
-    if(!validId(projectId)||!validId(threadId)||(beforeTurnId!==undefined&&!validId(beforeTurnId)))throw new Error('Invalid context preview.')
+  handle('preview-system-context',async(event,projectId,threadId,beforeTurnId,includeHistory)=>{
+    if(!validId(projectId)||!validId(threadId)||(beforeTurnId!==undefined&&!validId(beforeTurnId))||(includeHistory!==undefined&&typeof includeHistory!=='boolean'))throw new Error('Invalid context preview.')
     contextPreviews.get(event.sender)?.abort()
     const controller=new AbortController(),signal=controller.signal
     contextPreviews.set(event.sender,controller)
@@ -204,9 +204,18 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const root=saved===undefined?await workspaceRoot(projectId):null
       const preflight=saved??preflightMessages([...previewDescribePreflight(terminalEnabled),...await instructionCache.read(threadId,root,signal)])
       signal.throwIfAborted()
-      const {materializeReadImages}=await import('./codeMode/visionTransport')
+      const {materializeReadImages,replayHistorySize}=await import('./codeMode/visionTransport')
       const formatted=await materializeReadImages(preflight,false,undefined,signal)
-      return estimateDisplayTokens(createContextSystemText(undefined,terminalEnabled,formatted.messages))
+      const prefix=contextPrefixEstimate(undefined,terminalEnabled,formatted.messages)
+      if(!includeHistory)return prefix
+      let characters=0,imageTokens=0
+      const replay=await history.providerHistoryPreview(threadId,projectId,beforeTurnId as string|undefined,messages=>{
+        const size=replayHistorySize(messages)
+        characters+=size.characters
+        imageTokens+=size.imageTokens
+      },signal)
+      signal.throwIfAborted()
+      return {...prefix,conversationTokens:Math.ceil(characters/4)+imageTokens,...(replay?.compacted?{compacted:true as const}:{})}
     }finally{if(contextPreviews.get(event.sender)===controller)contextPreviews.delete(event.sender)}
   })
   handle('sign-in', async (event, id) => exclusive(async () => {
@@ -697,6 +706,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const request: AiRunRequest = { id: start.id, profileId: start.profileId, model: start.model, effort: start.effort, serviceTier: start.serviceTier, messages, codeModeHistory, terminalEnabled:process.platform==='win32', codeModeExample: await history.threadExample(start.threadId) }
     const deliver = (part: AiRunEvent) => { if (!owner.isDestroyed() && owner.mainFrame.url === url) owner.send('tidecode:ai:run-event', part) }
     let contextEstimate: AiContextEstimate | undefined
+    const retainedMutationLabels:string[]=[]
     let reasoningSegments:ReasoningSegment[]=[], textSegments:AssistantTextSegment[]=[], receiptCount=0
     let text = '', reasoning = '', textAt: number | null = null, thinkingAt: number | null = null
     let timer: ReturnType<typeof setTimeout> | undefined, checkpoint = Promise.resolve(), checkpointFailed = false
@@ -717,8 +727,11 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       reasoningSegments=advanceReasoning(reasoningSegments,part,reasoning.length,receiptCount,at)
       if (part.type === 'text') { text += part.delta; textAt ??= at }
       else if (part.type === 'reasoning') { reasoning += part.delta; thinkingAt ??= at }
-      else if (part.type === 'context') contextEstimate = part.estimate
-      else if (part.type === 'tool') receiptCount+=part.receipts.length
+      else if (part.type === 'context') {if(!part.provisional)contextEstimate=part.estimate}
+      else if (part.type === 'tool') {
+        receiptCount+=part.receipts.length
+        for(const receipt of part.receipts)if(receipt.kind==='mutation')retainedMutationLabels.push(receipt.label)
+      }
       else if (part.type !== 'working' && part.type !== 'compacting' && part.type !== 'approval' && part.type !== 'approval-cleared') return
       if (!timer) timer = setTimeout(() => { timer = undefined; void save() }, 1000)
       deliver({...part,at})
@@ -890,7 +903,16 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         result = controller.signal.aborted ? { id: request.id, type: 'cancelled' } : { id: request.id, type: 'error', message: safeError(error) }
       } finally { if (timer) clearTimeout(timer) }
       if (checkpointFailed) result = { id: request.id, type: 'error', message: 'Chat history could not be saved.' }
-      if(result.type!=='completed')await terminals.stopMatching(scope=>scope.runId===start.id)
+      if(result.type!=='completed'){
+        await terminals.stopMatching(scope=>scope.runId===start.id)
+        if(contextEstimate&&retainedMutationLabels.length){
+          // Cancelled turns replay an explicit receipt advisory, even if an
+          // interrupted tool batch cannot be included in provider history.
+          const extra=estimateDisplayTokens(JSON.stringify({role:'assistant',content:'Recorded workspace operations before the interrupted response (do not replay): '+retainedMutationLabels.join('; ')}))
+          contextEstimate={...contextEstimate,usedTokens:contextEstimate.usedTokens+extra,conversationTokens:contextEstimate.conversationTokens+extra}
+          deliver({id:request.id,type:'context',estimate:contextEstimate})
+        }
+      }
       await save(result)
       if (checkpointFailed) result = { id: request.id, type: 'error', message: 'Chat history could not be saved.' }
       try {

@@ -105,7 +105,7 @@ const terminalStatusChanged = (_event:Electron.IpcRendererEvent, state:import('.
 }
 const ai: import('../src/shared/ai').AiBridge = {
   state: () => ipcRenderer.invoke('tidecode:ai:state'),
-  previewSystemContext: (projectId,threadId,beforeTurnId) => ipcRenderer.invoke('tidecode:ai:preview-system-context',projectId,threadId,beforeTurnId),
+  previewSystemContext: (projectId,threadId,beforeTurnId,includeHistory) => ipcRenderer.invoke('tidecode:ai:preview-system-context',projectId,threadId,beforeTurnId,includeHistory),
   signIn: id => ipcRenderer.invoke('tidecode:ai:sign-in', id),
   cancelSignIn: () => ipcRenderer.invoke('tidecode:ai:cancel-sign-in'),
   select: id => ipcRenderer.invoke('tidecode:ai:select', id),
