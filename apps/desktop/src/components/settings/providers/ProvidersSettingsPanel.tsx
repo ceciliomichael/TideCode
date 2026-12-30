@@ -73,7 +73,7 @@ export function ProvidersSettingsPanel({ ai }: SettingsPageProps) {
     {ai.error && <p role="alert" className={styles.status}>{ai.error}</p>}
     {ai.signingIn && <p role="status" className={styles.status}>Complete sign-in and consent in your browser.</p>}
   </ProviderCard>
-  const deepSeekCard = <ProviderCard key="deepseek" id="deepseek" name="DeepSeek" description={deepSeek?deepSeek.models.length+' models':'DeepSeek models'} icon={<SiDeepseek />} actions={<>
+  const deepSeekCard = <ProviderCard key="deepseek" id="deepseek" name="DeepSeek" description={deepSeek?.baseURL??'https://api.deepseek.com'} icon={<SiDeepseek />} actions={<>
     <Badge tone={deepSeek?'success':'neutral'}>{deepSeek?'Connected':'Not connected'}</Badge>
     {deepSeek?<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>:<Button size="sm" variant="primary" disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>Connect</Button>}
   </>} />

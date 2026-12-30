@@ -137,7 +137,7 @@
 }
 .leftControls .selector:hover,
 .leftControls .selector[aria-expanded="true"] { background: var(--ss-hover); color: var(--ss-text); }
-.leftControls .selector:focus-visible { outline: 1px solid var(--ss-focus); outline-offset: 2px; }
+.leftControls .selector:focus-visible:where(:not([data-ss-input="pointer"] *)) { outline: 1px solid var(--ss-focus); outline-offset: 2px; }
 .leftControls [role="listbox"] { width: max-content; min-width: min(max(var(--composer-menu-width, 0px), var(--ss-floating-anchor-width, 0px)), calc(100vw - 16px)); }
 .leftControls [role="listbox"][aria-label="Reasoning effort"] { min-width: min(max(108px, var(--composer-menu-width, 0px)), calc(100vw - 16px)); }
 .leftControls [role="listbox"] [role="option"][aria-selected="false"]::after {
