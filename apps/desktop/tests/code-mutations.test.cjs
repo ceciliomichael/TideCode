@@ -171,7 +171,7 @@ test('Create and Edit contracts protect existing files; obsolete functions are u
   assert.notEqual((await reg.dispatch('read',{path:'src',lineCount:1},signal)).code,'NOT_FOUND')
   assert.notEqual((await reg.dispatch('read',{path:'../outside.txt',lineCount:1},signal)).code,'NOT_FOUND')
   const contract=await reg.dispatch('describe',{name:'create_file'},signal)
-  assert.match((await import('../src/shared/codeModePrompt.ts')).codeModeExample[0].content,/tools.read once per existing parent/)
+  assert.match((await import('../src/shared/codeModePrompt.ts')).codeModePrompt,/tools.read once per existing parent/)
   const listing=await reg.dispatch('read',{path:'.'},signal)
   assert.equal(listing.nextCursor,null)
   assert.ok(!listing.entries.some(entry=>entry.name==='notes.md'))

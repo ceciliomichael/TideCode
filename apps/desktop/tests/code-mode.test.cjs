@@ -98,8 +98,8 @@ test('custom provider structured exec round trip preserves matched result and st
   const {codeModePrompt,codeModeExample}=await prompt
   assert.equal(requests[0].messages[0].role,'system')
   assert.match(codeModePrompt,/You are Tide,/)
-  assert.match(codeModePrompt,/<tool_instructions>[\s\S]*Call list and describe directly/)
-  assert.match(codeModeExample[0].content,/<instructions>/)
+  assert.match(codeModePrompt,/<tool_instructions>[\s\S]*Exec takes only code/)
+  assert.match(codeModeExample[0].content,/<instructions>[\s\S]*Call list and describe directly/)
   assert.equal(requests[0].messages[0].content,codeModePrompt)
   assert.deepEqual(requests[0].messages.slice(1,2),codeModeExample)
   assert.equal(requests[0].messages[2].content,req.messages[0].content)
@@ -190,8 +190,8 @@ test('ChatGPT Responses request declares exec with upfront contracts and matched
   assert.equal(await require('node:fs/promises').readFile(path.join(root,'multiline.js'),'utf8'),literal)
   const {codeModePrompt,codeModeExample}=await prompt
   assert.equal(requests[0].input[0].role,'developer')
-  assert.match(codeModePrompt,/<tool_instructions>[\s\S]*Call list and describe directly/)
-  assert.match(codeModeExample[0].content,/<instructions>/)
+  assert.match(codeModePrompt,/<tool_instructions>[\s\S]*Exec takes only code/)
+  assert.match(codeModeExample[0].content,/<instructions>[\s\S]*Call list and describe directly/)
   assert.equal(requests[0].input[0].content,codeModePrompt)
   assert.equal(requests[0].input[1].role,'user')
   assert.equal(requests[0].input[1].content[0].text,codeModeExample[0].content)
@@ -250,17 +250,17 @@ test('compact primer and actual preflight list require on-demand executable cont
   assert.equal(estimate.system,codeModePrompt)
   assert.equal(estimate.preflight.length,3)
   assert.equal(codeModeExample.length,1)
-  assert.match(codeModePrompt,/Call list and describe directly/)
+  assert.match(codeModeExample[0].content,/Call list and describe directly/)
   assert.doesNotMatch(codeModePrompt,/tools\.(list|describe)/)
-  assert.match(codeModeExample[0].content,/tools.read once per existing parent/)
-  assert.match(codeModeExample[0].content,/Exec takes only code/)
+  assert.match(codeModePrompt,/tools.read once per existing parent/)
+  assert.match(codeModePrompt,/Exec takes only code/)
   const fakeTerminal={manager:{},scope:{}}
   const hidden=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>{throw Error('approval')},apply:async()=>{throw Error('write')},recycle:async()=>{throw Error('delete')}},8192,undefined,fakeTerminal)
   const listed=await listPreflight(hidden.dispatch,true,abort())
   assert.deepEqual(listed.flatMap(c=>c.result.tools.map(t=>t.name)),[...workspaceContracts,...terminalContracts].map(c=>c.name))
   assert.ok(listed.every(c=>c.toolName==='list'&&c.result.nextCursor===null&&c.result.tools.every(t=>!('parameters' in t))))
   for(const contract of [...workspaceContracts,...terminalContracts]){
-    assert.ok(!codeModePrompt.includes('tools.'+contract.name+'('))
+    assert.ok(!codeModePrompt.includes(JSON.stringify(contract.example)))
     assert.ok(!codeModeExample[0].content.includes(JSON.stringify(contract.example)))
     const description=await hidden.dispatch('describe',{name:contract.name},abort())
     if(contract.category==='terminal'){
