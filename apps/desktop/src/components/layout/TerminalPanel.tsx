@@ -3,6 +3,7 @@ import { Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TerminalDeck, useTerminalDecks } from '../../hooks/useTerminalDecks'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { EmptyState } from '../ui/components/empty-state/EmptyState'
+import { Tooltip } from '../ui/components/tooltip/Tooltip'
 import { TerminalResizeHandle, type TerminalHeightControls } from './TerminalResizeHandle'
 import { TerminalSessionPane } from './TerminalSessionPane'
 import { TerminalTabStrip } from './TerminalTabStrip'
@@ -36,7 +37,7 @@ export function TerminalPanel({
       {deck ? <>
         {visible && !maximized && <TerminalResizeHandle controlsId={panelId} {...resize} />}
         <TerminalTabStrip ids={ids} tabs={deck.tabs} active={deck.active} starting={terminals.starting}
-          maximized={maximized} onToggleMaximize={onToggleMaximize} onAdd={() => terminals.add(deck.project.id)}
+          maximized={maximized} onToggleMaximize={onToggleMaximize} onHide={() => terminals.hide(deck.project.id)} onAdd={() => terminals.add(deck.project.id)}
           onSelect={(id, focusTerminal) => terminals.select(deck.project.id, id, focusTerminal)}
           onClose={(id, focusTerminal) => terminals.close(deck.project.id, id, focusTerminal)}
           onReorder={(source, destination, after) => terminals.reorder(deck.project.id, source, destination, after)} />
@@ -51,7 +52,10 @@ export function TerminalPanel({
       </> : <>
         <header className={styles.header}>
           <span className={styles.title}><TerminalIcon size={16} /> Terminal</span>
-          <IconButton label="End terminal" title="End terminal" size="sm" variant="ghost" onClick={terminals.closePrompt}><X size={16} /></IconButton>
+          <Tooltip content="Hide terminal panel" side="bottom">
+            <IconButton label="Hide terminal panel" size="sm" variant="ghost" className={styles.tabAction}
+              onClick={terminals.closePrompt}><X size={16} /></IconButton>
+          </Tooltip>
         </header>
         <div className={styles.empty}>
           {window.tidecodeTerminal ? <EmptyState size="compact" title="No project selected"

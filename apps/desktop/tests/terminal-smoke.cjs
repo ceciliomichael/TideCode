@@ -171,6 +171,28 @@ async function run() {
   const chooseAdd = () => hot('dialog[open] [data-command-id="add-project"]')
   const editor = () => js(() => Boolean(document.querySelector('nav[aria-label="Workspace activity"]')))
   const closeTo = (actual, expected, why) => assert.ok(Math.abs(actual - expected) < 1, why + ' [' + actual + ', ' + expected + ']')
+  async function hideTerminalPanel() {
+    const bounds = await js(q => {
+      const button = document.querySelector(q + ' button[aria-label="Hide terminal panel"]')
+      const box = button.getBoundingClientRect()
+      const header = button.closest('header').getBoundingClientRect()
+      const glyph = button.querySelector('svg').getBoundingClientRect()
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, width: box.width, height: box.height,
+        inset: header.right - box.right, center: box.top + box.height / 2 - header.top - header.height / 2,
+        glyph: glyph.width, hit: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('button') === button }
+    }, selector)
+    closeTo(bounds.width, 26, 'Hide-terminal button width')
+    closeTo(bounds.height, 26, 'Hide-terminal button height')
+    closeTo(bounds.inset, 8, 'Hide-terminal button is right-aligned')
+    closeTo(bounds.center, 0, 'Hide-terminal button is vertically centered')
+    assert.equal(bounds.glyph, 16)
+    assert.ok(bounds.hit)
+    const point = { x: bounds.x, y: bounds.y }
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 })
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 })
+    await waitFor(async () => !(await term()), 'The terminal X did not hide its panel')
+  }
 
   // The test uses native Chromium pointer events over the real xterm buffer,
   // not a synthetic invocation of the configured link callback.
@@ -423,6 +445,16 @@ async function run() {
     await js(q => document.querySelector(q + ' [aria-label="Restore terminal"]').focus(), selector)
     await key('Escape', 'Escape', 27)
     await waitFor(async () => Math.abs((await measure()).height - adjusted.height) < 1, view + ' Restore should recover its preferred size')
+    await label('Maximize terminal')
+    assert.ok(await js(q => document.querySelector(q)?.dataset.maximized === 'true', selector))
+    const endsBefore = ends.length
+    await hideTerminalPanel()
+    if (view === 'Chat') {
+      await label('Open panels')
+      await hot('[role="menuitem"]', 'Terminal')
+    } else await label('Terminal')
+    await waitFor(async () => Math.abs((await measure()).height - adjusted.height) < 1, view + ' hidden maximized panel reopens at its preferred height')
+    assert.equal(ends.length, endsBefore, view + ' hiding a maximized terminal must preserve the live PTY')
     assert.equal(opens.length, presentBefore)
     assert.equal(await activeTab(), selectedBefore)
   }
@@ -501,6 +533,9 @@ async function run() {
   assert.ok(await js(q => document.querySelector(q).innerText.includes('No project selected'), selector))
   assert.deepEqual(opens, [])
   assert.ok(!existsSync(path.join(home, '.tidecode/v2/projects.json')),'Opening an empty terminal does not create the project catalog')
+  await hideTerminalPanel()
+  assert.deepEqual(opens, [])
+  await label('Terminal')
   const invalidRoot = await js(root => window.tidecodeTerminal.open(root, { columns: 80, rows: 24 }, crypto.randomUUID()), folders[0])
   assert.equal(invalidRoot.ok, false, 'A raw folder path must not authorize a shell')
   await hot(selector + ' button', 'Add project')
@@ -582,11 +617,12 @@ async function run() {
   await output('TIDECODE_INTERRUPTED')
   await checkTerminalGutter('Chat')
 
+  await command("Start-Sleep -Milliseconds 1000; Write-Output ('TIDE_HIDE_' + 'BACKGROUND')")
+  await hideTerminalPanel()
+  assert.equal(ends.length, 0, 'Hiding the panel with X must not end its session')
+  await wait(1200)
   await label('Terminal')
-  assert.ok(!(await term()))
-  assert.equal(ends.length, 0, 'Hiding the panel must not end its session')
-  await label('Terminal')
-  await output('TIDECODE_INTERRUPTED')
+  await output('TIDE_HIDE_BACKGROUND')
   assert.equal(opens.length, 1)
 
   await label('Open side panel')
@@ -683,6 +719,13 @@ async function run() {
   assert.equal(await activeTab(), 'Terminal 2')
   assert.ok(await js(q => !document.querySelector(q + ' button[aria-label*="Restart"]'), selector))
   await checkTabGeometry()
+  const endedBeforeHide = ends.length
+  await hideTerminalPanel()
+  await label('Terminal')
+  assert.deepEqual(await tabOrder(), ['Terminal 1', 'Terminal 2'])
+  assert.equal(ends.length, endedBeforeHide)
+  assert.equal(opens.length, 2)
+  assert.equal(await activeTab(), 'Terminal 2')
   await command("Write-Output ('EMPTY=' + ($null -eq $TideCodeTestTab)); $TideCodeTestTab = 'TWO'")
   await output('EMPTY=True')
   await command("Start-Sleep -Milliseconds 600; Write-Output ('BACKGROUND=' + $TideCodeTestTab)")

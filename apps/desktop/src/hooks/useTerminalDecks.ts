@@ -56,6 +56,10 @@ export function useTerminalDecks(project: WorkspaceProject | undefined) {
     })
   }
 
+  function hide(projectId: string) {
+    update(projectId, deck => deck.visible ? { ...deck, visible: false } : deck)
+  }
+
   function add(projectId: string) {
     const id = crypto.randomUUID()
     update(projectId, (deck, all) => {
@@ -101,5 +105,5 @@ export function useTerminalDecks(project: WorkspaceProject | undefined) {
   }
 
   return { decks, visible, promptOpen, closePrompt: () => setPromptOpen(false), starting: waiting(decks),
-    toggle, add, select, close, reorder, markPhase }
+    toggle, hide, add, select, close, reorder, markPhase }
 }

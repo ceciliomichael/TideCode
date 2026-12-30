@@ -20,6 +20,7 @@ interface TerminalTabStripProps {
   starting: boolean
   maximized: boolean
   onToggleMaximize: () => void
+  onHide: () => void
   onAdd: () => void
   onSelect: (id: string, focusTerminal: boolean) => void
   onClose: (id: string, focusTerminal: boolean) => void
@@ -27,7 +28,7 @@ interface TerminalTabStripProps {
 }
 
 export function TerminalTabStrip({
-  ids, tabs, active, starting, maximized, onToggleMaximize, onAdd, onSelect, onClose, onReorder,
+  ids, tabs, active, starting, maximized, onToggleMaximize, onHide, onAdd, onSelect, onClose, onReorder,
 }: TerminalTabStripProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const buttons = useRef(new Map<string, HTMLButtonElement>())
@@ -149,6 +150,10 @@ export function TerminalTabStrip({
         <Tooltip content={maximizeLabel} side="bottom">
           <IconButton label={maximizeLabel} aria-pressed={maximized} size="sm" variant="ghost" className={styles.tabAction}
             onClick={onToggleMaximize}>{maximized ? <Minimize size={16} /> : <Maximize size={16} />}</IconButton>
+        </Tooltip>
+        <Tooltip content="Hide terminal panel" side="bottom">
+          <IconButton label="Hide terminal panel" size="sm" variant="ghost" className={styles.tabAction}
+            onClick={onHide}><X size={16} /></IconButton>
         </Tooltip>
       </div>
     </header>
