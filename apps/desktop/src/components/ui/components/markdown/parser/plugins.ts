@@ -63,7 +63,7 @@ export function markdownTransforms(
       if (node.type === "code" && node.meta) {
         node.data = {
           ...node.data,
-          hProperties: { "data-md-meta": node.meta },
+          hProperties: { ...(node.data?.hProperties as object | undefined), "data-md-meta": node.meta },
         };
       }
     });

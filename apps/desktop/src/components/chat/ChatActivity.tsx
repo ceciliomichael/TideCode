@@ -1,6 +1,6 @@
 import { memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { LazyMarkdown as Markdown } from '../../shared/LazyMarkdown'
+import { StreamingMarkdown as Markdown } from '../../shared/StreamingMarkdown'
 import { DiagramGallery } from '../ui/components/diagram/DiagramGallery'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import type { ApprovalDecision } from './ChatApproval'
@@ -55,9 +55,9 @@ function Disclosure({ label, active = false, kind, rejected = false, children, c
   </div>
 }
 
-function ReasoningMarkdown({ content }: { content: string }) {
+function ReasoningMarkdown({ content, streaming }: { content: string; streaming?: boolean }) {
   return <DiagramGallery>
-    <Markdown content={content} size="md" variant="compact" className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary} ${styles.reasoningProse}`} codeOptions={{ lineNumbers: true, lightweight: true }} showDiagramSource={false} />
+    <Markdown content={content} streaming={streaming} size="md" variant="compact" className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary} ${styles.reasoningProse}`} />
   </DiagramGallery>
 }
 
@@ -131,7 +131,7 @@ function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,
   function appendText(segment: typeof intermediate[number]) {
     activityRows.push(<div key={'text:'+segment.start} data-activity-kind="message"><DiagramGallery>
       <Markdown content={text.slice(segment.start,segment.end)} size="md" variant={compact ? 'compact' : 'default'}
-        className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary}`} codeOptions={{lineNumbers:true,lightweight:true}} showDiagramSource={false} />
+        className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary}`} />
     </DiagramGallery></div>)
   }
   for(let position=0;position<=toolReceipts.length;position++){
@@ -149,7 +149,7 @@ function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,
       const duration=group.segments.reduce((sum,segment)=>sum+Math.max(0,(segment.finishedAt??finishedAt??segment.startedAt)-segment.startedAt),0)
       const label=active?'Thinking':end!==undefined?'Thought for '+formatWorkDuration(duration):'Thought'
       activityRows.push(<Disclosure key={'reasoning:'+group.firstIndex} label={label} active={active} kind="reasoning" collapsedChildren={active&&waiting?<WaitingSplash/>:undefined}>
-        <ReasoningMarkdown content={group.segments.map(segment=>reasoning.slice(segment.start,segment.end)).join('\n\n')} />
+        <ReasoningMarkdown streaming={active && last.finishedAt === undefined} content={group.segments.map(segment=>reasoning.slice(segment.start,segment.end)).join('\n\n')} />
       </Disclosure>)
     }
     while(textIndex < texts.length) appendText(texts[textIndex++])

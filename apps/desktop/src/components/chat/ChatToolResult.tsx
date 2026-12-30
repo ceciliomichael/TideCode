@@ -1,4 +1,4 @@
-import { LazyMarkdown as Markdown } from '../../shared/LazyMarkdown'
+import { StreamingMarkdown as Markdown } from '../../shared/StreamingMarkdown'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import { useEffect, useState } from 'react'
 import { Button } from '../ui/components/button/Button'
@@ -46,7 +46,7 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
     </div>
   }
   if (result.kind === 'mcp') return <div className={styles.result}>
-    {result.format==='markdown'?<Markdown content={result.output.replace(/^## MCP result\r?\n(?:- status: "ok"\r?\n)?/,'')} variant="compact" size="md" className={compactMarkdown.prose} codeOptions={{lineNumbers:false,lightweight:true}} showDiagramSource={false}/>:<pre>{result.output}</pre>}
+    {result.format==='markdown'?<Markdown content={result.output.replace(/^## MCP result\r?\n(?:- status: "ok"\r?\n)?/,'')} variant="compact" size="md" className={compactMarkdown.prose} lineNumbers={false}/>:<pre>{result.output}</pre>}
   </div>
   if (result.kind === 'terminal') return <TerminalResult result={result} threadId={threadId} />
   if (result.kind === 'discovery') return <div className={styles.result}>

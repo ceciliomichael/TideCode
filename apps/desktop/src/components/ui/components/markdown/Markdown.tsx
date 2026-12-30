@@ -13,6 +13,7 @@ import {
   preserveSoftBreaks,
   preserveBlockSpacing,
 } from "./parser/plugins";
+import { streamingMarkdown } from "./parser/streaming";
 import { markdownRenderers, MarkdownRenderContext } from "./parser/renderers";
 import { safeMarkdownUrl } from "./parser/security";
 import type { MarkdownProps } from "./types";
@@ -29,6 +30,8 @@ export function Markdown({
   size = "md",
   variant = "default",
   preserveWhitespace = false,
+  streaming = false,
+  headingAnchors = true,
   components,
   extensions = {},
   codeOptions,
@@ -50,6 +53,7 @@ export function Markdown({
   const headingPrefix = prefix + "h-";
   const footnotePrefix = prefix + "f-";
   if (preserveWhitespace) plugins.push(sourceQuoteBoundaries(content));
+  if (streaming) plugins.push(streamingMarkdown(content));
   plugins.push(markdownTransforms(headingPrefix, extensions));
   if (preserveWhitespace) plugins.push(preserveSoftBreaks);
   const rehypePlugins: NonNullable<Options["rehypePlugins"]> = [
@@ -63,6 +67,7 @@ export function Markdown({
       data-size={size}
       data-variant={variant}
       data-preserve-whitespace={preserveWhitespace || undefined}
+      data-markdown-streaming={streaming || undefined}
     >
       <MarkdownRenderContext.Provider
         value={{
@@ -74,6 +79,7 @@ export function Markdown({
           onTaskChange,
           previews,
           preserveWhitespace,
+          headingAnchors,
         }}
       >
         <ReactMarkdown

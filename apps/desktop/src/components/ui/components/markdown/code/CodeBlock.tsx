@@ -212,6 +212,8 @@ export interface CodeBlockProps extends Omit<ElementProps<"div">, "children"> {
   copy?: boolean;
   highlight?: boolean;
   maxHeight?: number;
+  /** Keep an unfinished fence in its lightweight text surface. */
+  streaming?: boolean;
   /** Read-only chat snippets do not need a Monaco instance or language worker. */
   lightweight?: boolean;
 }
@@ -318,6 +320,7 @@ export function CodeBlock({
   highlight = true,
   maxHeight = 480,
   lightweight = false,
+  streaming = false,
   className,
   ...props
 }: CodeBlockProps) {
@@ -358,7 +361,7 @@ export function CodeBlock({
   // For exceptionally large fences retain Monaco's virtualized viewport rather
   // than mounting thousands of spans. Typical snippets need only static text.
   const large = code.length > 24_576 || code.split("\n").length > 200;
-  const staticViewer = lightweight && !large;
+  const staticViewer = streaming || (lightweight && !large);
   const source = large ? <pre className={s.pre} data-raw-code tabIndex={0} style={{ maxHeight: limit }} aria-label={filename || resolvedLanguage + " code"}><code>{code}</code></pre> : <PendingCode
     code={code} language={resolvedLanguage} filename={filename}
     lineNumbers={lineNumbers} highlightLines={highlightLines} diff={diff}

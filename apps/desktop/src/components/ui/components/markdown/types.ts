@@ -26,6 +26,10 @@ export interface MarkdownProps
   variant?: "default" | "compact";
   /** Preserve editor line breaks and authored blank lines, with explicit quote depths. */
   preserveWhitespace?: boolean;
+  /** Treat incomplete syntax at the trailing stream boundary as provisional. */
+  streaming?: boolean;
+  /** Set false for conversation headings without section-link buttons. */
+  headingAnchors?: boolean;
   components?: Components;
   extensions?: Partial<Record<MarkdownExtension, boolean>>;
   codeOptions?: Omit<CodeBlockProps, "code" | "language" | "filename" | "ref">;

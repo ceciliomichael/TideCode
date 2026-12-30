@@ -5,7 +5,7 @@ import { Button, IconButton } from '../ui/components/button/Button'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
 import { FileDiffPreview, type PreviewFileDiff } from './FileDiffPreview'
 import { ChatDiffTabHost, ChatFolderRevealHost } from './ChatDiffTab'
-import { LazyMarkdown as Markdown } from '../../shared/LazyMarkdown'
+import { StreamingMarkdown as Markdown } from '../../shared/StreamingMarkdown'
 import { ChatActivity, LiveChatActivity, mockTimeline, requiresMockApproval, useMockClock, type MockActivity } from './ChatActivity'
 import { ChatApprovalDock, type ApprovalChange, type ApprovalDecision, type ChatApprovalPresentation, type ChatApprovalHandle } from './ChatApproval'
 import { useChatFollowScroll, type ChatScrollState } from './useChatFollowScroll'
@@ -68,7 +68,7 @@ const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,
       message.demo ? <MockAssistant message={message} demo={message.demo} compact={compact} lastInTurn={lastInTurn} /> :
         <>
           {message.live && <LiveChatActivity threadId={threadId} projectId={projectId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} showDiscovery={showDiscovery} showFailedCalls={showFailedCalls} />}
-          {finalText && <AssistantBody message={message.text === finalText ? message : {...message,text:finalText}} compact={compact} />}
+          {finalText && <AssistantBody message={message.text === finalText ? message : {...message,text:finalText}} compact={compact} streaming={message.live?.status === 'running' && message.live.activityPhase === 'text'} />}
           {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
           {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
           {lastInTurn && (copyText || revert) && <ResponseActions text={copyText} finishedAt={copyText ? message.live?.finishedAt : undefined} revert={revert}
@@ -150,14 +150,13 @@ function ResponseActions({ text, onBranch, finishedAt, revert }: { text?: string
     </Tooltip>}
   </div>
 }
-const AssistantBody = memo(function AssistantBody({ message, compact }: { message: ChatMessage; compact: boolean }) {
+const AssistantBody = memo(function AssistantBody({ message, compact, streaming = false }: { message: ChatMessage; compact: boolean; streaming?: boolean }) {
   return <div className={styles.responseBody} data-response-body><DiagramGallery>
-    <Markdown content={message.text} size="md" variant={compact ? 'compact' : 'default'}
-      className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary}`}
-      codeOptions={{ lineNumbers: true, lightweight: true }} showDiagramSource={false} />
+    <Markdown content={message.text} streaming={streaming} size="md" variant={compact ? 'compact' : 'default'}
+      className={`${compactMarkdown.prose} ${compactMarkdown.chatBoundary}`} />
     {message.fileDiffs && <FileDiffPreview files={message.fileDiffs} />}
   </DiagramGallery></div>
-}, (previous, next) => previous.compact === next.compact && previous.message.text === next.message.text && previous.message.fileDiffs === next.message.fileDiffs)
+}, (previous, next) => previous.compact === next.compact && previous.streaming === next.streaming && previous.message.text === next.message.text && previous.message.fileDiffs === next.message.fileDiffs)
 
 function MockAssistant({ message, demo, compact, lastInTurn }: {
   message: ChatMessage; demo: NonNullable<ChatMessage['demo']>; compact: boolean; lastInTurn: boolean

@@ -86,6 +86,7 @@ type RenderOptions = Pick<
   | "previews"
   | "extensions"
   | "preserveWhitespace"
+  | "headingAnchors"
 >;
 export const MarkdownRenderContext = createContext<RenderOptions>({});
 function flow(children: ReactNode) {
@@ -186,14 +187,15 @@ function renderFence(
       : textOf(codeNode).replace(/\n$/, "")
     : textOf(node).replace(/\n$/, "");
   if (!codeNode) return <pre>{children}</pre>;
-  if (language === "math" && options.extensions?.math !== false)
+  const streaming = field(node, "streaming") === "true" || field(codeNode, "streaming") === "true";
+  if (!streaming && language === "math" && options.extensions?.math !== false)
     return <MathBlock expression={code} />;
   if (
-    (language === "diagram" || language === "mermaid") &&
+    !streaming && (language === "diagram" || language === "mermaid") &&
     options.extensions?.diagrams !== false
   )
     return <Diagram source={code} showSource={options.showDiagramSource} />;
-  if (language === "filetree" && options.extensions?.directives !== false)
+  if (!streaming && language === "filetree" && options.extensions?.directives !== false)
     return <FileTree tree={code} />;
   const parsed = codeMeta(field(codeNode, "meta") || field(node, "meta"));
   return (
@@ -201,6 +203,8 @@ function renderFence(
       {...options.codeOptions}
       code={code}
       language={language}
+      streaming={streaming}
+      highlight={streaming ? false : options.codeOptions?.highlight}
       filename={parsed.filename}
       lineNumbers={parsed.lineNumbers ?? options.codeOptions?.lineNumbers}
       wrap={parsed.wrap ?? options.codeOptions?.wrap}
@@ -504,18 +508,12 @@ function renderDirective(
   }
 }
 export const markdownRenderers: Components = {
-  h1: ({ node, ...props }) => <Heading {...props} level={1} />,
-  h2: ({ node, ...props }) => (
-    <Heading
-      {...props}
-      level={2}
-      anchor={!classNames(node).includes("sr-only")}
-    />
-  ),
-  h3: ({ node, ...props }) => <Heading {...props} level={3} />,
-  h4: ({ node, ...props }) => <Heading {...props} level={4} />,
-  h5: ({ node, ...props }) => <Heading {...props} level={5} />,
-  h6: ({ node, ...props }) => <Heading {...props} level={6} />,
+  h1: function H1({ node, ...props }) { return <Heading {...props} level={1} anchor={useContext(MarkdownRenderContext).headingAnchors !== false} />; },
+  h2: function H2({ node, ...props }) { return <Heading {...props} level={2} anchor={useContext(MarkdownRenderContext).headingAnchors !== false && !classNames(node).includes("sr-only")} />; },
+  h3: function H3({ node, ...props }) { return <Heading {...props} level={3} anchor={useContext(MarkdownRenderContext).headingAnchors !== false} />; },
+  h4: function H4({ node, ...props }) { return <Heading {...props} level={4} anchor={useContext(MarkdownRenderContext).headingAnchors !== false} />; },
+  h5: function H5({ node, ...props }) { return <Heading {...props} level={5} anchor={useContext(MarkdownRenderContext).headingAnchors !== false} />; },
+  h6: function H6({ node, ...props }) { return <Heading {...props} level={6} anchor={useContext(MarkdownRenderContext).headingAnchors !== false} />; },
   p: ({ node, ...props }) => <MarkdownParagraph {...props} />,
   a: ({ node, ...props }) => <MarkdownLink {...props} />,
   hr: () => <MarkdownRule />,
