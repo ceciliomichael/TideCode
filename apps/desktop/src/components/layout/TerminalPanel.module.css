@@ -46,7 +46,7 @@
 .tab[data-drop="before"]::after { inset-inline-start: 0; }
 .tab[data-drop="after"]::after { inset-inline-end: 0; }
 .tabLabel.tabLabel { flex: 1 1 auto; justify-content: start; align-self: stretch; height: auto; min-width: 0; min-height: 0; padding: 0 2px 0 12px; gap: 6px; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--ss-muted); cursor: grab; }
-.tabTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ss-weight-regular); }
 .tabLabel > svg { flex: none; }
 .tabLabel.tabLabel:active { cursor: grabbing; }
 .tabLabel.tabLabel:hover, .tabLabel.tabLabel[aria-selected="true"] { background: transparent; color: var(--ss-text); }
