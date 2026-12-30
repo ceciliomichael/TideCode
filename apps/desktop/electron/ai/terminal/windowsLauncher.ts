@@ -12,6 +12,8 @@ export class WindowsTerminalLauncher {
   private building?: Promise<string>
   private directory?: string
   private closed=false
+  private readonly discoverShells:typeof resolveNativeShells
+  constructor(discoverShells=resolveNativeShells){this.discoverShells=discoverShells}
   private async build(){
     if(process.platform!=='win32')throw new Error('AI terminal is currently supported only on Windows.')
     const system=process.env.SystemRoot
@@ -33,10 +35,10 @@ export class WindowsTerminalLauncher {
   async open(command:string,cwd:string):Promise<{process:ChildProcessWithoutNullStreams;shell:string;shellNotice?:string}>{
     if(this.closed)throw new Error('Terminal engine is shutting down.')
     const executable=await (this.building??=this.build())
-    const choice=await resolveCommandShell()
+    const choice=await resolveCommandShell(await this.discoverShells())
     if(!choice)throw new Error('No supported Windows shell is installed.')
     if(this.closed)throw new Error('Terminal engine is shutting down.')
-    const {shell,shellNotice}=choice
+    const {shell,shellNotice,packaged}=choice
     const shellName=path.basename(shell.executable).toLowerCase()
     const isCmd=shellName==='cmd.exe'
     // Windows PowerShell defaults to legacy encodings for native pipelines.
@@ -46,7 +48,7 @@ export class WindowsTerminalLauncher {
     const argumentsText=isCmd?'/d /s /c "'+command+'"':
       '-NoLogo -NoProfile -EncodedCommand '+Buffer.from(script,'utf16le').toString('base64')
     // C# receives argument data, not interpolated PowerShell instructions.
-    return {shell:path.basename(shell.executable),shellNotice,process:spawn(executable,[shell.executable,Buffer.from(argumentsText,'utf16le').toString('base64')],{
+    return {shell:path.basename(shell.executable),shellNotice,process:spawn(executable,[shell.executable,Buffer.from(argumentsText,'utf16le').toString('base64'),...(packaged?['packaged']:[])],{
       cwd,windowsHide:true,stdio:['pipe','pipe','pipe'],env:terminalEnvironment()
     })}
   }
@@ -69,17 +71,28 @@ export function terminalEnvironment(env=process.env){
   return Object.fromEntries(Object.entries(env).filter(([key,value])=>allowed.has(key.toLowerCase())&&typeof value==='string'))
 }
 
-// Packaged shell activation can be brokered outside the Job even if the
-// executable is addressed directly. Prefer the native non-packaged shell;
-// fall back to Windows PowerShell rather than risk an unmanaged child.
-async function resolveCommandShell(){
-  const candidates=await resolveNativeShells()
+// The registered PowerShell app execution alias and actual Microsoft package
+// executable are supported with the desktop-app process-tree policy. Reject
+// unrelated WindowsApps launchers and arbitrary reparse points.
+export function packagedPowerShellPath(executable:string,local=process.env.LOCALAPPDATA):'alias'|'file'|undefined {
+  const normalized=path.win32.normalize(executable).toLowerCase()
+  if(local){
+    const aliases=path.win32.join(local,'Microsoft','WindowsApps').toLowerCase()
+    if(normalized===path.win32.join(aliases,'pwsh.exe')||
+      normalized===path.win32.join(aliases,'microsoft.powershell_8wekyb3d8bbwe','pwsh.exe')||
+      normalized===path.win32.join(aliases,'microsoft.powershellpreview_8wekyb3d8bbwe','pwsh.exe'))return 'alias'
+  }
+  if(/\\windowsapps\\microsoft\.powershell(?:preview)?_[^\\]+__8wekyb3d8bbwe\\pwsh\.exe$/.test(normalized))return 'file'
+}
+async function resolveCommandShell(candidates:Awaited<ReturnType<typeof resolveNativeShells>>){
   for(const candidate of candidates){
     const executable=candidate.executable
-    if(/\\WindowsApps\\/i.test(executable))continue
+    const packagePath=packagedPowerShellPath(executable)
+    if(/\\WindowsApps\\/i.test(executable)&&!packagePath)continue
     try{
       const info=await lstat(executable)
-      if(info.isFile()&&!info.isSymbolicLink())return {shell:candidate,...(candidate!==candidates[0]?{shellNotice:/\\WindowsApps\\/i.test(candidates[0].executable)?'Using '+path.basename(candidate.executable)+' because the preferred Microsoft Store shell cannot be tracked reliably.':'Using '+path.basename(candidate.executable)+' because the preferred shell cannot be launched as a managed process.'}:{})}
+      if(packagePath==='alias'?!info.isSymbolicLink():!info.isFile()||info.isSymbolicLink())continue
+      return {shell:candidate,packaged:!!packagePath,...(candidate!==candidates[0]?{shellNotice:'Using '+path.basename(executable)+' because the preferred shell cannot be launched as a managed process.'}:{})}
     }catch{continue}
   }
 }

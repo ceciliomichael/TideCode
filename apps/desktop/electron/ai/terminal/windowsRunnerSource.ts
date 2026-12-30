@@ -97,7 +97,7 @@ class Runner {
   }
   static void Close(ref IntPtr handle){if(handle!=IntPtr.Zero){CloseHandle(handle);handle=IntPtr.Zero;}}
   static int Main(string[] args) {
-    IntPtr job=IntPtr.Zero, console=IntPtr.Zero, attributes=IntPtr.Zero;
+    IntPtr job=IntPtr.Zero, console=IntPtr.Zero, attributes=IntPtr.Zero, desktopPolicy=IntPtr.Zero;
     IntPtr readInput=IntPtr.Zero, writeInput=IntPtr.Zero, readOutput=IntPtr.Zero, writeOutput=IntPtr.Zero;
     FileStream output=null,input=null;
     Thread outputPump=null;
@@ -105,7 +105,8 @@ class Runner {
     ProcessInfo p=new ProcessInfo();
     bool assigned=false, attributesReady=false;
     try {
-      if(args.Length!=2)throw new ArgumentException("Invalid launcher arguments.");
+      if(args.Length!=2&&(args.Length!=3||args[2]!="packaged"))throw new ArgumentException("Invalid launcher arguments.");
+      bool packaged=args.Length==3;
       job=CreateJobObject(IntPtr.Zero,null);Check(job!=IntPtr.Zero);
       ExtendedLimits limits=new ExtendedLimits();
       limits.BasicLimitInformation.LimitFlags=0x2000; // KILL_ON_JOB_CLOSE; no breakaway
@@ -122,10 +123,20 @@ class Runner {
       outputPump=new Thread(delegate(){try{Stream dest=Console.OpenStandardOutput();byte[] bytes=new byte[8192];int count;while((count=output.Read(bytes,0,bytes.Length))!=0){dest.Write(bytes,0,count);dest.Flush();}}catch{stopping=true;}});
       outputPump.IsBackground=true;outputPump.Start();
       IntPtr attrBytes=IntPtr.Zero;
-      InitializeProcThreadAttributeList(IntPtr.Zero,1,0,ref attrBytes);
+      int attributeCount=packaged?2:1;
+      InitializeProcThreadAttributeList(IntPtr.Zero,attributeCount,0,ref attrBytes);
       attributes=Marshal.AllocHGlobal(attrBytes);
-      Check(InitializeProcThreadAttributeList(attributes,1,0,ref attrBytes));attributesReady=true;
+      Check(InitializeProcThreadAttributeList(attributes,attributeCount,0,ref attrBytes));attributesReady=true;
       Check(UpdateProcThreadAttribute(attributes,0,new IntPtr(0x00020016),console,new IntPtr(IntPtr.Size),IntPtr.Zero,IntPtr.Zero));
+      // MSIX desktop apps otherwise launch descendants outside their desktop
+      // runtime environment, which can lose Job membership through activation.
+      // Keep the packaged process tree together; still assign the shell to the
+      // private Job before resuming it. No weakening of the Job limits.
+      if(packaged){
+        desktopPolicy=Marshal.AllocHGlobal(4);
+        Marshal.WriteInt32(desktopPolicy,0x02); // PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_DISABLE_PROCESS_TREE
+        Check(UpdateProcThreadAttribute(attributes,0,new IntPtr(0x00020012),desktopPolicy,new IntPtr(4),IntPtr.Zero,IntPtr.Zero));
+      }
       StartupEx startup=new StartupEx();startup.startup.cb=Marshal.SizeOf(typeof(StartupEx));startup.attributes=attributes;
       // Explicit null standard handles let ConPTY install the console handles
       // rather than using redirected standard handles from this launcher.
@@ -156,6 +167,7 @@ class Runner {
       Close(ref job);Close(ref p.thread);Close(ref p.process);
       if(attributesReady)DeleteProcThreadAttributeList(attributes);
       if(attributes!=IntPtr.Zero)Marshal.FreeHGlobal(attributes);
+      if(desktopPolicy!=IntPtr.Zero)Marshal.FreeHGlobal(desktopPolicy);
       if(console!=IntPtr.Zero)ClosePseudoConsole(console);
       if(outputPump!=null)outputPump.Join(1000);
       // FileStream disposal can wait on a pending synchronous pipe operation.

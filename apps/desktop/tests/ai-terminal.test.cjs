@@ -364,3 +364,56 @@ test('terminal waits clamp positive integers without changing process lifetime o
     assert.equal(waits.length,0)
   }
 })
+
+test('recognizes registered PowerShell MSIX paths without accepting unrelated WindowsApps launchers',async()=>{
+  const {packagedPowerShellPath}=await import('../electron/ai/terminal/windowsLauncher.ts')
+  const local='C:\\Users\\Fixture\\AppData\\Local'
+  const aliases=path.win32.join(local,'Microsoft','WindowsApps')
+  assert.equal(packagedPowerShellPath(path.win32.join(aliases,'pwsh.exe'),local),'alias')
+  assert.equal(packagedPowerShellPath(path.win32.join(aliases,'Microsoft.PowerShell_8wekyb3d8bbwe','pwsh.exe'),local),'alias')
+  assert.equal(packagedPowerShellPath('C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe\\pwsh.exe',local),'file')
+  assert.equal(packagedPowerShellPath('C:\\Program Files\\WindowsApps\\Unrelated_1_x64__publisher\\pwsh.exe',local),undefined)
+  assert.equal(packagedPowerShellPath('C:\\Program Files\\PowerShell\\7\\pwsh.exe',local),undefined)
+})
+test('genuine PowerShell MSIX alias and executable retain process tree, monitor and exit code',windows,async t=>{
+  const {execFileSync}=require('node:child_process')
+  const {WindowsTerminalLauncher}=await import('../electron/ai/terminal/windowsLauncher.ts')
+  const {AiTerminalProcesses}=await import('../electron/ai/terminal/processes.ts')
+  const systemShell=path.join(process.env.SystemRoot,'System32/WindowsPowerShell/v1.0/powershell.exe')
+  const install=execFileSync(systemShell,['-NoLogo','-NoProfile','-NonInteractive','-Command','(Get-AppxPackage -Name Microsoft.PowerShell).InstallLocation'],{encoding:'utf8',windowsHide:true,timeout:15000}).trim()
+  if(!install){t.skip('Official PowerShell MSIX is not installed');return}
+  const root=await fixture(t)
+  const alias=path.join(process.env.LOCALAPPDATA,'Microsoft/WindowsApps/pwsh.exe')
+  const candidates=[path.join(install,'pwsh.exe')]
+  try{if(require('node:fs').lstatSync(alias).isSymbolicLink())candidates.push(alias)}catch{/* Disabled execution alias */}
+  for(const executable of candidates){
+    const manager=new AiTerminalProcesses(new WindowsTerminalLauncher(async()=>[{executable,args:['-NoLogo']}]))
+    try{
+      const scope={owner:{},threadId:'msix',projectId:'p',profileId:'p',runId:'r'}
+      const command='Write-Output ("TIDE_VERSION:"+$PSVersionTable.PSVersion.ToString()); Write-Output (Get-Location).Path; Start-Sleep -Milliseconds 800; Write-Output "TIDE_FINISHED"; exit 7'
+      let result=await manager.start(scope,command,root,50,signal)
+      assert.equal(result.shell,'pwsh.exe');assert.equal(result.shellNotice,undefined)
+      let output=text(result)
+      for(let i=0;i<20&&(result.status==='running'||result.hasMore);i++){
+        result=await manager.monitor(scope,result.id,result.nextCursor,300,signal);output+=text(result)
+      }
+      assert.equal(result.status,'exited',output);assert.equal(result.exitCode,7,output)
+      assert.match(output,/TIDE_VERSION:7\./);assert.ok(output.includes(root));assert.ok(output.includes('TIDE_FINISHED'))
+      const childCommand='$child=Start-Process -FilePath "$env:SystemRoot\\System32\\ping.exe" -ArgumentList "-n 8 127.0.0.1" -PassThru -WindowStyle Hidden; Write-Output ("TIDE_PIDS:"+$PID+":"+$child.Id); Start-Sleep -Seconds 9'
+      result=await manager.start(scope,childCommand,root,1000,signal);output=text(result)
+      for(let i=0;i<10&&!/TIDE_PIDS:\d+:\d+/.test(output);i++){
+        result=await manager.monitor(scope,result.id,result.nextCursor,200,signal);output+=text(result)
+      }
+      const match=output.match(/TIDE_PIDS:(\d+):(\d+)/);assert.ok(match,output)
+      const pids=match.slice(1).map(Number)
+      assert.equal(result.status,'running');for(const pid of pids)assert.doesNotThrow(()=>process.kill(pid,0))
+      const stopped=await manager.terminate(scope,result.id,result.nextCursor)
+      assert.equal(stopped.status,'stopped')
+      for(let i=0;i<20;i++){
+        if(pids.every(pid=>{try{process.kill(pid,0);return false}catch(error){return error.code==='ESRCH'}}))break
+        await new Promise(r=>setTimeout(r,25))
+      }
+      for(const pid of pids)assert.throws(()=>process.kill(pid,0),/ESRCH/,'MSIX descendant escaped the private Job')
+    }finally{await manager.close()}
+  }
+})
