@@ -370,16 +370,18 @@ app.whenReady().then(async () => {
           let events
           if(interactive){
             if(!outputs.length)events=call('return await tools.terminal({command:"node interactive.cjs",waitMs:1000})',0)
-            else if(outputs.length===1){
-              assert.equal(markdownValue(outputs[0].output,'status'),'running')
-              assert.match(outputs[0].output,/Continue\? \(y\/n\)/)
-              events=call('return await tools.terminal_input({id:'+JSON.stringify(markdownValue(outputs[0].output,'id'))+',text:"y",key:"Enter",cursor:'+JSON.stringify(markdownValue(outputs[0].output,'nextCursor'))+',waitMs:1000})',1)
-            }else if(outputs.some(item=>item.output.includes('Confirmed:y'))){
+            else if(outputs.some(item=>item.output.includes('Confirmed:y'))){
               events=reply('Interactive prompt answered.')
             }else{
               assert.ok(outputs.length<10,'Interactive command produced confirmation')
               const last=outputs.at(-1).output
-              events=call('return await tools.monitor({id:'+JSON.stringify(markdownValue(last,'id'))+',cursor:'+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs:1000})',outputs.length)
+              assert.equal(markdownValue(last,'status'),'running')
+              const inputSent=body.input.slice(userIndex+1).some(item=>item.type==='function_call'&&item.arguments?.includes('tools.terminal_input'))
+              if(!inputSent&&outputs.some(item=>item.output.includes('Continue? (y/n)'))){
+                events=call('return await tools.terminal_input({id:'+JSON.stringify(markdownValue(last,'id'))+',text:"y",key:"Enter",cursor:'+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs:1000})',outputs.length)
+              }else{
+                events=call('return await tools.monitor({id:'+JSON.stringify(markdownValue(last,'id'))+',cursor:'+JSON.stringify(markdownValue(last,'nextCursor'))+',waitMs:1000})',outputs.length)
+              }
             }
           }else if(check){
             if(!outputs.length)events=call('return await tools.monitor({id:'+JSON.stringify(persistentTerminalId)+',waitMs:0})',0)
@@ -1823,6 +1825,12 @@ app.whenReady().then(async () => {
       assert.deepEqual(receipts.map(r=>r.process.status),['running','running','stopped'])
       await js("([...document.querySelectorAll('[data-activity-kind=work] > button')].at(-1)).click()")
       await until("document.querySelector('[aria-label=Conversation]')?.textContent.includes('Monitored terminal')",'Terminal tool receipts displayed')
+      await js("([...document.querySelectorAll('[data-activity-kind=work]')].at(-1)).querySelectorAll('button[aria-expanded=false]').forEach(b=>{if(b.textContent.includes('Monitored terminal'))b.click()})")
+      const monitorSnapshot="([...document.querySelectorAll('[data-terminal-snapshot-status=running]')].at(-1))"
+      await until("!!"+monitorSnapshot+"&&"+monitorSnapshot+".closest('[data-terminal-status]').dataset.terminalStatus==='stopped'",'Monitor snapshot retains running while live process is stopped')
+      assert.ok(await js(monitorSnapshot+".textContent.includes('Running at capture')"))
+      assert.ok(await js(monitorSnapshot+".parentElement.textContent.includes('Now: Stopped')"))
+      assert.deepEqual((await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value.at(-1).live.toolReceipts,receipts,'Monitor live display does not rewrite saved results')
       assert.deepEqual(errors,[])
       await type('Message','Keep terminal fixture');await click('Send message')
       await answer('Persistent terminal started.')
