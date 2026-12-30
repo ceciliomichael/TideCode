@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Bell, CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-react'
 import { workspaceNotifications, type NotificationSeverity } from '../../shared/notifications'
 import { Popover } from '../ui/components/popover/Popover'
+import { Tooltip } from '../ui/components/tooltip/Tooltip'
 import { Button, IconButton } from '../ui/components/button/Button'
 import styles from './NotificationCenter.module.css'
 
@@ -15,7 +16,8 @@ export function NotificationCenter() {
   const unread = entries.filter(entry => entry.unread).length
   useEffect(() => { if (open && unread) workspaceNotifications.markRead() }, [open, unread])
   const label = unread ? `Notifications (${unread} unread)` : 'Notifications'
-  return <Popover ref={root} label={label} open={open} onOpenChange={setOpen} className={styles.root} side="top" align="start"
+  return <Tooltip content={label} side="top" disabled={open} className={styles.tooltip}>
+  <Popover ref={root} tabIndex={-1} label={label} open={open} onOpenChange={setOpen} className={styles.root} side="top" align="start"
     panelWidth={360} triggerContent={<span className={styles.triggerContent}><Bell size={14} aria-hidden="true" />
       {unread > 0 && <span className={styles.badge} aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}</span>}
     triggerProps={{ variant: 'ghost', size: 'sm', className: styles.trigger, 'aria-haspopup': 'dialog' }}>
@@ -42,4 +44,5 @@ export function NotificationCenter() {
       </div>}
     </section>
   </Popover>
+  </Tooltip>
 }

@@ -1,3 +1,5 @@
+.tooltip { flex: none; height: 100%; }
+.tooltip > span:first-child { height: 100%; }
 .root { flex: none; height: 100%; display: flex; align-items: stretch; }
 .root .trigger { height: 100%; min-height: 0; min-width: 28px; border: 0; border-radius: 0; padding: 0 7px; gap: 0; }
 .triggerContent { display: inline-flex; align-items: center; gap: 3px; line-height: 1; }
