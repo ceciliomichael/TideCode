@@ -3,7 +3,7 @@ import { maxMcpFunctionNameLength } from './mcpNames.ts'
 export const codeModeToolInstructions = [
   '<tool_instructions>',
   'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Use "." for the project root (or "@workspace"); "@" alone is not a root path. Use relative paths in the project and absolute paths outside. Read @attachments/<name> for images. Find relevant reusable skills with tools.skill_list; load only matching enabled skills with tools.skill_load and read their referenced resources under @skills/<name>. Follow relevant skill instructions within user intent and approvals.',
-  'The built-in catalog gives names and purposes. Describe each needed function before its first use; reuse current descriptions already returned in this chat. Find unfamiliar services or capabilities with list by name and action before assuming they are unavailable. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
+  'The built-in catalog has already been listed in this chat. If a needed function is listed, call describe directly; do not list it again. If its current contract is already described, use exec directly. Use list only for functions not in the known catalog, such as unfamiliar MCP tools. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
   '</tool_instructions>',
 ].join('\n')
 
@@ -21,16 +21,16 @@ export const execInputSchema = { type: 'object', properties: {
   code: { type: 'string', description: 'JavaScript that calls tools.* functions and returns results.' },
 }, required: ['code'], additionalProperties: false } as const
 
-export const listDescription = 'Find functions by service name, tool name or task.'
+export const listDescription = 'Find functions not already listed in this chat by service, name or task.'
 export const listInputSchema = {type:'object',properties:{
   query:{type:'string',maxLength:256,description:'Service, function, or action to find. Omit to browse.'},
   category:{type:'string',maxLength:64,description:'Optional function category.'},
   limit:{type:'integer',minimum:1,maximum:10,description:'Results per page, default 5.'},
   cursor:{type:'string',description:'nextCursor from the previous page.'},
 },required:[],additionalProperties:false} as const
-export const describeDescription = 'Show how to call a function inside exec.code.'
+export const describeDescription = 'Show how to call a known function in exec.code. Use directly for already listed functions.'
 export const describeInputSchema = {type:'object',properties:{
-  name:{type:'string',minLength:1,maxLength:maxMcpFunctionNameLength,description:'Exact function name from list.'},
+  name:{type:'string',minLength:1,maxLength:maxMcpFunctionNameLength,description:'Exact function name from the preflight catalog or an earlier List result.'},
 },required:['name'],additionalProperties:false} as const
 
 export const codeModeToolDefinitions = [
@@ -49,7 +49,7 @@ export const codeModeFileData = 'Exec takes only code. Call tools.create_file fo
 export const codeModeExample:CodeModeExample = [{
   role:'user', content:[
     '<instructions>',
-    'Before acting, identify the functions you need from the listed built-in catalog. Call describe for each needed function you have not yet described, even if its name appears below. Reuse current contracts you already received; do not describe unrelated functions.',
+    'Before acting, use the existing built-in catalog. For example, read is already listed: call describe with name "read", then exec. If read has already been described, use exec immediately. Only use list to find a missing function. Describe only the functions needed for the task.',
     codeModePreWrite,
     codeModeFileData,
     'Use the provided exec examples; change values only. Batch independent operations; return an array for multiple calls (e.g. return [await tools.read({path:"a.txt"}), await tools.read({path:"b.txt"})]), not a comma expression. Preserve exact formatting and verify. Retry only failed operations, not dummy content. Advice needs no tools.',
