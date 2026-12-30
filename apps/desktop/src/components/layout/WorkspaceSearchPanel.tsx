@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Ellipsis, Search, X } from 'lucide-react'
 import { Input } from '../ui/components/input/Input'
+import { workspaceNotifications } from '../../shared/notifications'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { Dialog } from '../ui/components/dialog/Dialog'
 import { Popover } from '../ui/components/popover/Popover'
@@ -180,16 +181,20 @@ export function WorkspaceSearchPanel({ projectId, onOpen, onReplace }: SearchPro
       const response = await onReplace({ searchRequest, target: selection, replacement: replaceText, preserveCase }, paths)
       if (!response.ok) {
         setReplaceNotice(response.message)
+        workspaceNotifications.publish({ source: 'Files', severity: 'error', message: response.message, scope: projectId ?? undefined, context: 'Search and Replace' })
       } else {
         const { replaced, changed, skipped } = response.value
         const summary = replaced ? 'Replaced ' + replaced + (replaced === 1 ? ' match' : ' matches') +
           ' in ' + changed.length + (changed.length === 1 ? ' file.' : ' files.') : 'No files changed.'
         const first = skipped[0]
-        setReplaceNotice(summary + (first ? ' Skipped ' + skipped.length + (skipped.length === 1 ? ' file: ' : ' files. First: ') +
-          first.path + ' — ' + first.reason : ''))
+        const notice = summary + (first ? ' Skipped ' + skipped.length + (skipped.length === 1 ? ' file: ' : ' files. First: ') +
+          first.path + ' — ' + first.reason : '')
+        setReplaceNotice(notice)
+        workspaceNotifications.publish({ source: 'Files', severity: first ? 'warning' : 'success', message: notice, scope: projectId ?? undefined, context: 'Search and Replace' })
       }
     } catch {
       setReplaceNotice('Could not verify all changes. Search again before retrying.')
+      workspaceNotifications.publish({ source: 'Files', severity: 'error', message: 'Could not verify all changes. Search again before retrying.', scope: projectId ?? undefined, context: 'Search and Replace' })
     } finally {
       invalidateSearch()
       setRefresh(value => value + 1)

@@ -2,6 +2,9 @@ import { Activity, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { createPortal } from 'react-dom'
 import { ChevronRight, Code, FileDiff, Eye, Files, FolderOpen, GitBranch, History, Layers, PanelRight, Plus, Search, Settings, SquarePen, Terminal } from 'lucide-react'
 import { useEditorProjectFiles } from '../../hooks/useEditorProjectFiles'
+import { useNotificationMessage } from '../../hooks/useNotificationMessage'
+import { workspaceNotifications } from '../../shared/notifications'
+import { NotificationCenter } from './NotificationCenter'
 import { useOpenFileReconciliation, type OpenFileProbe } from '../../hooks/useOpenFileReconciliation'
 import { useExplorerSelection } from '../../hooks/useExplorerSelection'
 import { useExplorerGrammarWarmup } from '../../hooks/useExplorerGrammarWarmup'
@@ -43,7 +46,7 @@ import { ChatDiffTab, SnapshotChatDiffTab, ChatDiffTabHost, ChatFolderRevealHost
 import { ChatWorkspacePanel, type ChatWorkspaceTool } from './ChatWorkspacePanels'
 import type { PreviewFileDiff } from '../chat/FileDiffPreview'
 import { ChatDiffSnapshot } from '../chat/chatDiffSnapshot'
-import type { GitBranchChoice, GitBranchList, GitDiffRequest } from '../../shared/projectGit'
+import type { GitBranchOperation, GitDiffRequest } from '../../shared/projectGit'
 import { BranchPickerDialog } from '../source-control/BranchPickerDialog'
 import type { ProjectReplaceRequest, ProjectSearchMatch } from '../../shared/projectWorkspace'
 import type { editor as Monaco, IPosition } from 'monaco-editor'
@@ -432,10 +435,13 @@ export function EditorWorkspace({
   ] : []
   const watchProjectId = openProjectId ?? (openWatchPaths.length ? diffProjectId : null)
   const { directories, expanded, loadMore, tabs, active, content, image, openFile, closeFile, toggleFolder, expandFolder, expandToEntry, root, treeReady, revealPath, retry, fileMoved,
-    entryCreated, fileRecycled, fileRestored, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories, invalidateEntryPaths, beginExplorerBatch, finishExplorerBatch } = useEditorProjectFiles(
+    entryCreated, fileRecycled, fileRestored, documentSaved, reloadDocument, invalidateDocuments, invalidateDirectories, invalidateEntryPaths, beginExplorerBatch, finishExplorerBatch, notice: explorerNotice, watchError } = useEditorProjectFiles(
     openProjectId, section === 'explorer', projectTabs, onChangeProjectTabs, refreshExplorerGit, fileSurfaceVisible && !activeDiagram && !activeDiffTab && !maximized,
     watchProjectId, openWatchPaths, id => checkMissingFiles.current(id),
   )
+  useNotificationMessage('Files', explorerNotice, 'warning', openProjectId ?? undefined, project?.name)
+  useNotificationMessage('Files', watchError, 'warning', openProjectId ?? undefined, project?.name)
+  useNotificationMessage('Files', content && !content.ok ? content.message : undefined, 'error', openProjectId ?? undefined, active)
   useExplorerGrammarWarmup(directories)
   const previews = useFilePreviewTabs(openProjectId, tabs, active)
   const [rasterPages, setRasterPages] = useState<ReadonlyMap<string, string>>(() => new Map())
@@ -630,19 +636,23 @@ export function EditorWorkspace({
   function refreshAfterGit(paths?: string[]) {
     if (diffProjectId) refreshWorkspaceChanges(diffProjectId, paths)
   }
-  async function switchGitBranch(branch: GitBranchChoice, listed: GitBranchList) {
+  async function switchGitBranch(operation: GitBranchOperation) {
     const id = openProjectId
     const bridge = window.tidecodeProjects
-    if (!id || !bridge || !gitReader) return { ok: false as const, message: 'Choose a project first.' }
-    if (file.hasProjectDraft(id)) return { ok: false as const, message: 'Finish saving your editor changes before switching branches.' }
+    const unavailable = (message: string) => {
+      workspaceNotifications.publish({ source: 'Source Control', severity: 'warning', message, scope: id ?? undefined, context: project?.name })
+      return { ok: false as const, message }
+    }
+    if (!id || !bridge || !gitReader) return unavailable('Choose a project first.')
+    if (file.hasProjectDraft(id)) return unavailable('Finish saving your editor changes before switching branches.')
     const unlock = lockPaths([''], true)
-    if (!unlock) return { ok: false as const, message: 'Wait for the current file operation to finish.' }
+    if (!unlock) return unavailable('Wait for the current file operation to finish.')
     try {
-      const result = await bridge.gitAction(id, {
-        kind: 'switch-branch', ref: branch.ref, commit: branch.commit, current: listed.current, head: listed.head,
-      })
+      const result = await bridge.gitAction(id, operation)
+      workspaceNotifications.publish({ source: 'Source Control', severity: result.ok ? 'success' : 'error',
+        message: result.ok ? result.value.message : result.message, scope: id, context: project?.name })
       if (result.ok) {
-        acceptBranch(id, result.value.branch ?? branch.localName)
+        acceptBranch(id, result.value.branch ?? 'Detached HEAD')
         const removed = new Set(diffTabs.filter(tab => tab.projectId === id && tab.kind === 'git' && tab.request.kind !== 'commit').map(tab => tab.id))
         setDiffTabs(previous => previous.filter(tab => !removed.has(tab.id)))
         for (const key of removed) diffStates.current.delete(key)
@@ -659,6 +669,8 @@ export function EditorWorkspace({
       refreshWorkspaceChanges(id)
       await gitReader.read(true).catch(() => undefined)
       return result
+    } catch {
+      return unavailable('Could not switch branches.')
     } finally { unlock() }
   }
   async function applyProjectReplace(request: ProjectReplaceRequest, paths: string[]) {
@@ -1290,6 +1302,7 @@ export function EditorWorkspace({
           </div>)}
     </div>, visualHost)}
     {enabled && <footer className={styles.workspaceStatus} aria-label="Editor status">
+      <NotificationCenter />
       {branchName && <button type="button" className={styles.gitBranch} title="Switch branch" aria-label={'Git branch: ' + branchName}
         aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
         <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>

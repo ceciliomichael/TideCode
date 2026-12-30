@@ -18,6 +18,8 @@ import type { GitAction, GitActionResult, GitCommit, GitDiffRequest, GitDiscardR
 import type { WorkspaceResult } from '../../shared/projectWorkspace'
 import type { ProjectGitReader } from './projectGitReader'
 import { useProjectGit } from './useProjectGit'
+import { workspaceNotifications } from '../../shared/notifications'
+import { useNotificationMessage } from '../../hooks/useNotificationMessage'
 import { SourceControlLaneContinuation, SourceControlSwimlanes } from './SourceControlSwimlanes'
 import { CommitDialog, CommitResultDialog } from './CommitDialog'
 import styles from './SourceControlPanel.module.css'
@@ -117,6 +119,8 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
   const repo = snapshot?.kind === 'repository' ? snapshot : undefined
   const [message, setMessage] = useState(viewState?.message ?? '')
   const [notice, setNotice] = useState('')
+  useNotificationMessage('Source Control', error, 'error', projectId)
+  useNotificationMessage('Source Control', notice, 'error', projectId)
   const [generating, setGenerating] = useState(false)
   const [committing, setCommitting] = useState(false)
   const [syncing, setSyncing] = useState(false)
@@ -216,6 +220,11 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       const result = await run(action)
       setNotice(result.ok ? '' : result.message)
       if (!result.ok) return
+      if (action.kind === 'commit' || action.kind === 'pull' || action.kind === 'push' || action.kind === 'fetch' || action.kind === 'discard') {
+        workspaceNotifications.publish({ source: 'Source Control',
+          severity: result.value.commitDetails?.pushStatus === 'failed' ? 'warning' : 'success',
+          message: result.value.message, scope: projectId, context: repo?.branch })
+      }
       if (committingNow && result.value.committed) {
         setMessage('')
         if (viewState) viewState.message = ''
@@ -312,6 +321,8 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
       if (!result.ok) { setNotice(result.message); return }
       if (result.value.syncDetails?.pulled) onFilesChanged?.()
       setSyncResult(result.value)
+      workspaceNotifications.publish({ source: 'Source Control', severity: result.value.syncDetails?.stopped ? 'info' : 'success',
+        message: result.value.message, scope: projectId, context: repo.branch })
     } catch {
       if (sync.current === task) setNotice('Could not synchronize this branch.')
     } finally {

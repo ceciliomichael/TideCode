@@ -1,6 +1,7 @@
 import { StreamingMarkdown as Markdown } from '../../shared/StreamingMarkdown'
 import compactMarkdown from '../../shared/CompactMarkdown.module.css'
 import { useEffect, useState } from 'react'
+import { useNotificationMessage } from '../../hooks/useNotificationMessage'
 import { Button } from '../ui/components/button/Button'
 import { Arrow } from '../ui/utilities/Arrow'
 import type { TerminalLiveStatus, TerminalToolResult } from '../../shared/ai'
@@ -142,6 +143,7 @@ function TerminalResult({result,threadId}:{result:Extract<ToolResult,{kind:'term
   },[threadId,result.process.id,historical,result.process.exitCode,needsLive])
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState<string>()
+  useNotificationMessage('Terminal', error, 'error', threadId)
   async function stop(){
     if(!threadId||busy)return
     setBusy(true);setError(undefined)

@@ -48,6 +48,11 @@ export interface GitBranchChoice {
   localName: string
   commit: string
   remote?: string
+  tag?: true
+  upstream?: string
+  author: string
+  subject: string
+  relativeTime: string
 }
 export interface GitBranchList {
   current: string
@@ -55,12 +60,17 @@ export interface GitBranchList {
   branches: GitBranchChoice[]
 }
 
+export type GitBranchOperation =
+  | { kind: 'switch-branch'; ref: string; commit: string; current: string; head: string }
+  | { kind: 'create-branch'; name: string; ref: string; commit: string; current: string; head: string }
+  | { kind: 'detach-head'; ref: string; commit: string; current: string; head: string }
+
 export type GitAction =
   | { kind: 'stage' | 'unstage' | 'discard'; paths: string[]; version: string }
   | { kind: 'commit'; message: string; branch: string; step: GitCommitStep; version: string; expectedBranch?: string }
   | { kind: 'fetch' | 'pull' | 'push' }
   | { kind: 'sync'; id: string; branch: string; upstream: string; version: string }
-  | { kind: 'switch-branch'; ref: string; commit: string; current: string; head: string }
+  | GitBranchOperation
 
 export interface GitCommitDetails {
   id?: string

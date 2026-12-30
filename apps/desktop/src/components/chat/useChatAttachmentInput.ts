@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type RefObject } from 'react'
 import { attachmentByteLimit } from '../../shared/chatHistory'
+import { useNotificationMessage } from '../../hooks/useNotificationMessage'
 import { insertAttachmentMentions, isAttachmentPath, type ComposerDraft } from '../../shared/composerMentions'
 
 type ControlledDraft = ComposerDraft & { onChange: (draft: ComposerDraft) => void }
@@ -17,6 +18,7 @@ export function useChatAttachmentInput(threadId: string | undefined, draft: Cont
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState<string>()
+  useNotificationMessage('Chat', error, 'error', threadId, 'Attachments')
   const available = !!(threadId && window.tidecodeChatHistory?.attachImage)
 
   useLayoutEffect(() => { current.current = draft }, [draft])

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
 import { WorkspaceFileIcon } from './WorkspaceFileIcon'
+import { useNotificationMessage } from '../../hooks/useNotificationMessage'
 import { Button } from '../ui/components/button/Button'
 import { Dialog } from '../ui/components/dialog/Dialog'
 import { DropdownMenu, type MenuItem } from '../ui/components/dropdown-menu/DropdownMenu'
@@ -92,6 +93,9 @@ export function ExplorerFileActions({
   const renameErrorId = useId()
   const latestHasDraft = useRef(hasDraft)
   const [createError, setCreateError] = useState<string>()
+  useNotificationMessage('Files', error, 'error', projectId, projectName)
+  useNotificationMessage('Files', mutationError, 'warning', projectId, projectName)
+  useNotificationMessage('Files', createError, 'warning', projectId, projectName)
   const [creating, setCreating] = useState(false)
   const drag = useRef<BatchSource>(undefined)
   const nativeDrag = useRef<BatchSource>(undefined)

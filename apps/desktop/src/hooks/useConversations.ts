@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AiRunEvent, ApprovalMode, ServiceTier } from '../shared/ai'
+import { workspaceNotifications } from '../shared/notifications'
+import { useNotificationMessage } from './useNotificationMessage'
 import type { ChatStartRequest, ChatThreadPatch, FollowUpEntry } from '../shared/chatHistory'
 import { defaultContextCompaction, type ContextCompactionSettings } from '../shared/contextCompaction'
 import { codeModeExample, type CodeModeExample } from '../shared/codeModePrompt'
@@ -50,6 +52,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   const history = window.tidecodeChatHistory
   const [historyReady, setHistoryReady] = useState(!history)
   const [historyError, setHistoryError] = useState<string>()
+  useNotificationMessage('Chat', historyError)
   const [retryVersion, retryHistory] = useState(0)
   const activeRuns = useRef(new Map<string, string>())
   const turns = useRef(new Map<string, TurnInFlight>())
@@ -428,6 +431,10 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       if (event.type !== 'completed' && event.type !== 'cancelled' && event.type !== 'error') return message
       return { ...message, live: { ...message.live, status: event.type, reasoningSegments, textSegments, pendingApproval:undefined, finishedAt: now, error: event.type === 'error' ? event.message : undefined, usage: event.type === 'completed' ? event.usage : undefined } }
     }) })))
+    if (event.type === 'error') workspaceNotifications.publish({
+      source: 'AI', severity: 'error', message: event.message, scope: run.threadId,
+      context: initialProjects.find(project => project.id === run.projectId)?.name,
+    })
     if (event.type === 'completed' || event.type === 'cancelled' || event.type === 'error') finish(event.id, run, event.type,event.type==='completed'&&event.steered===true)
   }
   const deliver = useRef(applyEvent)

@@ -24,6 +24,7 @@ global.fetch=async(input,init)=>{
  assert.equal(String(input),url)
  const body=JSON.parse(init.body);requests.push(body)
  const number=requests.length
+ if(number>=4)return new Response(JSON.stringify({error:{message:"Fixture request rejected"}}),{status:400,headers:{"content-type":"application/json"}})
  if(number===3){
    assert.ok(!JSON.stringify(body.messages).includes('Unfinished reasoning'),'Stopped reasoning not replayed')
    return new Response(new ReadableStream({start(controller){controller.enqueue(encode([[{content:answer},null],[{},'stop']]));controller.enqueue(done);controller.close()}}),{headers})
@@ -119,6 +120,18 @@ app.whenReady().then(async()=>{
  await until(()=>requests.length===3,'Third provider request')
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Send message"]')),'Third response completed')
  console.log('PASS: native live reasoning and answer growth, exact initial fixed breakdown, Stop rollback and persistence, reload, repaired legacy estimate, and no replay of unfinished reasoning')
+ // A terminal AI failure is captured once, independent of Chat/Editor view.
+ await js(()=>{window.failureEvents=[];window.tidecodeAi.onRunEvent(event=>{if(event.type==='error')window.failureEvents.push(event)})})
+ await fill('Fail the next synthetic provider request');await label('Send message')
+ const failure=await until(()=>js(()=>window.failureEvents[0]),'Final synthetic provider error')
+ await until(()=>js(()=>!!document.querySelector('button[aria-label="Send message"]')),'Failed response retained')
+ await label('Settings')
+ await until(()=>js(()=>{const n=[...document.querySelectorAll('button')].find(n=>n.textContent.trim()==='Editor View'&&n.getClientRects().length);if(!n)return false;n.click();return true}),'Editor View settings')
+ await until(()=>js(()=>{const n=[...document.querySelectorAll('button')].find(n=>n.textContent.trim()==='Back to app'&&n.getClientRects().length);if(!n)return false;n.click();return true}),'Back to app')
+ await click('button[aria-label^="Notifications"]')
+ await until(()=>js(message=>{const feed=document.querySelector('[aria-label="Notification center"]');return feed?.textContent.includes(message)&&feed.querySelectorAll('[data-severity="error"]').length===1},failure.message),'AI error available in Editor notifications')
+ console.log('PASS: final synthetic AI error retains one notification across Chat and Editor views')
+
  app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})
 setTimeout(()=>{console.error('Live context native smoke timed out');app.exit(1)},120000).unref()

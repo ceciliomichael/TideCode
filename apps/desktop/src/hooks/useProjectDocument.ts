@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProjectDocument, ProjectDocumentResult } from '../shared/projectWorkspace'
+import { workspaceNotifications } from '../shared/notifications'
 
 type DraftPhase = 'queued' | 'saving' | 'error' | 'conflict'
 
@@ -71,6 +72,8 @@ export function useProjectDocument({ projectId, active, document, onSaved, onClo
           else pool.current.set(key, { ...latest, version: result.value.version, phase: 'queued' })
         } else {
           pool.current.set(key, { ...latest, phase: result.conflict ? 'conflict' : 'error', message: result.message })
+          workspaceNotifications.publish({ source: 'Files', severity: result.conflict ? 'warning' : 'error',
+            message: result.message, context: original.relative, scope: original.projectId })
         }
         publish()
         return result.ok
@@ -106,6 +109,10 @@ export function useProjectDocument({ projectId, active, document, onSaved, onClo
     if (!previous && (!document || document.readOnlyReason || document.text === text || pool.current.size >= maxDrafts)) return
     if (previous?.text === text) return
     const overLimit = text.length > maxEditLength
+    if (overLimit && (!previous || previous.text.length <= maxEditLength)) workspaceNotifications.publish({
+      source: 'Files', severity: 'warning', message: 'This edit exceeds the 2 MiB limit. Shorten it to continue.',
+      context: active, scope: projectId,
+    })
     const recoveryPhase = previous?.phase === 'conflict' || previous?.phase === 'saving' ||
       (previous?.phase === 'error' && previous.text.length <= maxEditLength) ? previous.phase : undefined
     pool.current.set(activeKey, {

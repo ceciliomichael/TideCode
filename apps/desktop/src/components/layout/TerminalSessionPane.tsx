@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import { markdownWebUrl } from '../../shared/markdownLinks'
+import { workspaceNotifications } from '../../shared/notifications'
 import { terminalLimits, type TerminalPhase } from '../../shared/terminalWorkspace'
 import { listenToTerminal } from './terminalUpdateRouter'
 import '@xterm/xterm/css/xterm.css'
@@ -42,6 +43,9 @@ export function TerminalSessionPane({ id, tabId, projectId, visible, focusOnShow
   const showStatus = useEffectEvent((next: Status) => {
     setStatus(next)
     onPhase(next.phase)
+    if (next.phase === 'error') workspaceNotifications.publish({
+      source: 'Terminal', severity: 'error', message: next.message, scope: projectId,
+    })
   })
 
   useEffect(() => {
@@ -93,7 +97,11 @@ export function TerminalSessionPane({ id, tabId, projectId, visible, focusOnShow
       emulator.open(element)
       terminal.current = emulator
 
-      function reportInputIssue(message: string) { if (live) setInputIssue(message) }
+      function reportInputIssue(message: string) {
+        if (!live) return
+        setInputIssue(message)
+        workspaceNotifications.publish({ source: 'Terminal', severity: 'warning', message, scope: projectId })
+      }
 
       async function sendInput() {
         if (!bridge || !session || busy) return
@@ -198,6 +206,9 @@ export function TerminalSessionPane({ id, tabId, projectId, visible, focusOnShow
           session = undefined
           queuedInput = ''
           emulator.options.disableStdin = true
+          if (update.type === 'exit' && update.code !== 0) workspaceNotifications.publish({
+            source: 'Terminal', severity: 'warning', message: 'Terminal exited (' + update.code + ').', scope: projectId,
+          })
           showStatus(update.type === 'exit'
             ? { phase: 'ended', message: 'Terminal exited (' + update.code + ').' }
             : { phase: 'error', message: update.message })

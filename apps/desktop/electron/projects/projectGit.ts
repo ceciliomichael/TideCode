@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import type { GitActionResult, GitBranchChoice, GitBranchList, GitCommitDetails, GitChanges, GitCommit, GitDiffRequest, GitFile, GitSnapshot } from '../../src/shared/projectGit'
+import type { GitActionResult, GitBranchChoice, GitBranchList, GitBranchOperation, GitCommitDetails, GitChanges, GitCommit, GitDiffRequest, GitFile, GitSnapshot } from '../../src/shared/projectGit'
 import { decodeProjectText, inspectProjectTarget, parseProjectReference, readProjectBytes, WorkspaceAccessError } from './projectFilesystem'
 import { captureProjectFile, recycleProjectFile } from './projectTransfer'
 import { findGit, gitRunner } from './projectGitRunner'
@@ -150,8 +150,10 @@ export async function gitBranch(root: string) {
 }
 
 async function listBranches(run: Run): Promise<GitBranchList> {
+  const format = ['refname', 'objectname', 'symref', 'upstream', 'objecttype', '*objectname', '*objecttype',
+    'authorname', 'subject', 'authordate:relative', '*authorname', '*subject', '*authordate:relative'].map(field => '%(' + field + ')').join('%00')
   const [refs, remotes, current, head] = await Promise.all([
-    run(['for-each-ref', '--sort=refname', '--format=%(refname)%00%(objectname)%00%(symref)', 'refs/heads', 'refs/remotes'], { readOnly: true }),
+    run(['for-each-ref', '--sort=refname', '--format=' + format, 'refs/heads', 'refs/remotes', 'refs/tags'], { readOnly: true }),
     run(['remote'], { readOnly: true }),
     run(['symbolic-ref', '--quiet', 'HEAD'], { allowFailure: true, readOnly: true }),
     headOf(run),
@@ -159,37 +161,69 @@ async function listBranches(run: Run): Promise<GitBranchList> {
   const remoteNames = remotes.text.trim().split(/\r?\n/).filter(Boolean).sort((a, b) => b.length - a.length)
   const branches: GitBranchChoice[] = []
   for (const line of refs.text.split(/\r?\n/)) {
-    const [ref, commit, symbolic] = line.split('\0')
-    if (!ref || !objectId.test(commit ?? '') || symbolic) continue
+    const [ref, object, symbolic, upstream, type, peeled, peeledType, author, subject, relativeTime,
+      peeledAuthor, peeledSubject, peeledTime] = line.split('\0')
+    const annotated = type === 'tag' && peeledType === 'commit'
+    const commit = annotated ? peeled : object
+    if (!ref || !objectId.test(commit ?? '') || symbolic || (!annotated && type !== 'commit')) continue
+    const metadata = { commit, author: (annotated ? peeledAuthor : author).slice(0, 200),
+      subject: (annotated ? peeledSubject : subject).slice(0, 300), relativeTime: annotated ? peeledTime : relativeTime }
     if (ref.startsWith('refs/heads/')) {
       const name = ref.slice('refs/heads/'.length)
-      branches.push({ ref, name, localName: name, commit })
+      branches.push({ ref, name, localName: name, ...metadata, ...(upstream ? { upstream } : {}) })
+      continue
+    }
+    if (ref.startsWith('refs/tags/')) {
+      const name = ref.slice('refs/tags/'.length)
+      branches.push({ ref, name, localName: name, tag: true, ...metadata })
       continue
     }
     if (!ref.startsWith('refs/remotes/')) continue
     const name = ref.slice('refs/remotes/'.length)
     const remote = remoteNames.find(candidate => name.startsWith(candidate + '/'))
-    if (remote) branches.push({ ref, name, localName: name.slice(remote.length + 1), commit, remote })
+    if (remote) branches.push({ ref, name, localName: name.slice(remote.length + 1), remote, ...metadata })
   }
-  const locals = new Set(branches.filter(branch => !branch.remote).map(branch => branch.localName))
-  return { current: current.text.trim(), head, branches: branches.filter(branch => !branch.remote || !locals.has(branch.localName)) }
+  return { current: current.text.trim(), head, branches }
 }
 
 export async function gitBranches(root: string): Promise<GitBranchList> {
   return listBranches(await requireRepository(root))
 }
 
-async function switchBranch(run: Run, action: Extract<import('../../src/shared/projectGit').GitAction, { kind: 'switch-branch' }>): Promise<GitActionResult> {
+async function switchBranch(run: Run, action: GitBranchOperation): Promise<GitActionResult> {
   const listed = await listBranches(run)
   if (action.current !== listed.current || action.head !== listed.head) fail('The current branch changed. Reopen the branch picker.')
+  const currentHead = action.ref === 'HEAD' && action.commit === listed.head
   const target = listed.branches.find(branch => branch.ref === action.ref && branch.commit === action.commit)
-  if (!target) return fail('The selected branch changed or is no longer available. Reopen the branch picker.')
-  if (target.ref === listed.current) return { message: 'Already on ' + target.name + '.', branch: target.localName }
   // Git itself checks index/worktree conflicts and other worktrees. Never force,
   // merge, overwrite ignored files, guess a remote, or recursively switch submodules.
   const options = ['switch', '--no-guess', '--no-overwrite-ignore', '--no-recurse-submodules', '--no-merge']
+  if (action.kind === 'create-branch') {
+    if (!target && !currentHead) fail('The selected starting ref changed. Reopen the branch picker.')
+    if (typeof action.name !== 'string' || !action.name || action.name.startsWith('-') || action.name.includes('\0') ||
+        !(await run(['check-ref-format', 'refs/heads/' + action.name], { readOnly: true, allowFailure: true })).ok ||
+        (await run(['check-ref-format', '--branch', action.name], { readOnly: true, allowFailure: true })).text.trimEnd() !== action.name) {
+      fail('Choose a valid Git branch name.')
+    }
+    if (!listed.head && !target) fail('Create the first commit before creating another branch.')
+    await run([...options, '--no-track', '-c', action.name, '--', action.commit], { timeout: 60_000 })
+    return { message: 'Created and switched to ' + action.name + '.', branch: action.name }
+  }
+  if (action.kind === 'detach-head') {
+    if ((!target && !currentHead) || !objectId.test(action.commit)) fail('The selected ref changed. Reopen the branch picker.')
+    await run([...options, '--detach', '--', action.commit], { timeout: 60_000 })
+    return { message: 'Checked out ' + action.commit.slice(0, 8) + ' in detached HEAD.', branch: 'Detached HEAD' }
+  }
+  if (!target || target.tag) return fail('The selected branch changed or is no longer available. Reopen the branch picker.')
+  if (target.ref === listed.current) return { message: 'Already on ' + target.name + '.', branch: target.localName }
   if (target.remote) {
-    await run([...options, '--track', '-c', target.localName, '--', target.ref], { timeout: 60_000 })
+    const local = listed.branches.find(branch => branch.ref === 'refs/heads/' + target.localName)
+    if (local) {
+      if (local.upstream !== target.ref) fail('A local branch named ' + target.localName + ' already exists but does not track ' + target.name + '. Choose it directly or create a branch from this remote ref.')
+      if (local.ref !== listed.current) await run([...options, '--', local.localName], { timeout: 60_000 })
+    } else {
+      await run([...options, '--track', '-c', target.localName, '--', target.ref], { timeout: 60_000 })
+    }
   } else {
     await run([...options, '--', target.localName], { timeout: 60_000 })
   }
@@ -455,7 +489,7 @@ export async function performGitAction(root: string, request: unknown, trash: (t
   const run = await requireRepository(root)
   const action = request as import('../../src/shared/projectGit').GitAction
   if (action.kind === 'sync') return syncBranch(run, action, syncSignal)
-  if (action.kind === 'switch-branch') return switchBranch(run, action)
+  if (action.kind === 'switch-branch' || action.kind === 'create-branch' || action.kind === 'detach-head') return switchBranch(run, action)
   if (action.kind === 'fetch') {
     await run(['fetch', '--all', '--no-recurse-submodules'], { timeout: 60_000, opaqueError: 'Fetch failed. Check remote access and authentication.' })
     return { message: 'Fetched configured remotes.' }
