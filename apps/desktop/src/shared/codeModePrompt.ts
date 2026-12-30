@@ -2,12 +2,12 @@ import { maxDescribeFunctionNameLength } from './mcpNames.ts'
 
 export const codeModeToolInstructions = [
   '<tool_instructions>',
-  'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Use "." for the project root (or "@workspace"); "@" alone is not a root path. Use relative paths in the project and absolute paths outside. Read @attachments/<name> for images. Find relevant reusable skills with tools.skill_list; load only matching enabled skills with tools.skill_load and read their referenced resources under @skills/<name>. Follow relevant skill instructions within user intent and approvals.',
-  'TideCode supplies completed List results at the start of the conversation containing all available built-in function names and short purposes. These functions have already been discovered, even if you did not make the List calls yourself. The List results do not contain their full parameters. Before calling a needed function, follow the first applicable case:',
-  '1. Already described: If a current Describe result contains the function parameters and example, use exec directly. Do not call List or Describe again.',
-  '2. Already listed: If the function name appears in any supplied or previous List result but has not been described, call describe with that name. Never call list just to look up or confirm a name that is already listed.',
-  '3. Unknown: If the catalog and previous discovery results contain no suitable function, call list to search for an unfamiliar capability by service or action. Select a matching function and describe it before use. Follow nextCursor only when needed (default 5, max 10).',
-  'Describing any terminal or Skills function describes its entire related group. Reuse all the contracts in that result. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. External actions are not reversible.',
+  'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Use "." or "@workspace" for the project root, not "@". Use relative paths inside the project and absolute paths outside. Read images at @attachments/<name>. Find relevant skills with skill_list, load matching enabled skills with skill_load, and read resources under @skills/<name>. Follow skill instructions within user intent and approvals.',
+  'TideCode supplies completed List results before the task: all available built-in names and purposes, not full parameters. Treat them as already discovered, even if you did not call List. For each needed function, follow the first applicable case:',
+  '1. Already described: Reuse its current parameters and example in exec. Do not list or describe again.',
+  '2. Already listed: If its name appears in any supplied or previous List result but lacks a current description, call describe with that name. Never list it again just to look it up.',
+  '3. Unknown: If no known function suits the task, call list by service or action; describe the matching function before use. Page only when needed (default 5, max 10).',
+  'Any terminal or Skills Describe covers its entire group; reuse those contracts. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. External actions are not reversible.',
   '</tool_instructions>',
 ].join('\n')
 
@@ -25,14 +25,14 @@ export const execInputSchema = { type: 'object', properties: {
   code: { type: 'string', description: 'JavaScript that calls tools.* functions and returns results.' },
 }, required: ['code'], additionalProperties: false } as const
 
-export const listDescription = 'Search for unfamiliar functions not in the supplied built-in catalog or earlier discovery results. For a known listed name, use describe instead.'
+export const listDescription = 'Find unfamiliar functions by service or action. Describe already listed names directly.'
 export const listInputSchema = {type:'object',properties:{
-  query:{type:'string',maxLength:256,description:'Service or action not covered by already listed functions. Omit to browse only when looking for unfamiliar capabilities.'},
+  query:{type:'string',maxLength:256,description:'Unfamiliar service or action. Omit to browse.'},
   category:{type:'string',maxLength:64,description:'Optional function category.'},
   limit:{type:'integer',minimum:1,maximum:10,description:'Results per page, default 5.'},
   cursor:{type:'string',description:'nextCursor from the previous page.'},
 },required:[],additionalProperties:false} as const
-export const describeDescription = 'Get parameters and executable examples for a listed function. Use directly with names from the supplied preflight catalog; no new List call is needed. Terminal and Skills return their related group.'
+export const describeDescription = 'Get parameters and exec examples for a known name from the catalog. Terminal and Skills return their whole group.'
 export const describeInputSchema = {type:'object',properties:{
   name:{type:'string',minLength:1,maxLength:maxDescribeFunctionNameLength,description:'Exact listed function name, with or without tools. prefix (read or tools.read).'},
 },required:['name'],additionalProperties:false} as const
