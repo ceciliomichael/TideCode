@@ -1,7 +1,7 @@
 import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
-import { describePreflight, preflightMessages, previewDescribePreflight } from './codeMode/preflight'
+import { describePreflight, initialPreflightMessages, previewDescribePreflight } from './codeMode/preflight'
 import { estimateDisplayTokens } from '../../src/shared/chatContext'
 import { contextPrefixEstimate } from '../../src/shared/contextSystem'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
@@ -202,7 +202,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const saved=await history.initialProviderPreflight(threadId,projectId,beforeTurnId as string|undefined)
       const terminalEnabled=process.platform==='win32'
       const root=saved===undefined?await workspaceRoot(projectId):null
-      const preflight=saved??preflightMessages([...previewDescribePreflight(terminalEnabled),...await instructionCache.read(threadId,root,signal)])
+      const preflight=saved??initialPreflightMessages(previewDescribePreflight(terminalEnabled),await instructionCache.read(threadId,root,signal))
       signal.throwIfAborted()
       const {materializeReadImages,replayHistorySize}=await import('./codeMode/visionTransport')
       const formatted=await materializeReadImages(preflight,false,undefined,signal)

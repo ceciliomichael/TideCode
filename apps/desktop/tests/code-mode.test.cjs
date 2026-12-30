@@ -113,20 +113,22 @@ test('custom provider structured exec round trip preserves matched result and st
 test('real hidden preflight arrives as matched tool-call/results before a model that calls no tools',async t=>{
   const root=await fixture(t)
   await writeFile(path.join(root,'AGENTS.md'),'PRELOADED PROJECT RULE')
-  const [{WorkspaceInstructionCache},{describePreflight,preflightMessages},{runCodeMode},{streamCustomChat},{createWorkspaceRegistry}]=await Promise.all([
+  const [{WorkspaceInstructionCache},{describePreflight,initialPreflightMessages},{runCodeMode},{streamCustomChat},{createWorkspaceRegistry}]=await Promise.all([
     import('../electron/ai/codeMode/workspaceInstructions.ts'),import('../electron/ai/codeMode/preflight.ts'),loop,custom,registry
   ])
   const hidden=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>{throw Error('approval')},apply:async()=>{throw Error('write')},recycle:async()=>{throw Error('delete')}})
   const reads=await new WorkspaceInstructionCache().read('thread',root,abort())
-  const codeModePreflight=preflightMessages([...await describePreflight(hidden.dispatch,false,abort()),...reads])
+  const codeModePreflight=initialPreflightMessages(await describePreflight(hidden.dispatch,false,abort()),reads)
   let requests=0,calls=0,saved=[]
   await runCodeMode({...req,codeModePreflight},16384,true,abort(),()=>{},async()=>{calls++;return null},
     (r,s,e,step)=>streamCustomChat(profile,model,r,s,e,async(_url,init)=>{
       requests++
       const payload=JSON.parse(init.body)
       assert.match(payload.messages[1].content,/<instructions>/)
-      assert.doesNotMatch(payload.messages[1].content,/PRELOADED PROJECT RULE|<workspace_functions>/)
-      const generated=payload.messages[2].tool_calls
+      assert.doesNotMatch(payload.messages[1].content,/PRELOADED PROJECT RULE|<workspace_functions>|AGENTS[.]md/)
+      assert.equal(payload.messages[2].role,'user')
+      assert.match(payload.messages[2].content,/Root AGENTS[.]md instructions are available. Strictly follow/)
+      const generated=payload.messages[3].tool_calls
       assert.equal(generated.length,6)
       assert.deepEqual(generated.map(c=>c.function.name),[...Array(5).fill('describe'),'exec'])
       const results=payload.messages.filter(m=>m.role==='tool')

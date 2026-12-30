@@ -44,7 +44,7 @@ test('single user primer is separate from genuine turns, stable across branch an
     assert.equal(codeModeExample.length,1)
     assert.equal(codeModeExample[0].role,'user')
     assert.doesNotMatch(JSON.stringify(codeModeExample),/PRIVATE RULE|<workspace_functions>/)
-    assert.match(codeModeExample[0].content,/AGENTS.md instructions/)
+    assert.doesNotMatch(codeModeExample[0].content,/AGENTS[.]md/i)
     const context=await store.begin(request('run-1','thread-1'))
     assert.deepEqual(context,[{role:'user',content:'Hello'}])
     assert.deepEqual(await store.threadExample('thread-1'),codeModeExample)

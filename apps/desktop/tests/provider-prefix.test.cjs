@@ -112,7 +112,8 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   await writeFile(agents,'SECOND RULE\n')
   const update=await run('four','After instruction edit')
   assert.match(JSON.stringify(update.update),/SECOND RULE/)
-  assert.match(JSON.stringify(update.update),/earlier versions are superseded/)
+  assert.match(JSON.stringify(update.update),/earlier versions are superseded/i)
+  assert.match(JSON.stringify(update.update),/Strictly follow.*workspace-specific instructions/)
   await unlink(agents)
   const remove=await run('five','After instruction removal')
   assert.match(JSON.stringify(remove.update),/no longer available/)
@@ -121,7 +122,7 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   for(let i=1;i<captures.length;i++)assertPrefix(captures[i-1],captures[i],provider+' step '+i)
   const initial=JSON.stringify(messages(captures[0]))
   const last=JSON.stringify(messages(captures.at(-1)))
-  assert.match(initial,/FIRST RULE/);assert.match(last,/FIRST RULE/);assert.match(last,/SECOND RULE/);assert.match(last,/THIRD RULE/)
+  assert.match(initial,/Root AGENTS[.]md instructions are available[.] Strictly follow/);assert.match(initial,/FIRST RULE/);assert.match(last,/FIRST RULE/);assert.match(last,/SECOND RULE/);assert.match(last,/THIRD RULE/)
   // Branching an earlier answer keeps only its historical instruction state,
   // then appends current AGENTS rather than copying future tool results.
   const branch=await store.branch('thread','three')
@@ -136,4 +137,19 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   const replay=JSON.stringify(messages(captures.at(-1)))
   assert.doesNotMatch(replay,/After adding instructions again/)
   assert.equal((replay.match(/THIRD RULE/g)||[]).length,1)
+  // A genuinely empty initial file must not put AGENTS in any primer/preflight.
+  await writeFile(agents,'')
+  const empty=await run('empty-start','New empty workspace chat',{threadId:'empty-thread'})
+  const emptyBody=captures.at(-1)
+  assert.doesNotMatch(JSON.stringify(emptyBody),/AGENTS[.]md/i)
+  assert.doesNotMatch(JSON.stringify(empty.initial),/AGENTS[.]md/i)
+  await writeFile(agents,'NEW WORKSPACE RULE')
+  const detected=await run('empty-populated','Later request',{threadId:'empty-thread'})
+  assert.match(JSON.stringify(detected.update),/Strictly follow.*workspace-specific instructions/)
+  assert.match(JSON.stringify(detected.update),/NEW WORKSPACE RULE/)
+  assertPrefix(emptyBody,captures.at(-1),'first actual instruction appended at later turn')
+  const unchanged=await run('empty-unchanged','Unchanged instructions',{threadId:'empty-thread'})
+  assert.deepEqual(unchanged.update,[])
+  assertPrefix(captures.at(-2),captures.at(-1),'unchanged instructions do not generate another notice')
+
 })

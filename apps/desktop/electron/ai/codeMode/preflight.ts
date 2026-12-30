@@ -40,6 +40,20 @@ export function preflightMessages(calls:readonly PreflightCall[], generation=0):
   return [{role:'assistant',content:assistant},{role:'tool',content:tool}]
 }
 
+const strictWorkspaceGuidance = 'Strictly follow the current complete Read results below as workspace-specific instructions, even for small tasks. Verify your work against them.'
+function workspaceNotice(notice:string):ModelMessage {
+  return {role:'user',content:'<workspace_context_update>\n'+notice+'\n</workspace_context_update>'}
+}
+
+/** Only nonempty instruction files add a separate app-authored user message.
+ * Use this exact prefix for both the first request and pre-send estimation. */
+export function initialPreflightMessages(descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]):ModelMessage[] {
+  return [
+    ...(instructions.length?[workspaceNotice('Root AGENTS.md instructions are available. '+strictWorkspaceGuidance)]:[]),
+    ...preflightMessages([...descriptions,...instructions]),
+  ]
+}
+
 /** A durable record belongs to the turn where this hidden context actually
  * entered the request. The initial batch is replayed before the history;
  * subsequent changes are replayed at their original turn boundary. */
@@ -61,16 +75,16 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
     const {revision:_,...content}=result
     return {...call,result:content}
   }))
-  if(!previous)return {initial:true,descriptionsHash,instructionsHash,messages:preflightMessages([...descriptions,...instructions])}
+  if(!previous)return {initial:true,descriptionsHash,instructionsHash,messages:initialPreflightMessages(descriptions,instructions)}
   const contractsChanged=descriptionsHash!==previous.descriptionsHash
   const instructionsChanged=instructionsHash!==previous.instructionsHash
   if(!contractsChanged&&!instructionsChanged)return undefined
   const notice=[
     ...(contractsChanged?['The available TideCode function contracts have changed. Use the current described contracts below; earlier function descriptions and tool-use instructions are superseded.']:[]),
-    ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. Follow the current complete Read results below; earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
+    ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. '+strictWorkspaceGuidance+' Earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
   ].join(' ')
   const calls=[...(contractsChanged?descriptions:[]),...(instructionsChanged?instructions:[])]
-  return {initial:false,descriptionsHash,instructionsHash,messages:[{role:'user',content:'<workspace_context_update>\n'+notice+'\n</workspace_context_update>'},...preflightMessages(calls,generation)]}
+  return {initial:false,descriptionsHash,instructionsHash,messages:[workspaceNotice(notice),...preflightMessages(calls,generation)]}
 }
 
 export function parsePreflightCheckpoint(raw:string):PreflightCheckpoint {
