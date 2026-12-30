@@ -64,9 +64,12 @@ app.whenReady().then(async()=>{
  // as files change, including an explicit local commit preserving the remote.
  commit(project,'more.txt','ahead');await refresh();await awaitSync();fs.writeFileSync(path.join(project,'base.txt'),'dirty');await refresh()
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Commit actions"]')&&!document.querySelector('button[aria-label="Sync Changes"]')),'Dirty tree keeps commit action')
+ const commitBounds=await js(()=>{const group=document.querySelector('[data-generating="false"]');const advanced=group.parentElement.querySelector(':scope > button');return {width:group.getBoundingClientRect().width,right:group.getBoundingClientRect().right,advancedLeft:advanced.getBoundingClientRect().left}})
+ const stopBounds=()=>js(()=>{const stop=[...document.querySelectorAll('button[aria-label="Stop synchronization"],button[aria-label="Stopping synchronization"]')].find(el=>el.getClientRects().length);const advanced=[...document.querySelectorAll('section[aria-label="Source Control"] button')].find(el=>el.getClientRects().length&&el.textContent.trim()==='Advanced');return stop&&advanced?{width:stop.getBoundingClientRect().width,right:stop.getBoundingClientRect().right,advancedLeft:advanced.getBoundingClientRect().left}:null})
+ const assertStopWidth=async()=>{const bounds=await until(stopBounds,'visible Stop geometry');for(const key of Object.keys(commitBounds))assert.ok(Math.abs(bounds[key]-commitBounds[key])<1,'Stop matches Commit geometry: '+JSON.stringify({bounds,commitBounds}))}
  git(project,'restore','base.txt');await refresh();await awaitSync()
  const before=remoteTip();holdFetch=true;await label('Sync Changes')
- await until(()=>!!releaseFetch,'real fetch held');assert.deepEqual(await advanced(),{disabled:true,height:'28px'},'Advanced stays visible while syncing');await label('Stop synchronization');await until(()=>js(()=>!!document.querySelector('button[aria-label="Stopping synchronization"]')),'Stop visible')
+ await until(()=>!!releaseFetch,'real fetch held');assert.deepEqual(await advanced(),{disabled:true,height:'28px'},'Advanced stays visible while syncing');await assertStopWidth();await label('Stop synchronization');await until(()=>js(()=>!!document.querySelector('button[aria-label="Stopping synchronization"]')),'Stop visible');await assertStopWidth()
  holdFetch=false;releaseFetch();await expectDialog('Sync stopped');assert.equal(remoteTip(),before,'Stop prevents push');await click('dialog[open] button','Done')
  // Now diverge. Both directions appear; backend must refuse rather than merge.
  commit(other,'remote-side.txt','remote-new');git(other,'push','-q');git(project,'fetch','-q');await refresh();await awaitSync()

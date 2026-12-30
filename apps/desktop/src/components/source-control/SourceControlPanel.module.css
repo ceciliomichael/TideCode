@@ -63,7 +63,7 @@
   font-size: 13px;
   line-height: 18px;
 }
-.commitActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
+.commitActions { --commit-main-width: 64px; --commit-menu-width: 28px; --commit-action-width: calc(var(--commit-main-width) + var(--commit-menu-width)); display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
 .commitActions button { font-size: 12px; }
 /* Retain the primary surface; muted content distinguishes disabled actions. */
 .commitActions button:disabled {
@@ -74,13 +74,13 @@
 .commitActions > button,
 .commitActions .split > button,
 .commitActions .split button[aria-haspopup="menu"] { box-shadow: none; height: 28px; min-height: 28px; padding-block: 3px; padding-inline: 8px; }
-.split { --commit-main-width: 64px; --commit-menu-width: 28px; display: flex; align-items: stretch; }
+.split { display: flex; align-items: stretch; }
 .split > button:first-child { width: var(--commit-main-width); min-width: var(--commit-main-width); border-start-end-radius: 0; border-end-end-radius: 0; }
 /* Generation is cancellable; replace the useless split menu with one Stop
    surface while preserving the combined width and the Advanced alignment. */
 .split[data-generating="true"] > button:first-child {
-  width: calc(var(--commit-main-width) + var(--commit-menu-width));
-  min-width: calc(var(--commit-main-width) + var(--commit-menu-width));
+  width: var(--commit-action-width);
+  min-width: var(--commit-action-width);
   border-radius: var(--ss-control-radius);
 }
 .commitActions .split[data-generating="true"] > button:disabled {
@@ -98,6 +98,7 @@
   padding-inline: 0;
 }
 .commitActions button.syncButton { min-width: 116px; height: 28px; min-height: 28px; padding: 3px 8px; box-shadow: none; }
+.commitActions .syncButton[data-syncing="true"] { width: var(--commit-action-width); min-width: var(--commit-action-width); flex: none; }
 .commitActions .syncButton[data-syncing="true"]:disabled { opacity: 1; background: var(--ss-red-bg); color: var(--ss-red); }
 .syncCount { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
 .commitMenu :global([role="menu"][data-ss-floating]) { min-width: 144px; --ss-menu-radius: 9px; }
