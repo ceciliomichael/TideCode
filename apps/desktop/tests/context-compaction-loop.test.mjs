@@ -11,7 +11,7 @@ const batch=(id,text)=>[
   assistant([{type:'tool-call',toolName:'exec',toolCallId:id,input:{code:'return await tools.read({path:"a"})'}}]),
   {role:'tool',content:[{type:'tool-result',toolName:'exec',toolCallId:id,output:{type:'text',value:JSON.stringify({text})}}]},
 ]
-const exact=(history,window=65536)=>({beforeDisplay:Math.ceil(JSON.stringify(history).length/4)+750,beforeAdmission:Buffer.byteLength(JSON.stringify(history))+3000,systemDisplay:750,systemAdmission:3000,maxInput:window-384,contextWindow:window,custom:true})
+const exact=(history,window=65536)=>({usedTokens:Math.ceil(JSON.stringify(history).length/4)+750,systemTokens:750,maxInput:window-512})
 const settings={...defaults,retainTokens:1024,thresholdMode:'tokens',thresholdTokens:1024}
 
 test('rolling history keeps prior complete messages and newest indivisible active tool batch',()=>{
@@ -24,7 +24,7 @@ test('rolling history keeps prior complete messages and newest indivisible activ
   const huge=[...old,...recent,...batch('long-tool','x'.repeat(8500))]
   const p2=planCompaction(huge,'current prompt',settings,exact(huge))
   assert.deepEqual(p2.retained,[recent[2],...huge.slice(-2)])
-  assert.equal(planCompaction(huge,'current prompt',settings,exact(huge,9000)),undefined)
+  assert.equal(planCompaction(huge,'current prompt',settings,exact(huge,3000)),undefined)
 })
 test('previous summary folded exactly once, current workspace and advisory retained',()=>{
  const prev=summaryMessage('Earlier handoff')
@@ -97,7 +97,7 @@ test('soft threshold never compacts only current user; hard context still fails'
  let f=fixture({history:[user('Current prompt')],summarize:async()=>{throw Error('No eligible history')}})
  await f.run
  assert.equal(f.sends.length,1);assert.equal(f.checkpoints.length,0)
- f=fixture({history:[user('Current prompt'),...batch('huge','x'.repeat(100000))],summarize:async()=>{throw Error('No eligible history')}})
+ f=fixture({history:[user('Current prompt'),...batch('huge','x'.repeat(300000))],summarize:async()=>{throw Error('No eligible history')}})
  await assert.rejects(f.run,/eligible older history/)
  assert.equal(f.sends.length,0);assert.equal(f.checkpoints.length,0)
 })
@@ -199,4 +199,17 @@ test('Stop after a saved tool batch retains completed reasoning and results, not
  const final=events.at(-1)
  assert.equal(final.provisional,undefined)
  assert.equal(final.estimate.usedTokens,Math.ceil(JSON.stringify(requests.at(-1)).length/4))
+})
+
+test('a model output cap below the minimum cannot create a compaction checkpoint or invoke a summarizer',async()=>{
+  const current=user('Current prompt'),history=[user('Old'),assistant('old text '.repeat(3000)),current]
+  let checkpoints=0,summaries=0
+  await assert.rejects(runCodeMode({id:'small-output',messages:[current],codeModeHistory:history},32000,true,
+    new AbortController().signal,()=>{},()=>assert.fail('No tool should execute'),async(_r,_s,_e,step)=>{
+      await step.admit(JSON.stringify({messages:step.messages}))
+      assert.fail('Inadmissible request sent')
+    },undefined,undefined,undefined,{maxOutputTokens:128,compaction:{settings,model:'summary',
+      summarize:async()=>{summaries++;return 'handoff'},save:async()=>{checkpoints++}}}),/output tokens/)
+  assert.equal(checkpoints,0)
+  assert.equal(summaries,0)
 })

@@ -1,6 +1,6 @@
 import { gitTaskContextLimit, type AiRunEvent, type AiRunRequest, type GitMessageRequest } from '../../../src/shared/ai.ts'
 
-import { estimateTokens } from '../tokenEstimate.ts'
+import { charactersPerToken, estimateTokens } from '../../../src/shared/tokenEstimate.ts'
 import type { StagedCommitEvidence } from '../../projects/stagedCommitEvidence'
 
 const instructions = [
@@ -25,7 +25,7 @@ export function validateCommitMessage(text: string) {
   return subject + '\n\n' + points.join('\n')
 }
 
-// UTF-8 bytes provide a conservative budget for unknown/custom tokenizers.
+// Byte-bounded excerpt sampling preserves complete UTF-8 code points.
 function clipBytes(text:string,limit:number) {
   const bytes=Buffer.from(text,'utf8')
   if(bytes.length<=limit)return text
@@ -70,7 +70,7 @@ function summarizeEvidence(evidence:StagedCommitEvidence,contentBudget:number) {
 }
 
 export async function generateCommitMessage(
-  input: GitMessageRequest, evidence: StagedCommitEvidence, contextWindow: number, custom: boolean, signal: AbortSignal,
+  input: GitMessageRequest, evidence: StagedCommitEvidence, contextWindow: number, signal: AbortSignal,
   stream: (request: AiRunRequest, signal: AbortSignal, emit: (event: AiRunEvent) => void) => Promise<unknown>,
   taskOutputTokens=1024,
 ) {
@@ -80,10 +80,10 @@ export async function generateCommitMessage(
   const budget=Math.min(contextWindow,gitTaskContextLimit)
   const reserve=taskOutputTokens+128
   let content=evidence.fullDiff!==undefined?'Staged Git diff:\n'+evidence.fullDiff:undefined
-  if(content===undefined||await estimateTokens(instructions+'\n'+content,custom)+reserve>budget){
-    const contentBudget=budget-reserve-Buffer.byteLength(instructions)-1
+  if(content===undefined||estimateTokens(instructions+'\n'+content)+reserve>budget){
+    const contentBudget=(budget-reserve)*charactersPerToken-instructions.length-1
     content=summarizeEvidence(evidence,contentBudget)
-    if(await estimateTokens(instructions+'\n'+content,custom)+reserve>budget)
+    if(estimateTokens(instructions+'\n'+content)+reserve>budget)
       throw new Error('The selected model context is too small for the Git task instructions and response.')
   }
   signal.throwIfAborted()

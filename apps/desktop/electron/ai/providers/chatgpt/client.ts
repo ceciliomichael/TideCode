@@ -1,3 +1,4 @@
+import { providerContextError } from '../contextError.ts'
 import { createOpenAI } from '@ai-sdk/openai'
 import { smoothStream, streamText } from 'ai'
 import { createProviderStreamIdle } from '../streamIdle.ts'
@@ -90,8 +91,12 @@ export async function streamChat(token: string, request: AiRunRequest, signal: A
         }
         if (fast && raw?.type === 'response.failed' && (raw.response?.error?.param === 'service_tier' || raw.response?.error?.code === 'subscription_sharing_unsupported_capability'))
           throw new Error('ChatGPT rejected Fast service tier for this account or model. Choose Standard.')
+        if (raw?.type === 'response.failed') {
+          const contextError=providerContextError(raw.response?.error)
+          if(contextError)throw contextError
+        }
         if (raw?.type === 'response.failed' || raw?.type === 'response.incomplete') throw new Error('ChatGPT response did not complete.')
-      } else if (part.type === 'error') throw budgetError ?? tierError ?? new Error(step?.imageCount ? 'ChatGPT could not process the image tool result. Check that the selected model supports image input.' : 'ChatGPT request failed. Check your connection and plan usage.')
+      } else if (part.type === 'error') throw budgetError ?? tierError ?? providerContextError(part.error) ?? new Error(step?.imageCount ? 'ChatGPT could not process the image tool result. Check that the selected model supports image input.' : 'ChatGPT request failed. Check your connection and plan usage.')
     }
     idle.signal.throwIfAborted()
     if (!completed) throw new Error('ChatGPT stream ended before completion.')

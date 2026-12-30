@@ -153,3 +153,61 @@ for(const provider of ['deepseek','compatible','chatgpt'])test(provider+' preser
   assertPrefix(captures.at(-2),captures.at(-1),'unchanged instructions do not generate another notice')
 
 })
+
+
+// Use the real adapters: their HTTP framing and model metadata differ, so
+// calibrate each fixture from the body that would actually go to transport.
+for (const provider of ['compatible','deepseek','chatgpt']) test(provider+' compacts at the visible 16k threshold on a 32k window, not on UTF-8 bytes',async()=>{
+  const [{runCodeMode},{streamCustomChat},{streamChat},{parseDeepSeekModels}]=await Promise.all([
+    import('../electron/ai/codeMode/loop.ts'),import('../electron/ai/providers/custom/client.ts'),
+    import('../electron/ai/providers/chatgpt/client.ts'),import('../electron/ai/providers/deepseek/configuration.ts')])
+  const deepseek=provider==='deepseek', isCompatible=provider!=='chatgpt'
+  const model=deepseek ? {...parseDeepSeekModels([{id:'deepseek-flash'}])[0],enabled:true} :
+    {id:isCompatible?'saluki-fixture':'gpt-6.1-sol',enabled:true,contextWindowTokens:32000,reasoning:{type:'none'}}
+  const profile={id:'profile',baseURL:deepseek?'https://api.deepseek.com/v1':'http://localhost:1234/v1',apiKey:'fixture',...(deepseek?{preset:'deepseek'}:{})}
+  const user={role:'user',content:'Continue the task.'}
+  const read=[{role:'assistant',content:[{type:'tool-call',toolCallId:'fixture-read',toolName:'exec',input:{code:'return await tools.read({path:"notes.txt"})'}}]},
+    {role:'tool',content:[{type:'tool-result',toolCallId:'fixture-read',toolName:'exec',output:{type:'text',value:JSON.stringify({text:'日本語🌊'.repeat(500)})}}]}]
+  const run=async(history,enabled=true,transportError=false)=>{
+    const events=[],sent=[],saves=[]
+    let summaries=0
+    const request={id:'threshold',profileId:'profile',model:model.id,messages:[user],codeModeHistory:history}
+    const transport=async(_url,init)=>{
+      sent.push(JSON.parse(init.body))
+      if(transportError)return new Response(JSON.stringify({error:{code:'context_length_exceeded',message:'fixture secret',type:'invalid_request_error',param:null}}),{status:400,headers:{'content-type':'application/json'}})
+      return isCompatible?compatible(1,model.id,false):responses(1,model.id,false)
+    }
+    const execute=()=>runCodeMode(request,32000,isCompatible,new AbortController().signal,e=>events.push(e),()=>assert.fail('No mutations'),
+      (r,signal,emit,step)=>isCompatible?streamCustomChat(profile,model,r,signal,emit,transport,step):streamChat('fixture',r,signal,emit,transport,step),undefined,undefined,undefined,
+      {compaction:{settings:{enabled,thresholdMode:'tokens',thresholdTokens:16000,thresholdPercent:80,retainTokens:5000,model:null},model:'summary',
+        summarize:async()=>{summaries++;return 'Verified handoff.'},save:async(...args)=>saves.push(args)}})
+    if(transportError){await assert.rejects(execute(),e=>/provider.+context/i.test(e.message)&&!e.message.includes('fixture secret'));assert.equal(sent.length,1)}
+    else await execute()
+    return {sent,saves,summaries,events}
+  }
+  const history=padding=>[{role:'user',content:'Earlier request.'},{role:'assistant',content:'Earlier response '+padding},...read,user]
+  const baseline=await run(history(''),false)
+  const bodyLength=JSON.stringify(baseline.sent[0]).length
+  let after
+  for(const target of [7843,8318,15999,16000]){
+    const f=await run(history('x'.repeat(target*4-bodyLength)))
+    const first=f.events.find(e=>e.type==='context').estimate
+    assert.equal(first.usedTokens,target,'Visible estimate at the exact admission boundary')
+    assert.equal(first.systemTokens+first.preflightTokens+first.conversationTokens,target)
+    assert.equal(f.summaries,target===16000?1:0)
+    assert.equal(f.sent.length,1,'Superseded requests never reach transport')
+    assert.equal(f.saves.length,f.summaries)
+    if(f.summaries){
+      const [projected,,marker,estimate]=f.saves[0]
+      assert.equal(marker.beforeTokens,16000)
+      assert.equal(marker.afterTokens,estimate.usedTokens)
+      assert.ok(marker.afterTokens<marker.beforeTokens)
+      assert.deepEqual(projected.slice(-3),[...read,user],'Complete recent batch and exact current request')
+      after=projected
+    }
+  }
+  const continuation=await run([...after,{role:'assistant',content:'More evidence '.repeat(500)},user])
+  assert.ok(continuation.events.find(e=>e.type==='context').estimate.usedTokens<16000)
+  assert.equal(continuation.summaries,0,'Does not immediately compact again')
+  await run([user],false,true)
+})

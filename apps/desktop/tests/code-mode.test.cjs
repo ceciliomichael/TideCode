@@ -149,7 +149,7 @@ test('plain text resembling a tool invocation executes nothing; too large reques
   const transport=async()=>{requests++;return customSSE([[{content:'return await tools.read({path:"example"})'}],[{},'stop']])}
   await runCodeMode(req,4096,true,abort(),()=>{},async()=>{calls++;return null},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step))
   assert.equal(calls,0);assert.equal(requests,1)
-  await assert.rejects(runCodeMode({...req,messages:[{role:'user',content:'x'.repeat(5000)}]},4096,true,abort(),()=>{},async()=>{calls++;return null},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step)),/context limit/)
+  await assert.rejects(runCodeMode({...req,messages:[{role:'user',content:'x'.repeat(20000)}]},4096,true,abort(),()=>{},async()=>{calls++;return null},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step)),/context limit/)
   assert.equal(requests,1);assert.equal(calls,0)
 })
 test('ChatGPT Responses request declares exec with upfront contracts and matched output; no private routes', async t => {
@@ -205,7 +205,7 @@ test('context admission blocks the second outbound request and retains the compl
   const [{runCodeMode},{streamCustomChat}] = await Promise.all([loop,custom])
   let requests=0,calls=0,persisted
   const transport=async()=>{requests++;return customSSE([[{tool_calls:[{index:0,id:'call_budget',type:'function',function:{name:'exec',arguments:JSON.stringify({code:'return await tools.read({path:"large.txt"})'})}}]}],[{},'tool_calls']])}
-  await assert.rejects(runCodeMode(req,4096,true,abort(),()=>{},async()=>{calls++;return {text:'x'.repeat(3500)}},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step),async messages=>{persisted=messages.slice()}),/context limit/)
+  await assert.rejects(runCodeMode(req,4096,true,abort(),()=>{},async()=>{calls++;return {text:'x'.repeat(15500)}},(r,s,e,step)=>streamCustomChat(profile,model,r,s,e,transport,step),async messages=>{persisted=messages.slice()}),/context limit/)
   assert.equal(requests,1);assert.equal(calls,1)
   assert.ok(persisted.some(message=>message.role==='tool' && message.content[0].toolCallId==='call_budget'))
 })
@@ -777,11 +777,11 @@ test('custom output allowance uses remaining model context rather than a 4096-to
   })
   const contextWindow=64000
   const transport=async(_url,init)=>{
-    const body=JSON.parse(init.body),bytes=Buffer.byteLength(init.body)
-    requests.push({body,bytes})
+    const body=JSON.parse(init.body),tokens=Math.ceil(init.body.length/4)
+    requests.push({body,tokens})
     assert.ok(body.max_tokens>4096,'No artificial 4K ceiling')
-    assert.ok(bytes+body.max_tokens+128<=contextWindow)
-    assert.ok(contextWindow-(bytes+body.max_tokens+128)<=6,'All remaining context is available, apart from conservative field digits')
+    assert.ok(tokens+body.max_tokens+256<=contextWindow)
+    assert.ok(contextWindow-(tokens+body.max_tokens+256)<=6,'All remaining context is available, apart from conservative field digits')
     if(requests.length===1)return customSSE([[{tool_calls:[{index:0,id:'landing',type:'function',function:{name:'exec',arguments:JSON.stringify(input)}}]}],[{},'tool_calls']])
     assert.match(body.messages.find(message=>message.role==='tool').content,/- status: "applied"/)
     return customSSE([[{content:'Created.'}],[{},'stop']])

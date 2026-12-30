@@ -1,3 +1,4 @@
+import { estimateTokens } from './tokenEstimate.ts'
 import type { AiTextMessage } from './ai'
 import type { ChatMessage } from '../components/chat/ChatMessages'
 
@@ -23,13 +24,8 @@ export interface ContextEstimate {
   lastInputTokens?: number
 }
 
-/** Lightweight presentation estimate, never used for request admission. */
-export function estimateDisplayTokens(text: string) {
-  return Math.ceil(text.length / 4)
-}
-
 export function quickConversationEstimate(messages: readonly AiTextMessage[]) {
   let tokens = messages.length ? 3 : 0
-  for (const {content} of messages) tokens += 4 + estimateDisplayTokens(content)
+  for (const {content} of messages) tokens += 4 + estimateTokens(content)
   return tokens
 }

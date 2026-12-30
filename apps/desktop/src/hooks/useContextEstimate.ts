@@ -1,3 +1,4 @@
+import { tokensForCharacters } from '../shared/tokenEstimate'
 import { useEffect, useMemo, useState } from 'react'
 import type { ChatMessage } from '../components/chat/ChatMessages'
 import { chatContextMessages, quickConversationEstimate, type ContextEstimate } from '../shared/chatContext'
@@ -57,7 +58,7 @@ export function useContextEstimate(conversationId: string | undefined, model: st
     // Old compatible-provider snapshots counted bytes. Preserve the historical
     // total estimate, but classify it against the current canonical prefix.
     const legacyCustom = model !== rawModel && !measured.characterEstimate
-    const total=Math.max(fixed,legacyCustom?Math.ceil(measured.usedTokens/4):measured.usedTokens)
+    const total=Math.max(fixed,legacyCustom?tokensForCharacters(measured.usedTokens):measured.usedTokens)
     const lastInputTokens = latest?.live?.status==='completed' && scope?.sameProvider ? latest.live.usage?.inputTokens : undefined
     return { ...measured, ...prefix, conversationTokens:total-fixed, usedTokens:total, ...(lastInputTokens!==undefined?{lastInputTokens}:{}) }
   }

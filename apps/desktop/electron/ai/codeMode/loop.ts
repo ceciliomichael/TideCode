@@ -5,9 +5,8 @@ import type { AiContextEstimate, AiRunEvent, AiRunRequest } from '../../../src/s
 import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, listDescription, listInputSchema, describeDescription, describeInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
-import { estimateTokens } from '../tokenEstimate.ts'
-import { estimateDisplayTokens } from '../../../src/shared/chatContext.ts'
-import { createContextSystemText, contextPrefixEstimate } from '../../../src/shared/contextSystem.ts'
+import { estimateTokens, tokensForCharacters } from '../../../src/shared/tokenEstimate.ts'
+import { contextPrefixEstimate } from '../../../src/shared/contextSystem.ts'
 import { ImageRead } from './imageRead.ts'
 import { materializeReadImages, snapshotReadImage, withoutEncodedImages, type CodeModeImageStorage, type ReadImageReference } from './visionTransport.ts'
 import type { CodeModeDispatch } from './registry.ts'
@@ -76,10 +75,6 @@ export interface CodeModeCompaction {
   save: (projectedHistory:ModelMessage[], stepCount:number, marker:CompactionReceipt, estimate:AiContextEstimate) => Promise<void>
 }
 
-export async function estimateContext(serialized: string, custom: boolean) {
-  return estimateTokens(serialized, custom)
-}
-
 export async function runCodeMode(request: AiRunRequest, contextWindow: number, custom: boolean, signal: AbortSignal,
   emit: (event: AiRunEvent) => void, dispatch: CodeModeDispatch, stream: Stream,
   saveStep?: (messages: ModelMessage[]) => Promise<void>,
@@ -88,19 +83,17 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   options?:{maxOutputTokens?:number;multipartToolImages?:boolean;compaction?:CodeModeCompaction},
 ) {
   // The provider adapters check the actual serialized payload immediately
-  // before transmission. This estimate is deliberately conservative.
-  const margin = custom ? 128 : 256
+  // before transmission. All providers budget in the same units as the meter.
+  const margin = 256
   const minimumOutput = 256
   const example = request.codeModeExample ?? codeModeExample
   const preflight=request.codeModePreflight??[]
   const formattedPreflight=(await materializeReadImages(preflight,custom&&!options?.multipartToolImages,undefined,signal)).messages
-  const systemText=createContextSystemText(example,request.terminalEnabled,formattedPreflight)
   const prefixEstimate=contextPrefixEstimate(example,request.terminalEnabled,formattedPreflight)
   const systemTokens=prefixEstimate.systemTokens+prefixEstimate.preflightTokens
   const prefix:ModelMessage[]=[...example,...preflight]
   const messages: ModelMessage[] = [...prefix, ...(request.codeModeHistory ?? request.messages)]
   const compaction=options?.compaction?.settings.enabled?options.compaction:undefined
-  const systemAdmission=compaction?await estimateContext(systemText,custom):0
   const currentUser=[...request.messages].reverse().find(message=>message.role==='user')?.content
   let attemptedBoundary=-1
   let pendingCompaction:{history:ModelMessage[];summary:string;beforeTokens:number;stepCount:number}|undefined
@@ -124,7 +117,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   }
   const liveEstimate=():AiContextEstimate|undefined=>{
     if(!admitted)return
-    const extra= Math.ceil(deltaCharacters/4)+deltaImageTokens
+    const extra= tokensForCharacters(deltaCharacters)+deltaImageTokens
     return {...admitted,usedTokens:admitted.usedTokens+extra,conversationTokens:admitted.conversationTokens+extra}
   }
   const flushContext=()=>{
@@ -164,7 +157,6 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     if(sanitized.count!==imageCount)throw new Error('The selected provider did not serialize the image tool results correctly.')
     return JSON.stringify(sanitized.value)
   }
-  const estimateInput=async(body:Record<string,unknown>)=>await estimateContext(textForEstimate(body),custom)+imageTokens
   const admit = async (body: string) => {
     signal.throwIfAborted()
     const serialized = JSON.parse(body) as Record<string, unknown>
@@ -174,15 +166,17 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     // ChatGPT plan requests retain their provider-controlled output allowance.
     if (custom) {
       serialized.max_tokens = contextWindow
-      const upperInput = await estimateInput(serialized)
+      const upperInput = Math.max(systemTokens, estimateTokens(textForEstimate(serialized)) + imageTokens)
       serialized.max_tokens = Math.min(options?.maxOutputTokens??contextWindow,Math.max(0, contextWindow - upperInput - margin))
       body = JSON.stringify(serialized)
     }
     const countableText = imageCount ? textForEstimate(serialized) : body
-    const admittedTokens = await estimateContext(countableText, custom)+imageTokens
-    const usedTokens = Math.max(systemTokens,estimateDisplayTokens(countableText)+imageTokens)
+    const usedTokens = Math.max(systemTokens,estimateTokens(countableText)+imageTokens)
     const estimate:AiContextEstimate={ usedTokens, ...prefixEstimate, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true, canonicalSystemEstimate:true, ...(messages.some(isSummary)?{compacted:true}:{}) }
-    const exceedsBudget=contextWindow - admittedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)
+    const maxInput = contextWindow - margin - minimumOutput
+    const exceedsBudget = usedTokens > maxInput || (custom && Number(serialized.max_tokens) < minimumOutput)
+    if (custom && (options?.maxOutputTokens ?? contextWindow) < minimumOutput)
+      throw new Error('The selected model allows fewer than '+minimumOutput+' output tokens. Choose a model with a larger reply allowance.')
     if (pendingCompaction && compaction) {
       const pending=pendingCompaction
       // Never publish an optimistic summary. Verify the actual reserialized
@@ -206,10 +200,9 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     admitted=retained=estimate
     deltaCharacters=deltaImageTokens=0
     publishContext(estimate)
-    if(compaction && attemptedBoundary!==steps.length && (usedTokens>=compactionThreshold(compaction.settings,contextWindow)||exceedsBudget)) {
+    if(compaction && attemptedBoundary!==steps.length && usedTokens>=Math.min(compactionThreshold(compaction.settings,contextWindow),maxInput+1)) {
       const plan=planCompaction(messages.slice(prefix.length),currentUser,compaction.settings,{
-        beforeDisplay:usedTokens,beforeAdmission:admittedTokens,systemDisplay:systemTokens,systemAdmission,
-        maxInput:contextWindow-margin-minimumOutput,contextWindow,custom,
+        usedTokens, systemTokens, maxInput,
       })
       if(plan)throw new CompactionRequested(contextWindow,plan,usedTokens)
       // There is nothing eligible to summarize. A soft threshold must not
@@ -239,7 +232,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       emit({id:request.id,type:'compacting'})
       const summary=(await compaction.summarize(error.plan.older,signal,error.plan.maxSummaryTokens)).trim()
       signal.throwIfAborted()
-      if(!summary || estimateDisplayTokens(summary)>error.plan.maxSummaryTokens)
+      if(!summary || estimateTokens(summary)>error.plan.maxSummaryTokens)
         throw new CompactionRejected(contextWindow,'The summary model returned an empty or over-budget handoff.')
       const history=[summaryMessage(summary),...error.plan.retained]
       pendingCompaction={history,summary,beforeTokens:error.beforeTokens,stepCount:steps.length}

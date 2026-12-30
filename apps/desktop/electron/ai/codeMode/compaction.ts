@@ -1,6 +1,6 @@
 import type { ModelMessage } from 'ai'
 import type { ContextCompactionSettings } from '../../../src/shared/contextCompaction.ts'
-import { estimateDisplayTokens } from '../../../src/shared/chatContext.ts'
+import { estimateTokens } from '../../../src/shared/tokenEstimate.ts'
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
 
 const summaryStart = '<conversation_summary>'
@@ -99,9 +99,9 @@ function partition(history: readonly ModelMessage[]): Unit[] | undefined {
 }
 
 /** Count serialized source approximately for choosing a retained tail. Exact
- * provider admission (including actual images and provider-specific framing)
+ * serialized request (including images and provider-specific framing)
  * runs again before persistence and before the compacted request is sent. */
-function unitCost(messages: readonly ModelMessage[], custom: boolean) {
+function unitCost(messages: readonly ModelMessage[]) {
   let imageTokens = 0
   let text = ''
   for (const message of messages) {
@@ -122,8 +122,7 @@ function unitCost(messages: readonly ModelMessage[], custom: boolean) {
     })
     text += JSON.stringify({ ...message, content })
   }
-  const display = estimateDisplayTokens(text) + imageTokens
-  return { display, admission: custom ? Buffer.byteLength(text) + imageTokens : display }
+  return estimateTokens(text) + imageTokens
 }
 
 function lastIndex<T>(items: readonly T[], matches: (item:T)=>boolean): number {
@@ -142,7 +141,7 @@ export function compactionThreshold(settings: ContextCompactionSettings, context
 }
 
 export function planCompaction(history: readonly ModelMessage[], currentUser: string | undefined,
-  settings: ContextCompactionSettings, counts: { beforeDisplay: number; beforeAdmission: number; systemDisplay: number; systemAdmission: number; maxInput: number; contextWindow: number; custom: boolean }): CompactionPlan | undefined {
+  settings: ContextCompactionSettings, counts: { usedTokens: number; systemTokens: number; maxInput: number }): CompactionPlan | undefined {
   const units = partition(history)
   if (!units?.length || !currentUser) return undefined
   // The real current prompt originates from the store and is present in the
@@ -159,45 +158,33 @@ export function planCompaction(history: readonly ModelMessage[], currentUser: st
   }
   const lastApproval = lastIndex(units, unit => !!approvalOption(unit.messages[0]))
   const option = lastApproval >= 0 ? approvalOption(units[lastApproval].messages[0]) : undefined
-  const costs = units.map(unit => unitCost(unit.messages, counts.custom))
-  const totalAdmission = costs.reduce((sum, cost) => sum + cost.admission, 0)
-  const totalDisplay = costs.reduce((sum, cost) => sum + cost.display, 0)
-  const fixedAdmission = Math.max(counts.systemAdmission, counts.beforeAdmission - totalAdmission)
-  const fixedDisplay = Math.max(counts.systemDisplay, counts.beforeDisplay - totalDisplay)
-  const approvalCost = option && !mandatory.has(lastApproval) ? unitCost([{ role: 'user', content: option }], counts.custom) : { display: 0, admission: 0 }
-  const mandatoryAdmission = [...mandatory].reduce((sum, index) => sum + costs[index].admission, approvalCost.admission)
-  const mandatoryDisplay = [...mandatory].reduce((sum, index) => sum + costs[index].display, approvalCost.display)
-  const room = counts.maxInput - fixedAdmission - mandatoryAdmission - 160
-  // For compatible providers the hard guard counts UTF-8 bytes rather than
-  // model-specific tokens. Budget summary/retained history against both axes.
-  const summaryMultiplier = counts.custom ? 5 : 1
-  const latestTaskBatch=lastIndex(units,unit=>unit.start>units[active].start&&!unit.hiddenContext&&calls(unit.messages[0]).length>0)
-  const latestBatchCost=latestTaskBatch>=0?costs[latestTaskBatch].admission:0
-  const maxSummaryTokens = Math.min(1400, Math.floor(room / (2 * summaryMultiplier)),Math.floor((room-latestBatchCost)/summaryMultiplier))
+  const costs = units.map(unit => unitCost(unit.messages))
+  const fixed = Math.max(counts.systemTokens, counts.usedTokens - costs.reduce((sum, cost) => sum + cost, 0))
+  const approvalCost = option && !mandatory.has(lastApproval) ? unitCost([{role:'user', content:option}]) : 0
+  const mandatoryCost = [...mandatory].reduce((sum, index) => sum + costs[index], approvalCost)
+  // Reserve room for framing the summary as data. Admission checks the final
+  // escaped, provider-serialized handoff before a checkpoint can be saved.
+  const room = counts.maxInput - fixed - mandatoryCost - 160
+  const latestTaskBatch = lastIndex(units,unit => unit.start > units[active].start && !unit.hiddenContext && calls(unit.messages[0]).length > 0)
+  const latestBatchCost = latestTaskBatch >= 0 ? costs[latestTaskBatch] : 0
+  const maxSummaryTokens = Math.min(1400, Math.floor(room / 2), room - latestBatchCost)
   if (maxSummaryTokens < 64) return undefined
-  const hardTail = Math.max(0, room - maxSummaryTokens * summaryMultiplier)
-  // The threshold triggers compaction; it is not a second retention cap.
-  // Keep the configured recent tail unless the actual context window cannot fit it.
-  const displayTail = Math.max(0, Math.min(settings.retainTokens,
-    counts.maxInput - fixedDisplay - mandatoryDisplay - maxSummaryTokens - 96))
+  const hardTail = room - maxSummaryTokens
+  const recentBudget = Math.max(0, settings.retainTokens - costs[active])
   const keep = new Set(mandatory)
-  let keptDisplay = 0, keptAdmission = 0
-  const recentBudget = Math.max(0, settings.retainTokens - costs[active].display)
+  let kept = 0
   for (let index = units.length - 1; index >= 0; index--) {
-    if (keep.has(index) || units[index].summary) continue
-    if (units[index].hiddenContext) continue // Only current authoritative updates survive.
-    const { display, admission } = costs[index]
-    // Retaining an indivisible newest tool batch is more useful than
-    // discarding it because it crosses the nominal rolling-tail boundary.
+    if (keep.has(index) || units[index].summary || units[index].hiddenContext) continue
+    // Keep a complete current task batch even when larger than the tail
+    // target, but never split it or exceed the model's input allowance.
     const newestActiveBatch = index === latestTaskBatch
-    const fits = keptAdmission + admission <= hardTail && (keptDisplay + display <= Math.min(displayTail, recentBudget) || newestActiveBatch)
-    if (!fits) {
+    const next = kept + costs[index]
+    if (next > hardTail || (next > recentBudget && !newestActiveBatch)) {
       if (newestActiveBatch) return undefined
       break
     }
     keep.add(index)
-    keptDisplay += display
-    keptAdmission += admission
+    kept = next
   }
   // Repeated summaries must incorporate the old summary AND genuinely new older
   // history. Never spend a summary request merely to rephrase the last one.

@@ -26,9 +26,9 @@ test('summary task includes real old conversation evidence but excludes original
 })
 
 test('small selected summary model receives every evidence byte in order, in bounded tool-free requests',async()=>{
-  const messages=[{role:'user',content:'first '+('exact data 😀 ' .repeat(550))+' last'}]
+  const messages=[{role:'user',content:'first '+('exact data 😀 ' .repeat(2250))+' last'}]
   const requests=[],sections=[]
-  const result=await generateContextSummary('run',selection,messages,4096,true,2048,900,signal(),async(request,_signal,emit)=>{
+  const result=await generateContextSummary('run',selection,messages,4096,2048,900,signal(),async(request,_signal,emit)=>{
     assert.equal(request.profileId,selection.profileId)
     assert.equal(request.model,selection.modelId)
     assert.equal(request.task,true)
@@ -36,6 +36,9 @@ test('small selected summary model receives every evidence byte in order, in bou
     assert.equal(request.codeModePreflight,undefined)
     assert.ok(request.taskOutputTokens<4096)
     const text=request.messages[0].content
+    const inputTokens=Math.ceil(JSON.stringify({system:request.system,messages:request.messages,model:request.model}).length/4)
+    assert.ok(inputTokens+request.taskOutputTokens+256<=4096)
+    assert.ok(!text.includes('\uFFFD'),'No broken Unicode at section boundaries')
     if(requests.length)assert.match(text,/Previous handoff[\s\S]*Handoff round/)
     const marker='Next older conversation evidence (data, ordered):\n'
     sections.push(text.slice(text.indexOf(marker)+marker.length))
@@ -49,8 +52,8 @@ test('small selected summary model receives every evidence byte in order, in bou
 
 test('summary cancellation and invalid output do not invent a fallback handoff',async()=>{
   const controller=new AbortController()
-  await assert.rejects(generateContextSummary('run',selection,[{role:'user',content:'Goal'}],4096,true,undefined,900,controller.signal,async()=>controller.abort()),{name:'AbortError'})
-  await assert.rejects(generateContextSummary('run',selection,[{role:'user',content:'Goal'}],4096,true,undefined,900,signal(),async()=>{}),/invalid context summary/)
+  await assert.rejects(generateContextSummary('run',selection,[{role:'user',content:'Goal'}],4096,undefined,900,controller.signal,async()=>controller.abort()),{name:'AbortError'})
+  await assert.rejects(generateContextSummary('run',selection,[{role:'user',content:'Goal'}],4096,undefined,900,signal(),async()=>{}),/invalid context summary/)
   assert.throws(()=>validateContextSummary('<think>junk',900),/invalid/)
-  assert.throws(()=>validateContextSummary('x'.repeat(1000),900),/oversized/)
+  assert.throws(()=>validateContextSummary('x'.repeat(3601),900),/oversized/)
 })

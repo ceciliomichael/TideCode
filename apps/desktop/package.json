@@ -23,7 +23,6 @@
     "@xterm/xterm": "6.0.0",
     "ai": "7.1.18",
     "diff": "10.0.1",
-    "gpt-tokenizer": "4.1.2",
     "jose": "^6.3.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.90.0",

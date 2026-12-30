@@ -1,3 +1,4 @@
+import { ProviderContextError, providerContextError } from '../contextError.ts'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { smoothStream, streamText } from 'ai'
 import { createProviderStreamIdle } from '../streamIdle.ts'
@@ -115,7 +116,7 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
       else if (step && (part.type === 'tool-input-start' || part.type === 'tool-input-delta' || part.type === 'tool-call')) {
         if (!toolStreaming) { toolStreaming = true; emit({ id: request.id, type: 'working' }) }
       }
-      else if (part.type === 'error') throw new Error('Custom provider request failed.')
+      else if (part.type === 'error') throw providerContextError(part.error) ?? new Error('Custom provider request failed.')
       else if (part.type === 'finish') {
         if (part.finishReason === 'error' || (request.task && part.finishReason !== 'stop')) throw new Error('Custom provider response did not complete.')
         finished = true
@@ -126,9 +127,10 @@ export async function streamCustomChat(profile: CustomProfile, model: CustomMode
     if (step) step.complete({ messages: await response.responseMessages, calls: await response.toolCalls, finishReason: await response.finishReason })
     const usage = await response.totalUsage
     if (usage.inputTokens !== undefined && usage.outputTokens !== undefined) return { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
-  } catch {
+  } catch (error) {
     if (signal.aborted) throw signal.reason
     if (budgetError) throw budgetError
+    if (error instanceof ProviderContextError) throw error
     if(idle.timedOut)throw new Error((deepSeek?'DeepSeek':'Custom provider')+' stopped responding for 3 minutes. Retry or choose another model.')
     if(deepSeek&&providerStatus){
       if(providerStatus===401||providerStatus===403)throw new Error('DeepSeek rejected the API key or access. Check the connection.')

@@ -16,7 +16,7 @@ const completed = async (input,signal,emit) => {
   emit({id:input.id,type:'text',delta:'feat: add example\n\n- Add the fixture'})
 }
 test('generates text only and ignores reasoning',async()=>{
-  assert.equal(await generateCommitMessage(request,evidence('+added example'),4096,true,new AbortController().signal,completed),'feat: add example\n\n- Add the fixture')
+  assert.equal(await generateCommitMessage(request,evidence('+added example'),4096,new AbortController().signal,completed),'feat: add example\n\n- Add the fixture')
 })
 test('rejects empty, fenced, malformed, and oversized output',()=>{
   for(const text of ['', '~~~text\nmessage\n~~~', '<think>thinking', 'x'.repeat(121), 'x'.repeat(4001), 'x\0y']) assert.throws(()=>validateCommitMessage(text))
@@ -35,14 +35,14 @@ test('large staged changes use one bounded balanced request including late files
   assert.equal(data.excerpts.length,3)
   for(const context of [4096,32768,272000]){
     let called=0
-    const message=await generateCommitMessage(request,data,context,true,new AbortController().signal,async(input,signal,emit)=>{
+    const message=await generateCommitMessage(request,data,context,new AbortController().signal,async(input,signal,emit)=>{
       called++
       const content=input.messages[0].content
       assert.match(content,/All reviewed staged files: 3/)
       assert.match(content,/a-large\.js/)
       assert.match(content,/zz-important\.ts/)
       assert.match(content,/fix late behavior/)
-      assert.ok(Buffer.byteLength(input.system+'\n'+content)+1152<=Math.min(context,32768))
+      assert.ok(Math.ceil((input.system+'\n'+content).length/4)+1152<=Math.min(context,32768))
       emit({id:input.id,type:'text',delta:'fix: update staged behavior\n\n- Update the staged files'})
     })
     assert.equal(called,1)
@@ -55,7 +55,7 @@ test('numstat retains exact paths and binary metadata without guessing counts',(
   ])
 })
 test('rejects provider errors and cancellation without returning partial text',async()=>{
-  await assert.rejects(generateCommitMessage(request,evidence('+added example'),4096,true,new AbortController().signal,async(input,signal,emit)=>{emit({id:input.id,type:'text',delta:'partial'});throw Error('failed')}),/failed/)
+  await assert.rejects(generateCommitMessage(request,evidence('+added example'),4096,new AbortController().signal,async(input,signal,emit)=>{emit({id:input.id,type:'text',delta:'partial'});throw Error('failed')}),/failed/)
   const controller=new AbortController()
-  await assert.rejects(generateCommitMessage(request,evidence('+added example'),4096,true,controller.signal,async(input,signal,emit)=>{emit({id:input.id,type:'text',delta:'partial'});controller.abort()}),{name:'AbortError'})
+  await assert.rejects(generateCommitMessage(request,evidence('+added example'),4096,controller.signal,async(input,signal,emit)=>{emit({id:input.id,type:'text',delta:'partial'});controller.abort()}),{name:'AbortError'})
 })

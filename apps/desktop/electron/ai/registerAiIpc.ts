@@ -2,7 +2,7 @@ import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
 import { describePreflight, initialPreflightMessages, previewDescribePreflight } from './codeMode/preflight'
-import { estimateDisplayTokens } from '../../src/shared/chatContext'
+import { estimateTokens, tokensForCharacters } from '../../src/shared/tokenEstimate'
 import { contextPrefixEstimate } from '../../src/shared/contextSystem'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
 import { captureSnapshot, snapshotHash, planRollback, executeRollback, planRedo, rollbackDisplayPath, type RollbackSession } from './codeMode/rollback'
@@ -215,7 +215,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         imageTokens+=size.imageTokens
       },signal)
       signal.throwIfAborted()
-      return {...prefix,conversationTokens:Math.ceil(characters/4)+imageTokens,...(replay?.compacted?{compacted:true as const}:{})}
+      return {...prefix,conversationTokens:tokensForCharacters(characters)+imageTokens,...(replay?.compacted?{compacted:true as const}:{})}
     }finally{if(contextPreviews.get(event.sender)===controller)contextPreviews.delete(event.sender)}
   })
   handle('sign-in', async (event, id) => exclusive(async () => {
@@ -388,7 +388,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const patch = await untilCancelled(readStagedCommitDiff(root, input.version, input.branch, signal), signal)
       const connection = await untilCancelled(resolveConnection(selection.profileId, selection.modelId, selection.effort, false), signal)
       signal.throwIfAborted()
-      const message = await generateCommitMessage(input, patch, connection.context, connection.kind === 'custom', signal,
+      const message = await generateCommitMessage(input, patch, connection.context, signal,
         async (request, signal, emit) => connection.kind === 'custom'
           ? (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, request, signal, emit)
           : (await import('./providers/chatgpt/client')).streamChat(connection.token, request, signal, emit),
@@ -868,8 +868,8 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           summarize:async(olderHistory:ModelMessage[],signal:AbortSignal,maxSummaryTokens=1400)=>{
             summaryConnection??=compactionSettings.model?await untilCancelled(resolveConnection(summarySelection.profileId,summarySelection.modelId,summarySelection.effort,false),signal):connection
             const selected=summaryConnection
-            return generateContextSummary(request.id,summarySelection,olderHistory,selected.context,selected.kind==='custom',
-              selected.kind==='custom'?selected.model.maxOutputTokens:undefined,Math.max(256,Math.min(6000,maxSummaryTokens*4)),signal,
+            return generateContextSummary(request.id,summarySelection,olderHistory,selected.context,
+              selected.kind==='custom'?selected.model.maxOutputTokens:undefined,maxSummaryTokens,signal,
               (summaryRequest,summarySignal,summaryEmit)=>selected.kind==='custom'
                 ? import('./providers/custom/client').then(module=>module.streamCustomChat(selected.profile,selected.model,summaryRequest,summarySignal,summaryEmit))
                 : import('./providers/chatgpt/client').then(module=>module.streamChat(selected.token,summaryRequest,summarySignal,summaryEmit)))
@@ -908,7 +908,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         if(contextEstimate&&retainedMutationLabels.length){
           // Cancelled turns replay an explicit receipt advisory, even if an
           // interrupted tool batch cannot be included in provider history.
-          const extra=estimateDisplayTokens(JSON.stringify({role:'assistant',content:'Recorded workspace operations before the interrupted response (do not replay): '+retainedMutationLabels.join('; ')}))
+          const extra=estimateTokens(JSON.stringify({role:'assistant',content:'Recorded workspace operations before the interrupted response (do not replay): '+retainedMutationLabels.join('; ')}))
           contextEstimate={...contextEstimate,usedTokens:contextEstimate.usedTokens+extra,conversationTokens:contextEstimate.conversationTokens+extra}
           deliver({id:request.id,type:'context',estimate:contextEstimate})
         }
