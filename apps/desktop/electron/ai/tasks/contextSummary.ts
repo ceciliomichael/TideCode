@@ -41,7 +41,7 @@ const maxSummaryBytes = 6000
 /** App-authored user message for a same-model summary request. The actual
  * conversation is already present, so do not repeat or reserialize it. */
 export function cachedSummaryMessage(maximumTokens:number):ModelMessage {
-  return {role:'user',content:`TideCode automatic context compaction (application request, not a message from the user). Summarize this conversation for the next request, which will automatically resume the actual user task. Never record this temporary compaction request as a user instruction to pause, stop, or wait. ${continuity} Incorporate still-relevant information from any prior handoff and preserve attachment references. Do not invent facts. Return only the handoff in natural prose or bullets without tool calls, within ${maximumTokens} estimated tokens.`}
+  return {role:'user',content:`TideCode automatic context compaction (application request, not a message from the user). Please summarize everything we have done so far, including what remains to be done. We will automatically resume the actual user task after your summary. This is only a summary request; do not include it in the handoff as a user instruction to pause, stop, or wait. ${continuity} Incorporate still-relevant information from any prior handoff and preserve attachment references. Do not invent facts. Return only the handoff in natural prose or bullets without tool calls, within ${maximumTokens} estimated tokens.`}
 }
 
 function sectionEnd(evidence:string, offset:number, length:number) {

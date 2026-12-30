@@ -236,18 +236,20 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
           admit:async body=>{
             signal.throwIfAborted()
             const serialized=JSON.parse(body) as Record<string,unknown>
+            // Retain tool schemas for the prefix, but disable calls on this request.
+            serialized.tool_choice='none'
             if(custom)serialized.max_tokens=contextWindow
             const used=estimateTokens(textForEstimate(serialized))+imageTokens
             const available=Math.min(options?.maxOutputTokens??contextWindow,contextWindow-used-margin)
             if(available<plan.maxSummaryTokens)throw new CachedSummaryTooLarge(contextWindow)
-            if(custom){serialized.max_tokens=available;return JSON.stringify(serialized)}
-            return body
+            if(custom)serialized.max_tokens=available
+            return JSON.stringify(serialized)
           },
           complete:result=>{outcome=result},
         })
         signal.throwIfAborted()
-        if(!outcome||outcome.finishReason!=='stop'||outcome.calls.length)
-          throw new CompactionRejected(contextWindow,'The summary request did not finish with a handoff. No summary tool operation ran.')
+        if(outcome?.calls.length)throw new CompactionRejected(contextWindow,'The summary model requested a tool despite tool calling being disabled. No summary tool operation ran.')
+        if(!outcome||outcome.finishReason!=='stop')throw new CompactionRejected(contextWindow,'The summary response did not complete.')
         return validateContextSummary(text,plan.maxSummaryTokens)
       }catch(error){
         if(!(error instanceof CachedSummaryTooLarge))throw error

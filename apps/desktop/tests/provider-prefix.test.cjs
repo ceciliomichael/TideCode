@@ -218,6 +218,8 @@ for (const provider of ['compatible','deepseek','chatgpt']) test(provider+' comp
   assert.equal(cached.sent.length,2)
   assertPrefix(full.sent[0],cached.sent[0],provider+' cached summary')
   assert.equal(full.sent[0].instructions,cached.sent[0].instructions)
+  assert.equal(cached.sent[0].tool_choice,'none','tools disabled even while preserving schemas')
+  assert.notEqual(cached.sent[1].tool_choice,'none','ordinary continuation keeps tool use')
   assert.match(JSON.stringify(messages(cached.sent[0]).at(-1)),/TideCode automatic context compaction/)
   assert.equal(cached.saves.length,1)
   assert.equal(cached.saves[0][2].summary,'Answer 1')

@@ -50,6 +50,7 @@ global.fetch=async(input,init)=>{
     assert.equal(captures.length,taskRequest)
     const previous=captures.at(-1)
     assert.deepEqual(body.tools,previous.tools)
+    assert.equal(body.tool_choice,'none')
     assert.deepEqual(body.messages.slice(0,previous.messages.length),previous.messages,'Exact cached summary prefix at completed read boundary')
     assert.ok(body.messages.some(m=>m.tool_call_id==='retained-read'))
     summaries.push(body)
