@@ -20,6 +20,8 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 
 - [Interactive AI terminal and Git Sync Changes](2026-12-30/terminal-and-git-sync.md): Windows ConPTY input and controlled branch synchronization.
 
+- [T3 Code provider usage limits](2026-12-30/provider-usage-limits-research.md): official CLI quota RPC and limitations of managed connections.
+
 ## Timeline
 
 - [2026-12-11](2026-12-11/index.md): V2 repository, chat workspace and settings foundation.

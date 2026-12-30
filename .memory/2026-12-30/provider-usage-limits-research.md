@@ -1,0 +1,9 @@
+# T3 Code quota display (18:55 PH)
+
+Michael asked how T3 Code displays ChatGPT five-hour and weekly limits. The local clone was still empty, so he requested avoiding the clone. Read public upstream source directly; no credentials, local CLI account, or private endpoint was used.
+
+- [CodexProvider.ts](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/provider/CodexProvider.ts) opens an authenticated Codex app-server client, reads account status and issues JSON-RPC `account/rateLimits/read`. It receives a quota snapshot, per-limit-ID values, reset credits and account identity; failures degrade to unavailable usage rather than blocking provider connection.
+- [codexUsageLimits.ts](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/provider/codexUsageLimits.ts) maps the Codex main allowance, prefers `rateLimitsByLimitId.codex`, reads percentage used, window duration and reset timestamp, and handles partial updates without replacing the main quota with model-specific ones. Paid-plan fallback window labels are 300 and 10,080 minutes; it uses reported durations when present.
+- [Issue #27873](https://github.com/pingdotgg/t3code/issues/27873), maintainer response dated Dec 23, clarifies that its managed Continue with ChatGPT token-sharing route does NOT expose the bars: the usage endpoint rejected that auth and updates were empty. Existing normal CLI login supports them; managed sign-in shows a Manage usage link instead. This matches the distinction between TideCode’s direct official Sign in with ChatGPT Responses transport and a CLI-backed session. Do not borrow CLI credentials, use undocumented backend endpoints, or fabricate quota percentages. A separately authorized CLI integration could expose its own account-scoped data, not necessarily the same sharing allowance.
+
+Research only. No TideCode usage feature or provider auth change approved.
