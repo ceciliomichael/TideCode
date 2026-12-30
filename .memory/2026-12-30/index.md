@@ -8,3 +8,5 @@
 - [Prompt-cache audit](prompt-cache-audit.md): actual wire-prefix tests across three providers, mutable AGENTS preflight and missing cache diagnostics; proposed fixes awaiting approval.
 
 - [Streaming and tool UX refinements](streaming-tool-ux.md): measured layout shift, failed receipts, nested create, terminal controls, unified Read, model inactivity watchdog, verified checkpoints.
+
+- [Reversible automatic context compaction](context-compaction.md): summary model, threshold, safe boundary, exact context projection, SQLite v10 and Windows regression.

@@ -14,6 +14,7 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 
 - [Prompt-cache audit](2026-12-30/prompt-cache-audit.md): measurable V2 prefix stability and causes of lost reusable context.
 - [Streaming and tool UX refinements](2026-12-30/streaming-tool-ux.md): measured slow-stream stability and consolidated Read/creation/terminal behavior.
+- [Reversible automatic context compaction](2026-12-30/context-compaction.md): durable active projection, summary model and threshold, exact recent continuation and Revert/Redo.
 
 ## Timeline
 
