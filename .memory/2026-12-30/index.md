@@ -10,3 +10,4 @@
 - [Streaming and tool UX refinements](streaming-tool-ux.md): measured layout shift, failed receipts, nested create, terminal controls, unified Read, model inactivity watchdog, verified checkpoints.
 
 - [Reversible automatic context compaction](context-compaction.md): summary model, threshold, safe boundary, exact context projection, SQLite v10 and Windows regression.
+- [Live context and chat anchors](live-context-chat-anchors.md): streamed reasoning, replayable context and compaction boundaries; blank instructions, nested scrollbars and stable Revert actions.

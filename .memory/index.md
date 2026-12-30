@@ -16,6 +16,8 @@ Read [persistent context](../PERSISTENT.md) for current essentials and [project 
 - [Streaming and tool UX refinements](2026-12-30/streaming-tool-ux.md): measured slow-stream stability and consolidated Read/creation/terminal behavior.
 - [Reversible automatic context compaction](2026-12-30/context-compaction.md): durable active projection, summary model and threshold, exact recent continuation and Revert/Redo.
 
+- [Live context and chat anchors](2026-12-30/live-context-chat-anchors.md): streamed estimates, retained replay and stationary chat controls.
+
 ## Timeline
 
 - [2026-12-11](2026-12-11/index.md): V2 repository, chat workspace and settings foundation.
