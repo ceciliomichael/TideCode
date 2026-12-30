@@ -1,6 +1,6 @@
 # DeepSeek provider
 
-Implemented 30 December 2026 (PH). In Settings → Providers, DeepSeek is a first-class branded connection, not a custom URL form. Connect with a DeepSeek API key; edit/replace it or disconnect. The main process binds the preset to https://api.deepseek.com, verifies the key against the official model catalog and securely stores the connection in the existing Electron-encrypted provider records. No key is exposed to renderer state or chat. Connections are bound by profile ID; disconnect removes the key and catalog without deleting conversation history. Switching providers retains the existing explicit transfer confirmation.
+Implemented 30 December 2026 (PH). In Settings → Providers, DeepSeek is a first-class branded connection, not a custom URL form. Connect with a DeepSeek API key or disconnect. The connected provider has no Edit action; replacing its key requires disconnecting and reconnecting, enforced by the main process. The main process binds the preset to https://api.deepseek.com, verifies the key against the official model catalog and securely stores the connection in the existing Electron-encrypted provider records. No key is exposed to renderer state or chat. Connections are bound by profile ID; disconnect removes the key and catalog without deleting conversation history. Switching providers retains the existing explicit transfer confirmation.
 
 ## Models and reasoning
 

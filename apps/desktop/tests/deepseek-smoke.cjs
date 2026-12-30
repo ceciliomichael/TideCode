@@ -106,6 +106,7 @@ app.whenReady().then(async()=>{
   await until(()=>js(()=>document.querySelector('dialog[open] [role="alert"]')?.textContent.includes('Could not connect to DeepSeek')),'invalid key rejected')
   await fill('DeepSeek API key',key);await click('dialog[open] button','Connect')
   await until(()=>js(()=>!document.querySelector('dialog[open]')&&document.querySelector('[data-provider="deepseek"]')?.innerText.includes('Connected')),'DeepSeek connected')
+  assert.deepEqual(await js(()=>[...document.querySelectorAll('[data-provider="deepseek"] button')].map(button=>button.textContent.trim())),['Disconnect'])
   let snapshot=await state()
   const account=snapshot.customProviders.find(item=>item.preset==='deepseek')
   assert.ok(account);assert.equal(account.hasApiKey,true)
@@ -141,6 +142,10 @@ app.whenReady().then(async()=>{
   assert.equal(refreshed.value.models.find(m=>m.profileId===account.id&&m.id==='deepseek-v4-pro').enabled,false)
   const refused=await js((id)=>window.tidecodeAi.saveCustomProvider({id,preset:'deepseek',name:'DeepSeek',baseURL:'https://evil.invalid',apiKey:'',discovery:'automatic',models:[]}),account.id)
   assert.ok(!refused.ok)
+  const readsBeforeEdit=catalogReads
+  const editRefused=await js(id=>window.tidecodeAi.saveCustomProvider({id,preset:'deepseek',name:'DeepSeek',baseURL:'https://api.deepseek.com',apiKey:'replacement-key',discovery:'automatic',models:[]}),account.id)
+  assert.ok(!editRefused.ok,'Connected DeepSeek cannot be edited through IPC')
+  assert.equal(catalogReads,readsBeforeEdit,'No request with replacement key')
   await label('Settings');await nav('Providers')
   await click('[data-provider="deepseek"] button','Disconnect')
   await click('dialog[open] button','Disconnect')

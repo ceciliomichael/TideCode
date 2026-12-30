@@ -86,12 +86,11 @@ export function ProvidersSettingsPanel({ ai }: SettingsPageProps) {
       {upcoming.map(provider => <ProviderCard key={provider.id} {...provider} actions={<Badge>Not available yet</Badge>} />)}
       <ProviderCard id="deepseek" name="DeepSeek" description={deepSeek?deepSeek.models.length+' models':'DeepSeek models'} icon={<SiDeepseek />} actions={<>
         <Badge tone={deepSeek?'success':'neutral'}>{deepSeek?'Connected':'Not connected'}</Badge>
-        <Button size="sm" variant={deepSeek?'outline':'primary'} disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>{deepSeek?'Edit':'Connect'}</Button>
-        {deepSeek&&<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>}
+        {deepSeek?<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>:<Button size="sm" variant="primary" disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>Connect</Button>}
       </>} />
     </div>
     {customOpen && <CustomProviderDialog existing={editingProvider} busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={() => setCustomOpen(false)} />}
-    {deepSeekOpen&&<DeepSeekProviderDialog existing={deepSeek} busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={()=>setDeepSeekOpen(false)} />}
+    {deepSeekOpen&&!deepSeek&&<DeepSeekProviderDialog busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={()=>setDeepSeekOpen(false)} />}
     {removingProvider && <Dialog open role="alertdialog" title={removingProvider.preset==='deepseek'?'Disconnect DeepSeek?':'Remove custom provider?'} description="The saved provider connection and its key will be removed. Existing chat history will not be deleted." size="sm" busy={ai.busy} onOpenChange={open => { if (!open && !ai.busy) setRemovingProvider(undefined) }} actions={<>
       <Button size="sm" variant="ghost" disabled={ai.busy} onClick={() => setRemovingProvider(undefined)}>Cancel</Button>
       <Button size="sm" variant="destructive" disabled={ai.busy} onClick={async () => { if (await ai.removeCustomProvider(removingProvider.id)) setRemovingProvider(undefined) }}>{removingProvider.preset==='deepseek'?'Disconnect':'Remove provider'}</Button>
