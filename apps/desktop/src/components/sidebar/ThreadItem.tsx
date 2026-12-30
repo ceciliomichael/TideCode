@@ -1,4 +1,6 @@
-import { Archive, ArchiveRestore, Pin, PinOff, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Archive, ArchiveRestore, LoaderCircle, Pin, PinOff, Trash2 } from 'lucide-react'
+import { mockRunEndAt } from '../chat/ChatMessages'
 import { IconButton } from '../ui/components/button/Button'
 import { SidebarItem } from '../ui/components/sidebar/Sidebar'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
@@ -23,6 +25,15 @@ function updatedLabel(timestamp: number, language: AppLanguage) {
 }
 
 export function ThreadItem({ conversation, active, language, onSelect, onPin, onArchive, onDelete }: ThreadItemProps) {
+  const latest = conversation.messages.at(-1)
+  const runningUntil = latest?.demo ? mockRunEndAt(latest.demo) : 0
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    if (!Number.isFinite(runningUntil) || runningUntil <= Date.now()) return
+    const timer = window.setTimeout(() => refresh(previous => previous + 1), runningUntil - Date.now() + 1)
+    return () => window.clearTimeout(timer)
+  }, [runningUntil])
+  const running = latest?.live?.status === 'running' || runningUntil > Date.now()
   const pinLabel = conversation.pinned ? 'Unpin thread' : 'Pin thread'
   const archiveLabel = conversation.archived ? 'Restore thread' : 'Archive thread'
   return (
@@ -30,7 +41,11 @@ export function ThreadItem({ conversation, active, language, onSelect, onPin, on
       <SidebarItem className={styles.thread} active={active} onClick={onSelect}>
         {conversation.title}
       </SidebarItem>
-      {!conversation.archived && <span className={styles.timestamp}>{updatedLabel(conversation.updatedAt, language)}</span>}
+      {running ? (
+        <span className={styles.running} role="status" aria-label="Thread running" data-chat-thread-running>
+          <LoaderCircle size={14} className={styles.spinner} aria-hidden="true" />
+        </span>
+      ) : !conversation.archived && <span className={styles.timestamp}>{updatedLabel(conversation.updatedAt, language)}</span>}
       <div className={styles.actions}>
         {!conversation.archived && (
           <Tooltip content={pinLabel}>

@@ -37,6 +37,14 @@
   white-space: nowrap;
   text-transform: capitalize;
 }
+.running {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding-inline: 4px 8px;
+  color: var(--ss-text);
+}
+.spinner { composes: spinner from '../chat/EditorChatTabHeader.module.css'; }
 .actions {
   display: flex;
   align-items: center;
