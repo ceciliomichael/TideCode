@@ -317,7 +317,7 @@ test('code-only create_file preserves quotes, backticks and multiline content',a
 
 test('unsupported Node APIs return actionable sandbox guidance without host operations', async () => {
   const [{executeCodeMode},{codeModeToolInstructions}]=await Promise.all([executor,prompt])
-  assert.match(codeModeToolInstructions,/exec example/)
+  assert.match(codeModeToolInstructions,/Describe example in exec\.code/)
   assert.match(codeModeToolInstructions,/only TideCode tools\.\* functions/)
   assert.match(codeModeToolInstructions,/require\/fs/)
   let calls=0
