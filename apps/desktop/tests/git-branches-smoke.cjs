@@ -47,6 +47,11 @@ app.whenReady().then(async()=>{
  await until(()=>hasModel('main content'),'main editor content')
  await branch('main');await search()
  await until(()=>js(()=>document.querySelector('[role="option"][aria-label="main"]')?.getAttribute('aria-current')==='true'),'current branch indicated')
+ const layout=await js(()=>{const row=document.querySelector('[role="option"][aria-label="main"]');const icon=row.querySelector('[data-command-icon]').getBoundingClientRect(),title=row.querySelector('[data-command-label]').getBoundingClientRect(),description=row.querySelector('[data-command-description]').getBoundingClientRect();return {iconLeft:icon.left,iconBottom:icon.bottom,iconCenter:icon.top+icon.height/2,titleLeft:title.left,titleCenter:title.top+title.height/2,descriptionLeft:description.left,descriptionTop:description.top}})
+ assert.ok(Math.abs(layout.descriptionLeft-layout.iconLeft)<1,'Description aligns beneath icon')
+ assert.ok(Math.abs(layout.iconCenter-layout.titleCenter)<1,'Icon aligns with first row')
+ assert.ok(layout.titleLeft>layout.iconLeft&&layout.descriptionTop>=layout.iconBottom-.5,'Second row begins below icon and title')
+
  assert.equal(await js(()=>!!document.querySelector('[role="group"][aria-label="Remote branches"]')),true)
  assert.equal(await js(()=>!!document.querySelector('[role="option"][aria-label="origin/main"]')),true)
  const metadata=await js(()=>document.querySelector('[role="option"][aria-label="main"]').getAttribute('aria-description'))

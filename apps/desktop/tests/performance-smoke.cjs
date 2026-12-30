@@ -18,14 +18,15 @@ const retention = process.argv.includes('--retention')
 const memoryExtended = process.argv.includes('--memory-extended')
 const streamBenchmark = process.argv.includes('--stream-benchmark')
 const currentCommand = process.argv.includes('--current-command-only')
-const longEditor = process.argv.includes('--long-editor-anchor') || currentCommand
+const commandItemLayout = process.argv.includes('--command-item-layout-only')
+const longEditor = process.argv.includes('--long-editor-anchor') || currentCommand || commandItemLayout
 const longHistory = process.argv.includes('--long-history') || longEditor
 const imageHoverMemory = process.argv.includes('--image-hover-memory')
 const lazyActivityUi = process.argv.includes('--lazy-activity-ui')
 const diffSnapshotUi = process.argv.includes('--diff-snapshot-ui')
 let diffSnapshotReads = 0
 let lazyActivityReads = 0
-const historyCount = currentCommand ? 5 : longHistory ? 500 : streamBenchmark ? 100 : 20
+const historyCount = currentCommand || commandItemLayout ? 5 : longHistory ? 500 : streamBenchmark ? 100 : 20
 const memoryConnected = process.argv.includes('--memory-connected') || streamBenchmark || idleProbe
 const chatMemory = process.argv.includes('--chat-memory')
 const readonlyMemory = process.argv.includes('--readonly-memory')
@@ -347,6 +348,30 @@ async function run() {
     console.log(JSON.stringify({imageHover:{before,hovered,after:memory(),elapsedMs:ms(started),size,pixel:pixel.subarray(0,4).toString('hex')}}))
     return
   }
+  async function assertDescriptiveCommandLayout() {
+    const icon=await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),svg=row?.querySelector('svg');return {width:svg&&parseFloat(getComputedStyle(svg).width),height:svg&&parseFloat(getComputedStyle(svg).height),description:!!row?.querySelector('[data-command-description]')}})
+    assert.deepEqual(icon,{width:20,height:20,description:true})
+    const twoLineLayout=await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),icon=row.querySelector('[data-command-icon]').getBoundingClientRect(),label=row.querySelector('[data-command-label]').getBoundingClientRect(),description=row.querySelector('[data-command-description]').getBoundingClientRect();return {left:Math.abs(icon.left-description.left),center:Math.abs(icon.top+icon.height/2-label.top-label.height/2),below:description.top-icon.bottom}})
+    assert.ok(twoLineLayout.left<1&&twoLineLayout.center<1&&twoLineLayout.below>=-.5,JSON.stringify(twoLineLayout))
+  }
+  if(commandItemLayout){
+    await label('New chat')
+    await until(()=>!!document.querySelector('[data-command-id="thread-memory-chat-0"] [data-command-description]'))
+    await assertDescriptiveCommandLayout()
+    const single=await js(()=>{const row=document.querySelector('[data-command-id="settings"]'),icon=row.querySelector('[data-command-icon]').getBoundingClientRect(),label=row.querySelector('[data-command-label]').getBoundingClientRect();return {primary:!!row.querySelector('[data-command-primary]'),offset:Math.abs(icon.top+icon.height/2-label.top-label.height/2),description:!!row.querySelector('[data-command-description]')}})
+    assert.ok(!single.primary&&!single.description&&single.offset<1,JSON.stringify(single))
+    await click('[data-command-id="settings"]')
+    await click('button','Editor View')
+    await click('button','Back to app')
+    await until(()=>!!document.querySelector('nav[aria-label="Workspace activity"]'))
+    await label('Projects')
+    await click('[data-command-id="'+resizeProjectId+'"]')
+    await label('Chat history')
+    await until(()=>!!document.querySelector('[data-command-id="thread-memory-chat-0"]'))
+    assert.ok(await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),pin=document.querySelector('[data-command-id="pin-thread-memory-chat-0"]'),archive=document.querySelector('[data-command-id="archive-thread-memory-chat-0"]');return row.querySelector('[data-command-icon]')&&!row.querySelector('[data-command-primary]')&&pin?.querySelector('svg')&&archive?.querySelector('svg')&&pin.getBoundingClientRect().height===row.getBoundingClientRect().height&&archive.getBoundingClientRect().height===row.getBoundingClientRect().height}))
+    console.log('PASS: Chat recent descriptions beneath title icon, single-line command icon alignment, and Editor history action rows.')
+    return
+  }
   if(longEditor){
     let chatSpacing, chatExplorerStyle
     const readExplorerStyle=()=>js(()=>{
@@ -410,8 +435,8 @@ async function run() {
         return actions&&getComputedStyle(actions).opacity==='0'
       },point.turn)
       await label('New chat')
-      const icon=await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),svg=row?.querySelector('svg');return {width:svg&&parseFloat(getComputedStyle(svg).width),height:svg&&parseFloat(getComputedStyle(svg).height),description:!!row?.querySelector('[data-command-description]')}})
-      assert.deepEqual(icon,{width:20,height:20,description:true})
+      await assertDescriptiveCommandLayout()
+
       await win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'})
       await until(()=>!document.querySelector('dialog[open]'))
       console.log('PASS: Chat View narrower column, persisted 240px sidebar, full user-row hover and two-line icon')

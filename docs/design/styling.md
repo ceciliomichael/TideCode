@@ -16,3 +16,5 @@ Control borders and shadow rings stay consistent during interaction. The canonic
 
 For unreleased SoftSurfaceUI changes, regenerate the registry in `D:\templates\softsurface` with `pnpm registry`, then run its local CLI from `apps/desktop` to review `diff` and synchronize `update`. This keeps the installed source and hashes in `softsurface.json` aligned without publishing to npm. Do not update from an older published registry while relying on unreleased local APIs.
 
+
+Command palettes use the shared SoftSurfaceUI result layout: descriptive rows place their icon beside the title and start the second line at the icon inset; right-side metadata remains aligned, and single-line actions retain their compact geometry.

@@ -3,6 +3,7 @@
   width: min(640px, calc(100% - 32px));
   --editor-palette-row-height: 36px;
   --editor-palette-row-radius: 10px;
+  --ss-command-item-gap: 8px;
   --ss-font-size-control: 14px;
   --ss-font-size-small: 12px;
   max-height: calc(90dvh - 16px);
@@ -44,17 +45,17 @@
   min-height: 44px;
 }
 
-.palette :global([data-command-id] > [aria-hidden="true"]:first-child:has(svg)) {
+.palette :global([data-command-icon]:has(svg)) {
   width: 16px;
   height: 16px;
 }
-.palette :global([data-command-id] > [aria-hidden="true"]:first-child > svg) {
+.palette :global([data-command-icon] > svg) {
   width: 16px;
   height: 16px;
 }
-/* A two-line chat result gets a larger leading glyph, while normal items stay compact. */
-.palette :global([data-command-id]:has([data-command-description]) > [aria-hidden="true"]:first-child:has(svg)),
-.palette :global([data-command-id]:has([data-command-description]) > [aria-hidden="true"]:first-child > svg) {
+/* Descriptive results keep the primary glyph in the title row. */
+.palette :global([data-command-primary] > [data-command-icon]:has(svg)),
+.palette :global([data-command-primary] > [data-command-icon] > svg) {
   width: 20px;
   height: 20px;
 }

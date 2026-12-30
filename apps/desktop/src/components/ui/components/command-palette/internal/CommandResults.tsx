@@ -50,7 +50,11 @@ export function CommandResults({
   emptyContent: ReactNode;
 }) {
   return (
-    <div className={s.results} data-command-results="" data-navigation={keyboardNavigation ? "keyboard" : "pointer"}>
+    <div
+      className={s.results}
+      data-command-results=""
+      data-navigation={keyboardNavigation ? "keyboard" : "pointer"}
+    >
       <div id={listId} role="listbox" aria-label="Commands" aria-busy={loading}>
         {!loading &&
           groups.map(({ label, entries }) => (
@@ -68,78 +72,97 @@ export function CommandResults({
                   {label}
                 </div>
               )}
-              {entries.map(({ item, highlights }) => (
-                <div
-                  key={item.id}
-                  id={optionId(item.id)}
-                  role="option"
-                  aria-label={item.label}
-                  aria-description={
-                    [
-                      item.description,
-                      typeof item.trailingContent === "string"
-                        ? item.trailingContent
-                        : undefined,
-                      item.shortcut?.join(" + "),
-                    ]
-                      .filter(Boolean)
-                      .join(". ") || undefined
-                  }
-                  aria-current={item.current || undefined}
-                  aria-selected={item.id === activeId}
-                  aria-disabled={item.disabled || undefined}
-                  data-command-id={item.id}
-                  data-current={item.current || undefined}
-                  data-active={item.id === activeId}
-                  data-keyboard-active={keyboardNavigation && item.id === activeId || undefined}
-                  className={s.option}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onPointerMove={(event) => {
-                    if (event.pointerType === "mouse" && !item.disabled)
-                      onActive(item.id);
-                  }}
-                  onClick={() => {
-                    if (!item.disabled) onSelect(item);
-                  }}
-                >
-                  {item.icon && (
-                    <span className={s.icon} aria-hidden="true">
-                      {item.icon}
-                    </span>
-                  )}
-                  <span className={s.optionText}>
-                    <span className={s.label} data-command-label="">
-                      {item.labelContent ?? (
-                        <Highlight label={item.label} positions={highlights} />
-                      )}
-                    </span>
-                    {item.description && (
-                      <span
-                        className={s.description}
-                        data-command-description=""
-                      >
-                        {item.description}
-                      </span>
+              {entries.map(({ item, highlights }) => {
+                const icon = item.icon && (
+                  <span
+                    className={s.icon}
+                    data-command-icon=""
+                    aria-hidden="true"
+                  >
+                    {item.icon}
+                  </span>
+                );
+                const label = (
+                  <span className={s.label} data-command-label="">
+                    {item.labelContent ?? (
+                      <Highlight label={item.label} positions={highlights} />
                     )}
                   </span>
-                  {item.trailingContent != null && (
-                    <span
-                      className={s.trailing}
-                      data-command-trailing=""
-                      aria-hidden="true"
-                    >
-                      {item.trailingContent}
+                );
+                return (
+                  <div
+                    key={item.id}
+                    id={optionId(item.id)}
+                    role="option"
+                    aria-label={item.label}
+                    aria-description={
+                      [
+                        item.description,
+                        typeof item.trailingContent === "string"
+                          ? item.trailingContent
+                          : undefined,
+                        item.shortcut?.join(" + "),
+                      ]
+                        .filter(Boolean)
+                        .join(". ") || undefined
+                    }
+                    aria-current={item.current || undefined}
+                    aria-selected={item.id === activeId}
+                    aria-disabled={item.disabled || undefined}
+                    data-command-id={item.id}
+                    data-current={item.current || undefined}
+                    data-active={item.id === activeId}
+                    data-keyboard-active={
+                      (keyboardNavigation && item.id === activeId) || undefined
+                    }
+                    className={s.option}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerMove={(event) => {
+                      if (event.pointerType === "mouse" && !item.disabled)
+                        onActive(item.id);
+                    }}
+                    onClick={() => {
+                      if (!item.disabled) onSelect(item);
+                    }}
+                  >
+                    {!item.description && icon}
+                    <span className={s.optionText}>
+                      {item.description ? (
+                        <span className={s.primary} data-command-primary="">
+                          {icon}
+                          {label}
+                        </span>
+                      ) : (
+                        label
+                      )}
+                      {item.description && (
+                        <span
+                          className={s.description}
+                          data-command-description=""
+                        >
+                          {item.description}
+                        </span>
+                      )}
                     </span>
-                  )}
-                  {!!item.shortcut?.length && (
-                    <span className={s.keys}>
-                      {item.shortcut.map((key, i) => (
-                        <kbd key={i}>{key}</kbd>
-                      ))}
-                    </span>
-                  )}
-                </div>
-              ))}
+                    {item.trailingContent != null && (
+                      <span
+                        className={s.trailing}
+                        data-command-trailing=""
+                        aria-hidden="true"
+                      >
+                        {item.trailingContent}
+                      </span>
+                    )}
+                    {!!item.shortcut?.length && (
+                      <span className={s.keys}>
+                        {item.shortcut.map((key, i) => (
+                          <kbd key={i}>{key}</kbd>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ))}
       </div>
