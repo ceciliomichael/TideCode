@@ -85,7 +85,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const boundProfile = chat.active?.providerProfileId
   const modelOptions = ai.state.models.filter(model => model.enabled).map(model => ({
     value: aiModelKey(model), id: model.id, profileId: model.profileId ?? ai.state.activeId ?? '',
-    label: model.name, provider: model.providerName ?? 'ChatGPT',
+    label: model.name, provider: model.providerName ?? 'ChatGPT', providerKind: model.providerKind,
     providerLabel: model.providerName ?? ai.state.profiles.find(profile => profile.id === (model.profileId ?? ai.state.activeId))?.email ?? 'ChatGPT',
     efforts: model.efforts, supportsFastTier: model.supportsFastTier === true && model.providerKind !== 'custom', reasoningMode: model.reasoningMode, contextWindowTokens: model.contextWindowTokens,
     defaultEffort: model.defaultEffort ?? (model.efforts.includes('medium') ? 'medium' : model.efforts[0] ?? ''),
@@ -368,6 +368,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
         projectTabs={workspace.projectTabs} onChangeProjectTabs={updateProjectTabs}
         onProjects={() => setDialog('editorProjects')} onAddProject={addProject}
         wordWrap={settings.editorWordWrap} enabled={editorView} covered={settingsOpen}
+        onManageUsage={selectedModel && selectedModel.providerKind !== 'custom' ? () => void ai.manageUsage() : undefined}
         onSettings={openSettings} onNewChat={() => startChat(chat.currentProjectId)} onHistory={() => setDialog('history')}
         chatViewActions={<ChatWorkspacePanelActions active={chatTool}
           onToggle={() => {

@@ -1,0 +1,84 @@
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { setTimeout: wait } = require('node:timers/promises')
+
+delete process.env.VITE_DEV_SERVER_URL
+const tempRoot = fs.realpathSync(os.tmpdir())
+const scratch = fs.mkdtempSync(path.join(tempRoot, 'tidecode-usage-status-'))
+const home = path.join(scratch, 'home'), profile = path.join(scratch, 'profile'), project = path.join(scratch, 'Fixture')
+for (const folder of [home, profile, project]) fs.mkdirSync(folder)
+app.setPath('home', home)
+app.setPath('userData', profile)
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] })
+const opened = []
+shell.openExternal = async url => { opened.push(url) }
+const state = {
+  profiles: [{ id: 'fixture-account', label: 'Fixture', connected: true, planEnabled: true }],
+  activeId: 'fixture-account',
+  models: [
+    { id: 'gpt-fixture', name: 'GPT fixture', enabled: true, profileId: 'fixture-account', efforts: ['medium'] },
+    { id: 'gpt-fixture', name: 'Custom fixture', enabled: true, profileId: 'fixture-custom', providerKind: 'custom', providerName: 'ChatGPT', efforts: [''] },
+    { id: 'deepseek-flash', name: 'DeepSeek fixture', enabled: true, profileId: 'fixture-deepseek', providerKind: 'custom', providerPreset: 'deepseek', providerName: 'DeepSeek', efforts: [''] },
+  ],
+}
+const handle = ipcMain.handle.bind(ipcMain)
+ipcMain.handle = (name, listener) => handle(name, ['tidecode:ai:state', 'tidecode:ai:refresh-models'].includes(name)
+  ? async () => ({ ok: true, value: state }) : listener)
+
+async function until(fn, label) {
+  const end = performance.now() + 20000
+  while (performance.now() < end) {
+    const result = await fn()
+    if (result) return result
+    await wait(60)
+  }
+  throw Error('Timed out: ' + label)
+}
+
+app.once('quit', () => {
+  try {
+    const target = fs.realpathSync(scratch)
+    if (path.dirname(target) === tempRoot && path.basename(target).startsWith('tidecode-usage-status-')) {
+      fs.rmSync(target, { recursive: true, force: true })
+    }
+  } catch {}
+})
+
+app.whenReady().then(async () => {
+  await import(pathToFileURL(path.join(__dirname, '../dist-electron/main.cjs')).href)
+  const win = await until(() => BrowserWindow.getAllWindows()[0], 'desktop window')
+  const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(...' + JSON.stringify(args) + ')')
+  const click = (selector, text) => until(() => js((selector, text) => {
+    const node = [...document.querySelectorAll(selector)].find(el => el.getClientRects().length && !el.disabled && (!text || el.textContent.trim() === text))
+    if (!node) return false
+    node.click()
+    return true
+  }, selector, text), text ?? selector)
+  const label = name => click('button[aria-label="' + name + '"]')
+  const present = () => js(() => [...document.querySelectorAll('footer[aria-label="Editor status"] button')].some(el => el.getClientRects().length && el.textContent.trim() === 'Manage usage'))
+  const choose = async name => {
+    await click('button[role="combobox"][aria-label="Model"]')
+    await click('[role="option"][aria-label="' + name + '"]')
+  }
+  await label('Add project')
+  await label('Settings')
+  await click('button', 'Editor View')
+  await click('button', 'Back to app')
+  await until(present, 'ChatGPT status action')
+  await click('footer[aria-label="Editor status"] button', 'Manage usage')
+  await until(() => opened.length === 1, 'external browser request')
+  assert.deepEqual(opened, ['https://chatgpt.com/settings/usage'])
+  if (await js(() => !!document.querySelector('button[aria-label="Open AI chat"]')?.getClientRects().length)) await label('Open AI chat')
+  await choose('Custom fixture, ChatGPT')
+  await until(async () => !await present(), 'custom provider action hidden even when named ChatGPT')
+  await choose('DeepSeek fixture, DeepSeek')
+  await until(async () => !await present(), 'DeepSeek action hidden')
+  await choose('GPT fixture, ChatGPT')
+  await until(present, 'ChatGPT action restored')
+  console.log('Manage usage status action: ChatGPT only, external browser URL verified.')
+  app.exit(0)
+}).catch(error => { console.error(error); app.exit(1) })

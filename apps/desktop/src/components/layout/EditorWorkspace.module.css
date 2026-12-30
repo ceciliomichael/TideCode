@@ -34,6 +34,7 @@
 .gitBranch:focus-visible { outline: 1px solid var(--ss-muted); outline-offset: -1px; }
 .gitBranch svg { flex: none; }
 .gitBranch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manageUsage { flex: none; }
 .chatLayout, .editorLayout { --terminal-height: 260px; }
 .chatLayout {
   display: grid;

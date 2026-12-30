@@ -1,6 +1,6 @@
 import { Activity, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Code, FileDiff, Eye, Files, FolderOpen, GitBranch, History, Layers, PanelRight, Plus, Search, Settings, SquarePen, Terminal } from 'lucide-react'
+import { ChevronRight, Code, ExternalLink, FileDiff, Eye, Files, FolderOpen, GitBranch, History, Layers, PanelRight, Plus, Search, Settings, SquarePen, Terminal } from 'lucide-react'
 import { useEditorProjectFiles } from '../../hooks/useEditorProjectFiles'
 import { useNotificationMessage } from '../../hooks/useNotificationMessage'
 import { workspaceNotifications } from '../../shared/notifications'
@@ -173,6 +173,7 @@ interface EditorWorkspaceProps {
   covered: boolean
   onNewChat: () => void
   onSettings: () => void
+  onManageUsage?: () => void
   onHistory: () => void
   renderHeader: (actions: ReactNode) => ReactNode
   children: ReactNode
@@ -219,7 +220,7 @@ function EditorDocumentStatus({ filename, editor, retained }: {
 }
 
 export function EditorWorkspace({
-  project, gitTaskModel, hasProjects, onProjects, onAddProject, enabled, wordWrap, covered, onNewChat, onSettings, onHistory,
+  project, gitTaskModel, hasProjects, onProjects, onAddProject, enabled, wordWrap, covered, onNewChat, onSettings, onManageUsage, onHistory,
   children, renderHeader, chatViewActions, chatTool, chatSourceOpen, onSelectChatTool, onOpenChatSourcePanel, onCloseChatSourceTab, onOpenChatDiffPanel, onCloseChatDiffPanel,
   layout, onLayoutChange, projectTabs, onChangeProjectTabs, revertedDiffs,
 }: EditorWorkspaceProps) {
@@ -1306,6 +1307,10 @@ export function EditorWorkspace({
       {branchName && <button type="button" className={styles.gitBranch} title="Switch branch" aria-label={'Git branch: ' + branchName}
         aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
         <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>
+      </button>}
+      {onManageUsage && <button type="button" className={styles.gitBranch + ' ' + styles.manageUsage}
+        title="Open ChatGPT usage in your browser" onClick={onManageUsage}>
+        <ExternalLink size={13} aria-hidden="true" /><span>Manage usage</span>
       </button>}
       <EditorDocumentStatus filename={statusFile}
         editor={statusFile && searchEditor?.projectId === openProjectId && searchEditor?.path === statusFile ? searchEditor.editor : undefined}
