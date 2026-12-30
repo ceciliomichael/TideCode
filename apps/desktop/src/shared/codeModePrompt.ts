@@ -1,4 +1,4 @@
-import { maxMcpFunctionNameLength } from './mcpNames.ts'
+import { maxDescribeFunctionNameLength } from './mcpNames.ts'
 
 export const codeModeToolInstructions = [
   '<tool_instructions>',
@@ -34,7 +34,7 @@ export const listInputSchema = {type:'object',properties:{
 },required:[],additionalProperties:false} as const
 export const describeDescription = 'Show exact usage in exec.code for a listed, not-yet-described function. Terminal and Skills return their related group.'
 export const describeInputSchema = {type:'object',properties:{
-  name:{type:'string',minLength:1,maxLength:maxMcpFunctionNameLength,description:'Exact function name from the preflight catalog or an earlier List result.'},
+  name:{type:'string',minLength:1,maxLength:maxDescribeFunctionNameLength,description:'Exact listed function name, with or without tools. prefix (read or tools.read).'},
 },required:['name'],additionalProperties:false} as const
 
 export const codeModeToolDefinitions = [

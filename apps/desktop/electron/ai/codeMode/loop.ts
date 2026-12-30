@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { maxMcpFunctionNameLength } from '../../../src/shared/mcpNames.ts'
+import { maxDescribeFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
 import type { AiContextEstimate, AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
 import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, listDescription, listInputSchema, describeDescription, describeInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
@@ -36,7 +36,7 @@ function invalidCallReason(call: ToolCall): string | undefined {
     return
   }
   if(call.toolName==='describe'){
-    if(Object.keys(input).some(key=>key!=='name')||typeof input.name!=='string'||!input.name||input.name.length>maxMcpFunctionNameLength)return 'Describe expects one exact function name.'
+    if(Object.keys(input).some(key=>key!=='name')||typeof input.name!=='string'||!input.name||input.name.length>maxDescribeFunctionNameLength)return 'Describe expects one exact function name.'
     return
   }
   if (Object.keys(input).some(key => key !== 'code')) return 'exec received unexpected argument fields.'

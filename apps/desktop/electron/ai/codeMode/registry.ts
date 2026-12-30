@@ -1,4 +1,4 @@
-import { isMcpFunctionName, maxMcpFunctionNameLength } from '../../../src/shared/mcpNames.ts'
+import { isMcpFunctionName, maxDescribeFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
 import { skillContracts } from '../../../src/shared/skillFunctions.ts'
 import type { SkillsStore } from '../../skills/store.ts'
@@ -251,7 +251,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       }
       if (name === 'describe') {
         fields(args,['name'])
-        const toolName=string(args.name,'tool name',maxMcpFunctionNameLength)
+        const toolName=string(args.name,'tool name',maxDescribeFunctionNameLength).replace(/^tools\./,'')
         const contract=contracts.find(item=>item.name===toolName)
         if(!contract)fail('Unknown or unavailable function. Use list to discover exact names.')
         const availableContract=contract!

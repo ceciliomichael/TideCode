@@ -830,3 +830,21 @@ test('Describe returns complete enabled terminal and Skills groups while workspa
   const restricted=createWorkspaceRegistry(async()=>root,undefined,policy).dispatch
   for(const name of ['terminal','monitor','skill_list','skill_load'])assert.equal((await restricted('describe',{name},abort())).status,'error')
 })
+
+test('Describe accepts exact names with or without the tools prefix',async t=>{
+  const root=await fixture(t)
+  const {createWorkspaceRegistry}=await registry
+  const {mcpFunctionName}=await import('../src/shared/mcpNames.ts')
+  const name=mcpFunctionName('Example','read.file')
+  const mcp={contracts:()=>[{name,category:'mcp',description:'Read remote file.',inputSchema:{type:'object'},example:{code:'return await tools.'+name+'({})'}}]}
+  const policy={mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()}
+  const {dispatch}=createWorkspaceRegistry(async()=>root,undefined,policy,8192,undefined,{manager:{},scope:{}},mcp,{})
+  for(const exact of ['read','create_file','terminal','monitor','skill_list','skill_load',name]){
+    const actual=await dispatch('describe',{name:exact},abort())
+    assert.notEqual(actual.status,'error')
+    assert.deepEqual(await dispatch('describe',{name:'tools.'+exact},abort()),actual)
+  }
+  for(const invalid of ['tools.tools.read','tools.unknown','tools.Read','tools.mcp.Missing.read']){
+    assert.equal((await dispatch('describe',{name:invalid},abort())).status,'error')
+  }
+})

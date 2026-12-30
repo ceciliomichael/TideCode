@@ -3,6 +3,7 @@
 // automatic JavaScript protocol properties so serialization/await cannot
 // invoke a tool accidentally. Reserve the escape prefix itself as well.
 export const maxMcpFunctionNameLength = 2048
+export const maxDescribeFunctionNameLength = maxMcpFunctionNameLength + 'tools.'.length
 function key(name:string){
   return name==='then'||name==='toJSON'||name.startsWith('$')?'$'+name:name
 }
