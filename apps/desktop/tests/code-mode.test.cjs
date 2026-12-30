@@ -340,6 +340,14 @@ test('root and relative path aliases share canonical scope, including absolute p
     assert.equal(projectReference(root,alias),'')
     assert.deepEqual(await dispatch('dir',{path:alias},abort()),original)
   }
+  await mkdir(path.join(root,'@'))
+  await writeFile(path.join(root,'@','literal.txt'),'Literal path')
+  for(const alias of ['@','@/','@/src','./@','@\\src']){
+    const failure=await dispatch('dir',{path:alias},abort())
+    assert.equal(failure.status,'error')
+    assert.match(failure.message,/Use "\." or "@workspace"/)
+  }
+  assert.equal((await dispatch('read',{path:path.join(root,'@','literal.txt')},abort())).text,'Literal path')
   for(const alias of ['src','./src/','src//','src/./','.\\src\\','@workspace/src','@workspace\\src\\',path.join(root,'src')+path.sep]){
     assert.equal(projectReference(root,alias),'src')
     assert.equal((await dispatch('dir',{path:alias},abort())).kind,'directory')

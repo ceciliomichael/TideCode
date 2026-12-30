@@ -1,6 +1,6 @@
 export const readContracts = [
   { name: 'read', category: 'workspace', description: 'Read text or image; attachment aliases read-only.', parameters: { path: 'string', startLine: 'number?', lineCount: 'number?' }, result: 'text,startLine,endLine,totalLines,revision,limited or image pixels + metadata; missing leaf: NOT_FOUND', example: {code: 'return await tools.read({path:"src/index.ts"})'} },
-  { name: 'dir', category: 'workspace', description: 'List directory entries, not file contents.', parameters: { path: 'string', limit: 'number? (100/256 max)', cursor: 'string?' }, result: 'entries:[{name,kind}],nextCursor(null at end)', example: {code:'return await tools.dir({path:"."})'} },
+  { name: 'dir', category: 'workspace', description: 'List directory entries, not file contents. Use "." or "@workspace" for the project root, not "@".', parameters: { path: 'string', limit: 'number? (100/256 max)', cursor: 'string?' }, result: 'entries:[{name,kind}],nextCursor(null at end)', example: {code:'return await tools.dir({path:"."})'} },
   { name: 'search', category: 'workspace', description: 'Search file names or file text.', parameters: { query: 'string', path: 'string?', mode: '"files"|"content"?', regex: 'boolean?', caseSensitive: 'boolean?', limit: 'number?' }, result: 'matches(path,line,text),limited', example: {code: 'return await tools.search({query:"theme"})'} },
 ] as const
 

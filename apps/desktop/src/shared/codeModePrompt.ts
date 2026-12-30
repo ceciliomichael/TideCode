@@ -2,7 +2,7 @@ import { maxMcpFunctionNameLength } from './mcpNames.ts'
 
 export const codeModeToolInstructions = [
   '<tool_instructions>',
-  'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Paths: relative or @workspace for project root, absolute otherwise. Read @attachments/<name> for images.',
+  'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Use "." for the project root (or "@workspace"); "@" alone is not a root path. Use relative paths in the project and absolute paths outside. Read @attachments/<name> for images.',
   'Already described functions need no discovery. When the user mentions an unfamiliar service or tool, or you need another capability, search list by name and action before assuming it is unavailable. Try a shorter query if needed. Call list and describe directly, not inside exec. Describe only relevant unfamiliar functions; put the exec example in exec.code with real argument values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
   '</tool_instructions>',
 ].join('\n')

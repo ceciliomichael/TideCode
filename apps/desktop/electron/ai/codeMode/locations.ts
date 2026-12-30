@@ -35,6 +35,8 @@ export function location(workspace:string|null,value:unknown,allowExternal:boole
   const raw=string(value,'path')
   if(raw.split(/[\\/]/).includes('..')||/^[\\/]{2}[?.][\\/]/.test(raw))fail('Use an ordinary absolute path, not traversal or a device path.')
   if(process.platform==='win32'&&path.isAbsolute(raw)&&!/^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(raw))fail('Specify the drive or UNC share explicitly.')
+  if(!path.isAbsolute(raw)&&raw.split(/[\\/]/).filter(segment=>segment!==''&&segment!=='.')[0]==='@')
+    fail('Use "." or "@workspace" for the project root, not "@". For a real @ path, use its absolute path.')
   if(workspace&&(!path.isAbsolute(raw)||insidePath(workspace,raw))){
     const relative=projectReference(workspace,raw)
     return {root:workspace,relative,display:relative,external:false}
