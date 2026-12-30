@@ -113,12 +113,12 @@ test('custom provider structured exec round trip preserves matched result and st
 test('real hidden preflight arrives as matched tool-call/results before a model that calls no tools',async t=>{
   const root=await fixture(t)
   await writeFile(path.join(root,'AGENTS.md'),'PRELOADED PROJECT RULE')
-  const [{WorkspaceInstructionCache},{describePreflight,initialPreflightMessages},{runCodeMode},{streamCustomChat},{createWorkspaceRegistry}]=await Promise.all([
+  const [{WorkspaceInstructionCache},{listPreflight,initialPreflightMessages},{runCodeMode},{streamCustomChat},{createWorkspaceRegistry}]=await Promise.all([
     import('../electron/ai/codeMode/workspaceInstructions.ts'),import('../electron/ai/codeMode/preflight.ts'),loop,custom,registry
   ])
   const hidden=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>{throw Error('approval')},apply:async()=>{throw Error('write')},recycle:async()=>{throw Error('delete')}})
   const reads=await new WorkspaceInstructionCache().read('thread',root,abort())
-  const codeModePreflight=initialPreflightMessages(await describePreflight(hidden.dispatch,false,abort()),reads)
+  const codeModePreflight=initialPreflightMessages(await listPreflight(hidden.dispatch,false,abort()),reads)
   let requests=0,calls=0,saved=[]
   await runCodeMode({...req,codeModePreflight},16384,true,abort(),()=>{},async()=>{calls++;return null},
     (r,s,e,step)=>streamCustomChat(profile,model,r,s,e,async(_url,init)=>{
@@ -129,12 +129,13 @@ test('real hidden preflight arrives as matched tool-call/results before a model 
       assert.equal(payload.messages[2].role,'user')
       assert.match(payload.messages[2].content,/Root AGENTS[.]md instructions are available. Strictly follow/)
       const generated=payload.messages[3].tool_calls
-      assert.equal(generated.length,6)
-      assert.deepEqual(generated.map(c=>c.function.name),[...Array(5).fill('describe'),'exec'])
+      assert.equal(generated.length,2)
+      assert.deepEqual(generated.map(c=>c.function.name),['list','exec'])
       const results=payload.messages.filter(m=>m.role==='tool')
       assert.deepEqual(results.map(m=>m.tool_call_id),generated.map(c=>c.id))
-      assert.match(results[2].content,/tools.create_file/)
-      assert.match(results[5].content,/PRELOADED PROJECT RULE/)
+      assert.match(results[0].content,/create_file:/)
+      assert.doesNotMatch(results[0].content,/Params:|return await tools[.]/)
+      assert.match(results[1].content,/PRELOADED PROJECT RULE/)
       assert.equal(payload.messages.at(-1).content,req.messages[0].content)
       return customSSE([[{content:'Done.'}],[{},'stop']])
     },step),async messages=>{saved.push(structuredClone(messages))})
@@ -239,15 +240,15 @@ test('system instructions remain stable and saved user messages stay unchanged',
   assert.deepEqual(requests[0].messages,requests[1].messages)
 })
 
-test('compact primer and actual preflight contracts expose executable examples', async t => {
+test('compact primer and actual preflight list require on-demand executable contracts', async t => {
   const root=await fixture(t)
-  const [{codeModeExample,codeModePrompt},{executeCodeMode},{createWorkspaceRegistry},{describePreflight}]=await Promise.all([prompt,executor,registry,import('../electron/ai/codeMode/preflight.ts')])
+  const [{codeModeExample,codeModePrompt},{executeCodeMode},{createWorkspaceRegistry},{listPreflight}]=await Promise.all([prompt,executor,registry,import('../electron/ai/codeMode/preflight.ts')])
   const {workspaceContracts,terminalContracts}=await import('../src/shared/workspaceFunctions.ts')
   const {createContextSystemText}=await import('../src/shared/contextSystem.ts')
   const estimate=JSON.parse(createContextSystemText(codeModeExample,true))
   assert.deepEqual(estimate.example,codeModeExample)
   assert.equal(estimate.system,codeModePrompt)
-  assert.equal(estimate.preflight.length,workspaceContracts.length+terminalContracts.length)
+  assert.equal(estimate.preflight.length,3)
   assert.equal(codeModeExample.length,1)
   assert.match(codeModePrompt,/Call list and describe directly/)
   assert.doesNotMatch(codeModePrompt,/tools\.(list|describe)/)
@@ -255,12 +256,13 @@ test('compact primer and actual preflight contracts expose executable examples',
   assert.match(codeModeExample[0].content,/Exec takes only code/)
   const fakeTerminal={manager:{},scope:{}}
   const hidden=createWorkspaceRegistry(async()=>root,undefined,{mode:'Manual',ask:async()=>{throw Error('approval')},apply:async()=>{throw Error('write')},recycle:async()=>{throw Error('delete')}},8192,undefined,fakeTerminal)
-  const described=await describePreflight(hidden.dispatch,true,abort())
-  assert.deepEqual(described.map(c=>c.result.name),[...workspaceContracts,...terminalContracts].map(c=>c.name))
+  const listed=await listPreflight(hidden.dispatch,true,abort())
+  assert.deepEqual(listed.flatMap(c=>c.result.tools.map(t=>t.name)),[...workspaceContracts,...terminalContracts].map(c=>c.name))
+  assert.ok(listed.every(c=>c.toolName==='list'&&c.result.nextCursor===null&&c.result.tools.every(t=>!('parameters' in t))))
   for(const contract of [...workspaceContracts,...terminalContracts]){
     assert.ok(!codeModePrompt.includes('tools.'+contract.name+'('))
     assert.ok(!codeModeExample[0].content.includes(JSON.stringify(contract.example)))
-    assert.deepEqual(described.find(c=>c.input.name===contract.name).result.example,contract.example)
+    assert.deepEqual((await hidden.dispatch('describe',{name:contract.name},abort())).example,contract.example)
   }
   const reg=createWorkspaceRegistry(async()=>root,undefined,{
     mode:'Full access',recycle:async()=>{throw Error('Unexpected delete')},ask:async()=>{throw Error('Unexpected approval')},

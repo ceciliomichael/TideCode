@@ -68,13 +68,13 @@ test('actual Code Mode dispatch preflight, discovery, load and read aliases with
   await store.toggle('website-design',true)
   const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
   const {executeCodeMode}=await import('../electron/ai/codeMode/executor.ts')
-  const {describePreflight,previewDescribePreflight}=await import('../electron/ai/codeMode/preflight.ts')
+  const {listPreflight,previewListPreflight}=await import('../electron/ai/codeMode/preflight.ts')
   const receipts=[]
   const registry=createWorkspaceRegistry(async()=>project,async r=>receipts.push(r),{mode:'Manual',ask:async()=>{throw Error('read must not require approval')},apply:async()=>{throw Error('no write')},recycle:async()=>{throw Error('no delete')}},8192,undefined,undefined,undefined,store)
   const dispatch=registry.dispatch
-  const described=await describePreflight(dispatch,false,signal(),true)
-  assert.deepEqual(described,previewDescribePreflight(false,true))
-  assert.deepEqual(described.slice(-2).map(c=>c.input.name),['skill_list','skill_load'])
+  const described=await listPreflight(dispatch,false,signal(),true)
+  assert.deepEqual(described,previewListPreflight(false,true))
+  assert.deepEqual(described.find(c=>c.input.category==='skills').result.tools.map(tool=>tool.name),['skill_list','skill_load'])
   assert.equal((await dispatch('list',{query:'find skills'},signal())).tools[0].name,'skill_list')
   assert.equal((await dispatch('list',{query:'load skill'},signal())).tools[0].name,'skill_load')
   assert.equal((await dispatch('list',{category:'skills'},signal())).tools.length,2)

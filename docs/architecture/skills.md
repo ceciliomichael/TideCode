@@ -25,7 +25,7 @@ The host validates UTF-8 and YAML, rejects filesystem links/special files and bo
 
 ## Code Mode
 
-The fixed hidden preflight describes two functions (no skill contents or full catalog in the system prefix):
+The fixed hidden preflight lists two skill functions by name and short purpose (no full contracts or installed skill contents in the prefix). Tide describes each needed function on demand:
 
 - `tools.skill_list({query?, limit?, cursor?})`: returns matching enabled names and concise descriptions; limit defaults to five and ranges from 1 to 10, with a query/catalog-bound cursor and output budget.
 - `tools.skill_load({name, startLine?})`: loads the requested enabled skill's instructions and returns its `@skills/<name>` folder alias. Large instruction documents are explicitly paged with nextStartLine; no silent truncation.

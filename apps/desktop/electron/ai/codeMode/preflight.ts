@@ -3,27 +3,25 @@ import { createHash } from 'node:crypto'
 import { codeModeToolName, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { workspaceContracts, terminalContracts } from '../../../src/shared/workspaceFunctions.ts'
 import { skillContracts } from '../../../src/shared/skillFunctions.ts'
+import { builtinCatalogPreflight } from '../../../src/shared/builtinCatalog.ts'
 import type { CodeModeDispatch } from './registry.ts'
 
-export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}})&{result:unknown}
+export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}}|{toolName:"list";input:{category:string;limit:number}})&{result:unknown}
 
-/** Describe each canonical available function through the actual registry. Each result has its
- * own matching native Describe call. */
-export function previewDescribePreflight(terminalEnabled:boolean,skillsEnabled=false):PreflightCall[] {
-  return [...workspaceContracts,...(terminalEnabled?terminalContracts:[]),...(skillsEnabled?skillContracts:[])].map(contract=>({
-    toolName:'describe',input:{name:contract.name},result:{kind:'tool-description',...contract}
-  }))
+export function previewListPreflight(terminalEnabled:boolean,skillsEnabled=false):PreflightCall[]{
+  return builtinCatalogPreflight(terminalEnabled,skillsEnabled)
 }
 
-export async function describePreflight(dispatch:CodeModeDispatch,terminalEnabled:boolean,signal:AbortSignal,skillsEnabled=false):Promise<PreflightCall[]> {
-  const contracts=[...workspaceContracts,...(terminalEnabled?terminalContracts:[]),...(skillsEnabled?skillContracts:[])]
+/** Actual matched native List results, not an injected full tool schema.
+ * Separate categories exclude MCP and avoid cursor or provider dependencies. */
+export async function listPreflight(dispatch:CodeModeDispatch,terminalEnabled:boolean,signal:AbortSignal,skillsEnabled=false):Promise<PreflightCall[]>{
   const results:PreflightCall[]=[]
-  for(const {name} of contracts){
+  for(const call of builtinCatalogPreflight(terminalEnabled,skillsEnabled)){
     signal.throwIfAborted()
-    const result=await dispatch('describe',{name},signal)
-    if(!result||typeof result!=='object'||(result as {kind?:unknown}).kind!=='tool-description'||(result as {name?:unknown}).name!==name)
-      throw new Error('Could not describe TideCode function: '+name)
-    results.push({toolName:"describe",input:{name},result})
+    const result=await dispatch('list',call.input,signal)
+    if(JSON.stringify(result)!==JSON.stringify(call.result))
+      throw new Error('Could not list the complete TideCode '+call.input.category+' catalog.')
+    results.push({...call,result})
   }
   return results
 }
@@ -68,7 +66,12 @@ export type PreflightCheckpoint = {
 const hash = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,generation:number,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]):PreflightCheckpoint|undefined {
-  const descriptionsHash=hash(descriptions)
+  // Include the full host-side contracts in the opaque checkpoint hash, not
+  // the provider payload. Parameter changes can invalidate earlier Describe
+  // results even when the public catalog's short purposes stay the same.
+  const categories=new Set(descriptions.flatMap(call=>call.toolName==='list'?[call.input.category]:[]))
+  const contracts=[...workspaceContracts,...terminalContracts,...skillContracts].filter(contract=>categories.has(contract.category))
+  const descriptionsHash=hash([descriptions,contracts])
   // Read revisions deliberately include filesystem identity and timestamps for
   // mutation safety. Only path/content/coverage matters to instruction context.
   const instructionsHash=hash(instructions.map(call=>{
@@ -81,7 +84,7 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
   const instructionsChanged=instructionsHash!==previous.instructionsHash
   if(!contractsChanged&&!instructionsChanged)return undefined
   const notice=[
-    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current described contracts below; earlier function descriptions and tool-use instructions are superseded.']:[]),
+    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current tool catalog below and describe needed functions again; earlier contracts and catalog entries are superseded.']:[]),
     ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. '+strictWorkspaceGuidance+' Earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
   ].join(' ')
   const calls=[...(contractsChanged?descriptions:[]),...(instructionsChanged?instructions:[])]

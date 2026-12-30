@@ -59,14 +59,14 @@ test('preflight respects actual files and aborts; matched hidden read results ne
   assert.doesNotMatch(JSON.stringify(codeModeExample),/CURRENT RULE|INSTRUCTIONS.md/)
 })
 
-test('static preview Describe contracts equal real guarded registry results',async()=>{
-  const {describePreflight,previewDescribePreflight}=await import('../electron/ai/codeMode/preflight.ts')
+test('static preview built-in catalog equals real guarded registry results',async()=>{
+  const {listPreflight,previewListPreflight}=await import('../electron/ai/codeMode/preflight.ts')
   const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
   const registry=createWorkspaceRegistry(async()=>null,undefined,{mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()})
-  assert.deepEqual(previewDescribePreflight(false),await describePreflight(registry.dispatch,false,signal()))
+  assert.deepEqual(previewListPreflight(false),await listPreflight(registry.dispatch,false,signal()))
 })
 test('empty and whitespace-only AGENTS.md never enter the preflight; blanking revokes prior instructions',async t=>{
-  const {nextPreflightCheckpoint,initialPreflightMessages,previewDescribePreflight}=await import('../electron/ai/codeMode/preflight.ts')
+  const {nextPreflightCheckpoint,initialPreflightMessages,previewListPreflight}=await import('../electron/ai/codeMode/preflight.ts')
   const root=await fixture(t),name=path.join(root,'AGENTS.md')
   const cache=new WorkspaceInstructionCache()
   await writeFile(name,'')
@@ -77,7 +77,7 @@ test('empty and whitespace-only AGENTS.md never enter the preflight; blanking re
   await writeFile(name,'CURRENT RULE')
   const first=await cache.read('a',root,signal())
   assert.equal(first[0].result.text,'CURRENT RULE')
-  const descriptions=previewDescribePreflight(false)
+  const descriptions=previewListPreflight(false)
   const initial=nextPreflightCheckpoint(undefined,0,descriptions,first)
   assert.deepEqual(initial.messages,initialPreflightMessages(descriptions,first))
   assert.equal(initial.messages[0].role,'user')

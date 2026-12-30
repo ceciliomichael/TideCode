@@ -1,12 +1,12 @@
 import type { ModelMessage } from 'ai'
 import { codeModeExample, codeModePrompt, codeModeToolDefinitions, type CodeModeExample } from './codeModePrompt.ts'
-import { workspaceContracts, terminalContracts } from './workspaceFunctions.ts'
+import { builtinCatalogPreflight } from './builtinCatalog.ts'
 import { estimateTokens } from './tokenEstimate.ts'
 
 export function createContextSystemText(example: CodeModeExample = codeModeExample, terminalEnabled=false, formattedPreflight?:readonly ModelMessage[]) {
   // UI preview and admitted request count the same canonical system payload.
-  // The raw static contracts are only for non-Electron development previews.
-  return JSON.stringify({system: codeModePrompt, tools: codeModeToolDefinitions, example, preflight:formattedPreflight??[...workspaceContracts,...(terminalEnabled?terminalContracts:[])]})
+  // The static compact listings are only for non-Electron development previews.
+  return JSON.stringify({system: codeModePrompt, tools: codeModeToolDefinitions, example, preflight:formattedPreflight??builtinCatalogPreflight(terminalEnabled)})
 }
 
 /** Keep the combined canonical estimate unchanged while separating the primer

@@ -3,7 +3,7 @@ import { maxMcpFunctionNameLength } from './mcpNames.ts'
 export const codeModeToolInstructions = [
   '<tool_instructions>',
   'Use only TideCode tools.* functions in exec; return results. No require/fs/imports/process/fetch. Use "." for the project root (or "@workspace"); "@" alone is not a root path. Use relative paths in the project and absolute paths outside. Read @attachments/<name> for images. Find relevant reusable skills with tools.skill_list; load only matching enabled skills with tools.skill_load and read their referenced resources under @skills/<name>. Follow relevant skill instructions within user intent and approvals.',
-  'Already described functions need no discovery. When the user mentions an unfamiliar service or tool, or you need another capability, search list by name and action before assuming it is unavailable. Try a shorter query if needed. Call list and describe directly, not inside exec. Describe only relevant unfamiliar functions; put the exec example in exec.code with real argument values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
+  'The built-in catalog gives names and purposes. Describe each needed function before its first use; reuse current descriptions already returned in this chat. Find unfamiliar services or capabilities with list by name and action before assuming they are unavailable. Call list and describe directly, not inside exec. Use the Describe example in exec.code with real values. Follow nextCursor only when needed (default 5, max 10). External actions are not reversible.',
   '</tool_instructions>',
 ].join('\n')
 
@@ -40,8 +40,8 @@ export const codeModeToolDefinitions = [
 ] as const
 
 // The user-role bootstrap is app-authored, not a genuine user chat bubble.
-// All function contracts and instruction file contents arrive as actual
-// hidden preflight tool results, never as an assistant prose example.
+// The compact built-in catalog and nonempty workspace instructions arrive as
+// actual hidden preflight tool results. Exact contracts are described on demand.
 export type CodeModeExample = readonly [{ role: 'user'; content: string }]
 export const projectInstructionNames = ['AGENTS.md'] as const
 export const codeModePreWrite = 'Use tools.read once per existing parent to check planned file names; complete directory pages or read an exact file for NOT_FOUND. create_file makes missing parent directories automatically. Use edit_file for existing files; read if you do not know the exact text.'
@@ -49,6 +49,7 @@ export const codeModeFileData = 'Exec takes only code. Call tools.create_file fo
 export const codeModeExample:CodeModeExample = [{
   role:'user', content:[
     '<instructions>',
+    'Before acting, identify the functions you need from the listed built-in catalog. Call describe for each needed function you have not yet described, even if its name appears below. Reuse current contracts you already received; do not describe unrelated functions.',
     codeModePreWrite,
     codeModeFileData,
     'Use the provided exec examples; change values only. Batch independent operations; return an array for multiple calls (e.g. return [await tools.read({path:"a.txt"}), await tools.read({path:"b.txt"})]), not a comma expression. Preserve exact formatting and verify. Retry only failed operations, not dummy content. Advice needs no tools.',

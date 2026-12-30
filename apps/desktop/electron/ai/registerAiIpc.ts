@@ -2,7 +2,7 @@ import type { SkillsStore } from '../skills/store'
 import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
-import { describePreflight, initialPreflightMessages, previewDescribePreflight } from './codeMode/preflight'
+import { listPreflight, initialPreflightMessages, previewListPreflight } from './codeMode/preflight'
 import { estimateTokens, tokensForCharacters } from '../../src/shared/tokenEstimate'
 import { contextPrefixEstimate } from '../../src/shared/contextSystem'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
@@ -203,7 +203,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const saved=await history.initialProviderPreflight(threadId,projectId,beforeTurnId as string|undefined)
       const terminalEnabled=process.platform==='win32'
       const root=saved===undefined?await workspaceRoot(projectId):null
-      const preflight=saved??initialPreflightMessages(previewDescribePreflight(terminalEnabled,!!skills),await instructionCache.read(threadId,root,signal))
+      const preflight=saved??initialPreflightMessages(previewListPreflight(terminalEnabled,!!skills),await instructionCache.read(threadId,root,signal))
       signal.throwIfAborted()
       const {materializeReadImages,replayHistorySize}=await import('./codeMode/visionTransport')
       const formatted=await materializeReadImages(preflight,false,undefined,signal)
@@ -844,7 +844,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           try{return await registry.dispatch(...args)}
           finally{activeDispatches--;flushReceipts()}
         }
-        // Hidden preflight uses the actual registry and guarded Read, but no
+        // Hidden preflight uses the actual registry List and guarded Read, but no
         // receipt callback and no mutation capabilities. Do not persist the
         // app-generated tool call records as genuine model activity.
         const instructionRoot=await workspaceRoot(start.projectId)
@@ -853,11 +853,11 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           apply:async()=>{throw new Error('Preflight cannot write files.')},
           recycle:async()=>{throw new Error('Preflight cannot delete files.')},
         },discoveryBudget,undefined,terminal,undefined,skills)
-        const described=await describePreflight(hiddenRegistry.dispatch,Boolean(terminal),controller.signal,!!skills)
+        const catalog=await listPreflight(hiddenRegistry.dispatch,Boolean(terminal),controller.signal,!!skills)
         const instructions=await instructionCache.read(start.threadId,instructionRoot,controller.signal)
         if(instructionRoot!==await workspaceRoot(start.projectId))throw new WorkspaceAccessError('The project location changed while reading workspace instructions.')
         controller.signal.throwIfAborted()
-        const preflight=await history.prepareProviderPreflight(request.id,described,instructions)
+        const preflight=await history.prepareProviderPreflight(request.id,catalog,instructions)
         request.codeModePreflight=preflight.initial
         codeModeHistory.push(...preflight.update)
         controller.signal.throwIfAborted()
