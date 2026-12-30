@@ -865,6 +865,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         let summaryConnection: Awaited<ReturnType<typeof resolveConnection>> | undefined
         const compaction=compactionSettings?.enabled?{
           settings:compactionSettings, model:summarySelection.modelId,
+          ...(summarySelection.profileId===start.profileId&&summarySelection.modelId===start.model?{reusePrefix:{effort:summarySelection.effort||undefined}}:{}),
           summarize:async(olderHistory:ModelMessage[],signal:AbortSignal,maxSummaryTokens=1400)=>{
             summaryConnection??=compactionSettings.model?await untilCancelled(resolveConnection(summarySelection.profileId,summarySelection.modelId,summarySelection.effort,false),signal):connection
             const selected=summaryConnection

@@ -13,6 +13,7 @@ import type { CodeModeDispatch } from './registry.ts'
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
 import type { ContextCompactionSettings, CompactionReceipt } from '../../../src/shared/contextCompaction.ts'
 import { isSummary, compactionThreshold, planCompaction, summaryMessage, type CompactionPlan } from './compaction.ts'
+import { cachedSummaryMessage, validateContextSummary } from '../tasks/contextSummary.ts'
 
 export const codeModeTools = {
   [codeModeToolName]: tool({ description: execDescription, inputSchema: jsonSchema<CodeModeInput>({ ...execInputSchema, required: [...execInputSchema.required] }) }),
@@ -62,6 +63,8 @@ class CompactionRequested extends ContextLimitError {
   readonly beforeTokens:number
   constructor(limit:number, plan:CompactionPlan, beforeTokens:number) { super(limit);this.plan=plan;this.beforeTokens=beforeTokens }
 }
+/** The full prefix plus summary request leaves too little reply room. */
+class CachedSummaryTooLarge extends ContextLimitError {}
 class CompactionRejected extends ContextLimitError {
   constructor(limit:number, reason:string) {
     super(limit)
@@ -71,6 +74,7 @@ class CompactionRejected extends ContextLimitError {
 export interface CodeModeCompaction {
   settings: ContextCompactionSettings
   model: string
+  reusePrefix?: { effort?: string }
   summarize: (olderHistory:ModelMessage[], signal:AbortSignal, maxSummaryTokens:number) => Promise<string>
   save: (projectedHistory:ModelMessage[], stepCount:number, marker:CompactionReceipt, estimate:AiContextEstimate) => Promise<void>
 }
@@ -214,6 +218,43 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     }
     return body
   }
+  // Same-account/model summarization keeps the actual provider prefix, including
+  // schemas and replay items. The appended request and response are temporary;
+  // the summary stream never enters the normal dispatcher or saved steps.
+  const summarizeAtBoundary=async(plan:CompactionPlan,materialized:ModelMessage[])=>{
+    if(compaction?.reusePrefix){
+      let text='',outcome:StepOutcome|undefined
+      try {
+        await stream({...request,system:codeModePrompt,effort:compaction.reusePrefix.effort},signal,event=>{
+          signal.throwIfAborted()
+          if(event.type==='text'){
+            text+=event.delta
+            if(estimateTokens(text)>plan.maxSummaryTokens+256)throw new CompactionRejected(contextWindow,'The summary exceeded its output budget.')
+          }
+        },{
+          messages:[...materialized,cachedSummaryMessage(plan.maxSummaryTokens)],imageCount,
+          admit:async body=>{
+            signal.throwIfAborted()
+            const serialized=JSON.parse(body) as Record<string,unknown>
+            if(custom)serialized.max_tokens=contextWindow
+            const used=estimateTokens(textForEstimate(serialized))+imageTokens
+            const available=Math.min(options?.maxOutputTokens??contextWindow,contextWindow-used-margin)
+            if(available<plan.maxSummaryTokens)throw new CachedSummaryTooLarge(contextWindow)
+            if(custom){serialized.max_tokens=available;return JSON.stringify(serialized)}
+            return body
+          },
+          complete:result=>{outcome=result},
+        })
+        signal.throwIfAborted()
+        if(!outcome||outcome.finishReason!=='stop'||outcome.calls.length)
+          throw new CompactionRejected(contextWindow,'The summary request did not finish with a handoff. No summary tool operation ran.')
+        return validateContextSummary(text,plan.maxSummaryTokens)
+      }catch(error){
+        if(!(error instanceof CachedSummaryTooLarge))throw error
+      }
+    }
+    return compaction!.summarize(plan.older,signal,plan.maxSummaryTokens)
+  }
   // Every continuation admits its actual growing history. Stop, context and
   // provider failures remain authoritative; no arbitrary turn-wide step cap.
   try { for (;;) {
@@ -230,7 +271,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
       signal.throwIfAborted()
       attemptedBoundary=steps.length
       emit({id:request.id,type:'compacting'})
-      const summary=(await compaction.summarize(error.plan.older,signal,error.plan.maxSummaryTokens)).trim()
+      const summary=(await summarizeAtBoundary(error.plan,materialized.messages)).trim()
       signal.throwIfAborted()
       if(!summary || estimateTokens(summary)>error.plan.maxSummaryTokens)
         throw new CompactionRejected(contextWindow,'The summary model returned an empty or over-budget handoff.')

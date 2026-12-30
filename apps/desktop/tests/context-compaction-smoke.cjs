@@ -15,7 +15,7 @@ app.setPath('home',home);app.setPath('userData',profile)
 dialog.showOpenDialog=async()=>({canceled:false,filePaths:[project]})
 // The optional DeepSeek path exercises its real request transformation without
 // network access, including genuine reasoning replay across compaction/reload.
-const deepSeek=process.argv.includes('--deepseek')
+const deepSeek=process.argv.includes('--deepseek'),sameModel=process.argv.includes('--same-model')
 const mainUrl=deepSeek?'https://api.deepseek.com/v1/chat/completions':'http://127.0.0.1:18441/v1/chat/completions'
 const mainModel=deepSeek?'deepseek-flash':'main-fixture',summaryUrl='http://127.0.0.1:18442/v1/chat/completions'
 const recentPrompt='Remember the recent detail.',recentAnswer='Recent exact detail.',recentReasoning='A distinct no-tool thought.\nKeep the precise detail.'
@@ -37,6 +37,7 @@ global.fetch=async(input,init)=>{
   }
   const body=JSON.parse(init.body)
   if(url===summaryUrl){
+    assert.ok(!sameModel,'Same-model summary must not use the separate provider')
     assert.equal(body.model,'summary-fixture')
     assert.ok(!body.tools||body.tools.length===0,'Separate summary provider receives no tool schema')
     assert.match(JSON.stringify(body.messages),/Original history marker/)
@@ -45,6 +46,15 @@ global.fetch=async(input,init)=>{
   }
   assert.equal(url,mainUrl,'No actual provider network traffic')
   assert.equal(body.model,mainModel);assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
+  if(sameModel&&String(body.messages.at(-1)?.content).includes('Please pause the current task and summarize our conversation')){
+    assert.equal(captures.length,taskRequest)
+    const previous=captures.at(-1)
+    assert.deepEqual(body.tools,previous.tools)
+    assert.deepEqual(body.messages.slice(0,previous.messages.length),previous.messages,'Exact cached summary prefix at completed read boundary')
+    assert.ok(body.messages.some(m=>m.tool_call_id==='retained-read'))
+    summaries.push(body)
+    return new Response(new ReadableStream({start(controller){releaseSummary=()=>{controller.enqueue(encode(body.model,[[{content:handoff},null],[{},'stop']]));controller.close()}}}),{headers:{'content-type':'text/event-stream'}})
+  }
   captures.push(body)
   if(deepSeek){
     assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-key')
@@ -102,7 +112,7 @@ app.whenReady().then(async()=>{
   const label=name=>click('button[aria-label="'+name+'"]')
   const fill=(value)=>until(()=>js(value=>{const n=[...document.querySelectorAll('textarea[aria-label="Message"]')].find(n=>n.getClientRects().length&&!n.disabled);if(!n)return false;Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(n,value);n.dispatchEvent(new Event('input',{bubbles:true}));return true},value),'composer')
   await until(()=>js(()=>!!window.tidecodeAi),'bridge')
-  const setup=await js(async(deepSeek,mainModel)=>{
+  const setup=await js(async(deepSeek,mainModel,sameModel)=>{
     if(deepSeek){
       const saved=await window.tidecodeAi.saveCustomProvider({preset:'deepseek',name:'DeepSeek',baseURL:'https://api.deepseek.com/v1',apiKey:'fixture-key',discovery:'automatic',models:[]})
       if(!saved.ok)throw Error(saved.message)
@@ -125,10 +135,10 @@ app.whenReady().then(async()=>{
     const summaryEnabled=await window.tidecodeAi.setModelEnabled('summary-fixture',true,summary.id)
     if(!summaryEnabled.ok)throw Error(summaryEnabled.message)
     const settings=JSON.parse(localStorage.getItem('tidecode.app-settings.v1')||'{}')
-    Object.assign(settings,{chatModelSelection:{model:main.id+':'+mainModel,effort:deepSeek?'medium':''},contextCompaction:{enabled:true,thresholdMode:'tokens',thresholdPercent:80,thresholdTokens:deepSeek?5500:4800,retainTokens:deepSeek?3200:1024,model:{profileId:summary.id,modelId:'summary-fixture',effort:''}}})
+    Object.assign(settings,{chatModelSelection:{model:main.id+':'+mainModel,effort:deepSeek?'medium':''},contextCompaction:{enabled:true,thresholdMode:'tokens',thresholdPercent:80,thresholdTokens:deepSeek?5500:4800,retainTokens:deepSeek?3200:1024,model:sameModel?null:{profileId:summary.id,modelId:'summary-fixture',effort:''}}})
     localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(settings))
     return {main:main.id,summary:summary.id}
-  },deepSeek,mainModel)
+  },deepSeek,mainModel,sameModel)
   assert.ok(setup.main&&setup.summary)
   await win.webContents.reload()
   await label('Add project')
@@ -149,6 +159,7 @@ app.whenReady().then(async()=>{
   assert.ok(thread)
   const saved=await js(id=>window.tidecodeChatHistory.read(id),thread.id)
   assert.equal(saved.value.length,deepSeek?6:4,'Full chat remains')
+  assert.doesNotMatch(JSON.stringify(saved.value),/Please pause the current task and summarize our conversation/)
   assert.equal(saved.value[0].text,'Earlier task');assert.equal(saved.value[1].text,prior);assert.equal(saved.value.at(-2).text,user)
   const activity=await js((id,run)=>window.tidecodeChatHistory.readActivity(id,run),thread.id,saved.value.at(-1).live.id)
   assert.ok(activity.ok)
@@ -182,7 +193,7 @@ app.whenReady().then(async()=>{
   await expectContext(finalContext)
   assert.equal(captures.length,deepSeek?compactedRequest+1:compactedRequest,'Changing the selected model does not send a request')
   if(deepSeek)console.log('PASS: DeepSeek exact retained reasoning, tool IDs, and compacted prefix after reload.')
-  console.log('PASS: Actual native mid-task compaction, separate custom summary provider, no tools in summary, exact preflight/user/tool continuation, full prior history, persisted marker, Revert/Redo context. '+marker.beforeTokens+' -> '+marker.afterTokens)
+  console.log('PASS: Actual native mid-task compaction, '+(sameModel?'same-model cached prefix, no summary dispatch':'separate custom summary provider, no tools in summary')+', exact preflight/user/tool continuation, full prior history, persisted marker, Revert/Redo context. '+marker.beforeTokens+' -> '+marker.afterTokens)
   app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})
 setTimeout(()=>{console.error('Context compaction native smoke timed out');app.exit(1)},120000).unref()

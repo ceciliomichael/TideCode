@@ -168,20 +168,21 @@ for (const provider of ['compatible','deepseek','chatgpt']) test(provider+' comp
   const user={role:'user',content:'Continue the task.'}
   const read=[{role:'assistant',content:[{type:'tool-call',toolCallId:'fixture-read',toolName:'exec',input:{code:'return await tools.read({path:"notes.txt"})'}}]},
     {role:'tool',content:[{type:'tool-result',toolCallId:'fixture-read',toolName:'exec',output:{type:'text',value:JSON.stringify({text:'日本語🌊'.repeat(500)})}}]}]
-  const run=async(history,enabled=true,transportError=false)=>{
+  const run=async(history,enabled=true,transportError=false,cached=false,summaryTool=false)=>{
     const events=[],sent=[],saves=[]
     let summaries=0
     const request={id:'threshold',profileId:'profile',model:model.id,messages:[user],codeModeHistory:history}
     const transport=async(_url,init)=>{
       sent.push(JSON.parse(init.body))
       if(transportError)return new Response(JSON.stringify({error:{code:'context_length_exceeded',message:'fixture secret',type:'invalid_request_error',param:null}}),{status:400,headers:{'content-type':'application/json'}})
-      return isCompatible?compatible(1,model.id,false):responses(1,model.id,false)
+      return isCompatible?compatible(sent.length,model.id,summaryTool&&sent.length===1):responses(sent.length,model.id,summaryTool&&sent.length===1)
     }
     const execute=()=>runCodeMode(request,32000,isCompatible,new AbortController().signal,e=>events.push(e),()=>assert.fail('No mutations'),
       (r,signal,emit,step)=>isCompatible?streamCustomChat(profile,model,r,signal,emit,transport,step):streamChat('fixture',r,signal,emit,transport,step),undefined,undefined,undefined,
       {compaction:{settings:{enabled,thresholdMode:'tokens',thresholdTokens:16000,thresholdPercent:80,retainTokens:5000,model:null},model:'summary',
-        summarize:async()=>{summaries++;return 'Verified handoff.'},save:async(...args)=>saves.push(args)}})
+        ...(cached?{reusePrefix:{}}:{}),summarize:async()=>{summaries++;return 'Verified handoff.'},save:async(...args)=>saves.push(args)}})
     if(transportError){await assert.rejects(execute(),e=>/provider.+context/i.test(e.message)&&!e.message.includes('fixture secret'));assert.equal(sent.length,1)}
+    else if(summaryTool){await assert.rejects(execute(),/No summary tool operation ran/);assert.equal(saves.length,0)}
     else await execute()
     return {sent,saves,summaries,events}
   }
@@ -210,4 +211,34 @@ for (const provider of ['compatible','deepseek','chatgpt']) test(provider+' comp
   assert.ok(continuation.events.find(e=>e.type==='context').estimate.usedTokens<16000)
   assert.equal(continuation.summaries,0,'Does not immediately compact again')
   await run([user],false,true)
+  const large=history('x'.repeat(16000*4-bodyLength))
+  const full=await run(large,false)
+  const cached=await run(large,true,false,true)
+  assert.equal(cached.summaries,0,'same model never receives a separate evidence task when full context fits')
+  assert.equal(cached.sent.length,2)
+  assertPrefix(full.sent[0],cached.sent[0],provider+' cached summary')
+  assert.equal(full.sent[0].instructions,cached.sent[0].instructions)
+  assert.match(JSON.stringify(messages(cached.sent[0]).at(-1)),/Please pause the current task and summarize our conversation/)
+  assert.equal(cached.saves.length,1)
+  assert.equal(cached.saves[0][2].summary,'Answer 1')
+  assert.doesNotMatch(JSON.stringify(cached.sent[1]),/Please pause the current task/)
+  assert.doesNotMatch(JSON.stringify(cached.saves[0][0]),/Please pause the current task/)
+  assert.deepEqual(cached.saves[0][0].slice(-3),[...read,user])
+  assert.equal(cached.events.filter(e=>e.type==='text').map(e=>e.delta).join(''),'Answer 2','Summary is not streamed as normal answer')
+  const activeBatch=[...large.slice(0,-3),user,...read]
+  const activeFull=await run(activeBatch,false)
+  const activeCached=await run(activeBatch,true,false,true)
+  assertPrefix(activeFull.sent[0],activeCached.sent[0],provider+' cached summary at completed active tool boundary')
+  assert.deepEqual(activeCached.saves[0][0].slice(-3),[user,...read])
+  const secondHistory=[...cached.saves[0][0],{role:'assistant',content:'More completed work '+ 'z'.repeat(65000)},user]
+  const secondFull=await run(secondHistory,false)
+  const secondCached=await run(secondHistory,true,false,true)
+  assertPrefix(secondFull.sent[0],secondCached.sent[0],provider+' repeated cached summary keeps prior handoff')
+  assert.equal(secondCached.saves[0][0].filter(m=>m.role==='user'&&typeof m.content==='string'&&m.content.startsWith('<conversation_summary>')).length,1)
+  const blocked=await run(large,true,false,true,true)
+  assert.equal(blocked.sent.length,1)
+  assert.equal(blocked.saves.length,0)
+  const overfull=await run(history('x'.repeat(31500*4-bodyLength)),true,false,true)
+  assert.equal(overfull.summaries,1,'same model receives bounded evidence if full summary request cannot fit')
+  assert.equal(overfull.sent.length,1)
 })
