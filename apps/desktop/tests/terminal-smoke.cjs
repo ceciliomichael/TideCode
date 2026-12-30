@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
 const assert = require('node:assert/strict')
 const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
@@ -6,6 +6,9 @@ const path = require('node:path')
 const { execFile, execFileSync } = require('node:child_process')
 const { promisify } = require('node:util')
 const profileTerminals = process.argv.includes('--profile-terminals')
+const linkOnly = process.argv.includes('--links-only')
+const externalLinks = []
+if (linkOnly) shell.openExternal = async target => { externalLinks.push(target) }
 const nativeProfileOnly = process.argv.includes('--native-profile-only')
 const nativeCmdOnly = process.argv.includes('--native-cmd-only')
 const nativeCore = [
@@ -168,6 +171,78 @@ async function run() {
   const chooseAdd = () => hot('dialog[open] [data-command-id="add-project"]')
   const editor = () => js(() => Boolean(document.querySelector('nav[aria-label="Workspace activity"]')))
   const closeTo = (actual, expected, why) => assert.ok(Math.abs(actual - expected) < 1, why + ' [' + actual + ', ' + expected + ']')
+
+  // The test uses native Chromium pointer events over the real xterm buffer,
+  // not a synthetic invocation of the configured link callback.
+  async function checkTerminalLink(text, offset, modifiers = 2, drag = false) {
+    const point = await js((pane, label, index) => {
+      const row = [...document.querySelectorAll(pane + ' .xterm-rows > div')]
+        .find(line => line.textContent.includes(label))
+      if (!row) return null
+      let remaining = row.textContent.indexOf(label) + index
+      const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+      while (nodes.nextNode()) {
+        const node = nodes.currentNode
+        if (remaining >= node.length) { remaining -= node.length; continue }
+        const range = document.createRange()
+        range.setStart(node, remaining)
+        range.setEnd(node, remaining + 1)
+        const cell = range.getBoundingClientRect()
+        return { x: cell.x + cell.width / 2, y: cell.y + cell.height / 2, width: cell.width }
+      }
+      return null
+    }, activePane, text, offset)
+    assert.ok(point, 'Terminal URL character must be present: ' + text)
+    const pointer = win.webContents.debugger.sendCommand.bind(win.webContents.debugger, 'Input.dispatchMouseEvent')
+    // Move away first so xterm's line-hover cache cannot refer to the previous output.
+    await pointer({ type: 'mouseMoved', x: 4, y: 4, modifiers })
+    await pointer({ type: 'mouseMoved', x: point.x, y: point.y, modifiers })
+    await wait(75)
+    await pointer({ type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1, modifiers })
+    const end = drag ? point.x + 5 * point.width : point.x
+    if (drag) await pointer({ type: 'mouseMoved', x: end, y: point.y, button: 'left', buttons: 1, modifiers })
+    await pointer({ type: 'mouseReleased', x: end, y: point.y, button: 'left', buttons: 0, clickCount: 1, modifiers })
+    await wait(100)
+  }
+  async function checkWebLinks() {
+    await output('PS ')
+    await command("function prompt { 'TIDE' + '> ' }")
+    await output('TIDE> ')
+    const localUrl = 'http://127.0.0.1:8000/'
+    await command("Write-Output ('http://' + '127.0.0.1:8000/')")
+    await output(localUrl)
+    await checkTerminalLink(localUrl, 8, 0)
+    assert.deepEqual(externalLinks, [], 'An unmodified click does not open a web link')
+    await checkTerminalLink(localUrl, 7, 2, true)
+    assert.deepEqual(externalLinks, [], 'Ctrl-dragging to select the link does not open it')
+    await checkTerminalLink(localUrl, 8)
+    assert.deepEqual(externalLinks, [localUrl], 'Ctrl+click opens the exact local URL through Electron')
+    const oscLink = 'https://example.invalid/terminal'
+    await command("$e = [char]27; Write-Output ($e + ']8;;https://' + 'example.invalid/terminal' + $e + '\\' + 'TIDE_' + 'SECURE_LINK' + $e + ']8;;' + $e + '\\')")
+    await output('TIDE_SECURE_LINK')
+    await checkTerminalLink('TIDE_SECURE_LINK', 2)
+    assert.deepEqual(externalLinks, [localUrl, oscLink], 'OSC 8 links use the same guarded opener')
+    await command("Write-Output ($e + ']8;;file:///' + 'C:/Windows/System32/calc.exe' + $e + '\\' + 'TIDE_' + 'UNSAFE_LINK' + $e + ']8;;' + $e + '\\')")
+    await output('TIDE_UNSAFE_LINK')
+    await checkTerminalLink('TIDE_UNSAFE_LINK', 2)
+    assert.deepEqual(externalLinks, [localUrl, oscLink], 'A non-HTTP(S) link must not launch an external process')
+    await command("Write-Output ('https://' + 'user:password@example.invalid/')")
+    const credentialsUrl = 'https://user:password@example.invalid/'
+    await output(credentialsUrl)
+    await checkTerminalLink(credentialsUrl, 8)
+    assert.deepEqual(externalLinks, [localUrl, oscLink], 'A credential-bearing URL must not be opened')
+    await setView('Editor View')
+    assert.ok(await editor())
+    assert.equal(opens.length, 1, 'Test retains the same terminal across Chat and Editor')
+    const editorUrl = 'https://example.invalid/editor?q=1'
+    await command("Write-Output ('https://' + 'example.invalid/editor?q=1')")
+    await output(editorUrl)
+    await checkTerminalLink(editorUrl, 10)
+    assert.deepEqual(externalLinks, [localUrl, oscLink, editorUrl], 'Editor terminal opens URLs via the same OS route')
+    assert.equal(BrowserWindow.getAllWindows().length, 1, 'Opening links never creates another Electron window')
+    assert.deepEqual(errors, [])
+    console.log('PASS: Native Ctrl+click opens plain HTTP(S) and OSC links in both terminal views; ordinary clicks, selection drags, and unsafe links never open external destinations.')
+  }
 
   async function checkTabGeometry() {
     const widths = await js(q => {
@@ -434,6 +509,7 @@ async function run() {
   const appProfileEntries = new Set(readdirSync(path.join(home, '.tidecode/v2')))
   await label('Terminal')
   await waitFor(() => opens.length === 1, 'The Chat Terminal UI did not start Windows PowerShell')
+  if (linkOnly) { await checkWebLinks(); return }
   assert.equal(await js(pane => /Starting PowerShell/i.test(document.querySelector(pane)?.textContent ?? ''), selector), false)
   assert.deepEqual(await tabOrder(), ['Terminal 1'])
   assert.equal(await activeTab(), 'Terminal 1')
@@ -765,7 +841,7 @@ async function run() {
 const watchdog = setTimeout(() => { console.error('The isolated Terminal smoke timed out.'); app.exit(1) }, 90_000)
 void run().then(() => {
   clearTimeout(watchdog)
-  if (!nativeProfileOnly && !nativeCmdOnly) console.log(profileTerminals ? 'PASS: Profiled 1 and 5 live Windows shells, shown and hidden, with preserved background output.' :
+  if (!nativeProfileOnly && !nativeCmdOnly && !linkOnly) console.log(profileTerminals ? 'PASS: Profiled 1 and 5 live Windows shells, shown and hidden, with preserved background output.' :
     'PASS: Independent Windows PTYs, compact V1 terminal tabs, launch/teardown, dark/light gutter and scrolling in Chat and Editor.')
   app.quit()
 }, error => { clearTimeout(watchdog); console.error(error); app.exit(1) })

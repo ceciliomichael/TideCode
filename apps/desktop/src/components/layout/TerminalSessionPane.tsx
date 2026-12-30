@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { Terminal } from '@xterm/xterm'
+import { markdownWebUrl } from '../../shared/markdownLinks'
 import { terminalLimits, type TerminalPhase } from '../../shared/terminalWorkspace'
 import { listenToTerminal } from './terminalUpdateRouter'
 import '@xterm/xterm/css/xterm.css'
@@ -65,9 +66,18 @@ export function TerminalSessionPane({ id, tabId, projectId, visible, focusOnShow
     let terminalCleanup: (() => void) | undefined
 
     async function connect() {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')])
+      const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
+        import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-web-links'),
+      ])
       if (!bridge || !projectId || !live) return
       const scrollbarSize = parseFloat(getComputedStyle(element).getPropertyValue('--ss-scrollbar-size')) || 4
+      function openLink(event: MouseEvent, value: string) {
+        const modifier = event.ctrlKey || (/Mac/.test(navigator.platform) && event.metaKey)
+        if (!modifier || event.button !== 0 || !live || !acceptsInput() || emulator.hasSelection()) return
+        const url = markdownWebUrl(value)
+        // Electron's guarded new-window handler routes HTTP(S) to the OS browser.
+        if (url) window.open(url, '_blank', 'noopener,noreferrer')
+      }
       const emulator = new Terminal({
         overviewRuler: { width: scrollbarSize, showTopBorder: false, showBottomBorder: false },
         scrollback: 1000,
@@ -75,10 +85,11 @@ export function TerminalSessionPane({ id, tabId, projectId, visible, focusOnShow
         fontSize: 13,
         cursorBlink: true,
         theme: terminalTheme(),
-        linkHandler: { activate: () => undefined },
+        linkHandler: { activate: openLink },
       })
       const fit = new FitAddon()
       emulator.loadAddon(fit)
+      emulator.loadAddon(new WebLinksAddon(openLink))
       emulator.open(element)
       terminal.current = emulator
 
