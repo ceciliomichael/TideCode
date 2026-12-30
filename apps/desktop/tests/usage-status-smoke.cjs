@@ -69,6 +69,12 @@ app.whenReady().then(async () => {
   await click('button', 'Editor View')
   await click('button', 'Back to app')
   await until(present, 'ChatGPT status action')
+  const aligned = await js(() => {
+    const footer = document.querySelector('footer[aria-label="Editor status"]')
+    const button = [...footer.querySelectorAll('button')].find(el => el.textContent.trim() === 'Manage usage')
+    return Math.abs(footer.getBoundingClientRect().right - button.getBoundingClientRect().right) < 1
+  })
+  assert.ok(aligned, 'Manage usage is aligned to the right edge')
   await click('footer[aria-label="Editor status"] button', 'Manage usage')
   await until(() => opened.length === 1, 'external browser request')
   assert.deepEqual(opened, ['https://chatgpt.com/settings/usage'])
