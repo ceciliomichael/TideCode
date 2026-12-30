@@ -358,6 +358,24 @@ async function run() {
     await label('New chat')
     await until(()=>!!document.querySelector('[data-command-id="thread-memory-chat-0"] [data-command-description]'))
     await assertDescriptiveCommandLayout()
+    const pathLayout=()=>js(()=>{
+      const row=document.querySelector('[data-command-id="thread-memory-chat-0"]')
+      const middle=row.querySelector('[data-command-middle-description]'), [prefix,suffix]=middle.children
+      const end=suffix.firstElementChild.getBoundingClientRect(), box=suffix.getBoundingClientRect()
+      return {text:middle.textContent,description:row.getAttribute('aria-description'),prefixClipped:prefix.scrollWidth>prefix.clientWidth+1,
+        prefixEllipsis:getComputedStyle(prefix).textOverflow,suffixClipped:end.width>box.width+1,suffixAtRight:Math.abs(end.right-box.right)<1}
+    })
+    const expectedPath=fs.realpathSync(folder)
+    await js(()=>{document.querySelector('dialog[open]').style.width='min(900px, 95vw)'})
+    const wide=await pathLayout()
+    assert.equal(wide.text,expectedPath,'Absolute workspace path shown, not project name')
+    assert.ok(wide.description.includes(expectedPath),'Complete path remains accessible')
+    assert.ok(!wide.prefixClipped&&!wide.suffixClipped,JSON.stringify(wide))
+    await js(()=>{document.querySelector('dialog[open]').style.width='320px'})
+    const narrow=await pathLayout()
+    assert.equal(narrow.text,expectedPath)
+    assert.ok(narrow.prefixClipped&&narrow.suffixClipped&&narrow.suffixAtRight&&narrow.prefixEllipsis==='ellipsis',JSON.stringify(narrow))
+    await js(()=>{document.querySelector('dialog[open]').style.width=''})
     const single=await js(()=>{const row=document.querySelector('[data-command-id="settings"]'),icon=row.querySelector('[data-command-icon]').getBoundingClientRect(),label=row.querySelector('[data-command-label]').getBoundingClientRect();return {primary:!!row.querySelector('[data-command-primary]'),offset:Math.abs(icon.top+icon.height/2-label.top-label.height/2),description:!!row.querySelector('[data-command-description]')}})
     assert.ok(!single.primary&&!single.description&&single.offset<1,JSON.stringify(single))
     await click('[data-command-id="settings"]')
@@ -369,7 +387,7 @@ async function run() {
     await label('Chat history')
     await until(()=>!!document.querySelector('[data-command-id="thread-memory-chat-0"]'))
     assert.ok(await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),pin=document.querySelector('[data-command-id="pin-thread-memory-chat-0"]'),archive=document.querySelector('[data-command-id="archive-thread-memory-chat-0"]');return row.querySelector('[data-command-icon]')&&!row.querySelector('[data-command-primary]')&&pin?.querySelector('svg')&&archive?.querySelector('svg')&&pin.getBoundingClientRect().height===row.getBoundingClientRect().height&&archive.getBoundingClientRect().height===row.getBoundingClientRect().height}))
-    console.log('PASS: Chat recent descriptions beneath title icon, single-line command icon alignment, and Editor history action rows.')
+    console.log('PASS: Chat recent descriptions beneath title icon, absolute paths with responsive middle truncation, single-line command alignment, and Editor history actions.')
     return
   }
   if(longEditor){

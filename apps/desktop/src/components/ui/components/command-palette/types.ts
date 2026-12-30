@@ -12,6 +12,8 @@ export interface CommandItem {
   /** Noninteractive right-aligned metadata or decoration. String values are announced. */
   trailingContent?: ReactNode;
   description?: string;
+  /** Preserve both ends of a long description at narrow widths. */
+  descriptionTruncate?: "middle";
   group?: string;
   icon?: ReactNode;
   keywords?: readonly string[];

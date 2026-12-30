@@ -124,6 +124,31 @@
   font-size: var(--ss-font-size-small);
   color: var(--ss-muted);
 }
+.middleDescription {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+}
+.descriptionStart,
+.descriptionEnd {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.descriptionStart {
+  text-overflow: ellipsis;
+}
+.descriptionEnd {
+  display: flex;
+  justify-content: flex-end;
+}
+.descriptionEnd > span {
+  flex: none;
+}
 .trailing {
   flex: 0 0 auto;
   max-width: 40%;

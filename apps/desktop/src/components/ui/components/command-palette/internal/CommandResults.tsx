@@ -28,6 +28,26 @@ function Highlight({
   );
 }
 
+function MiddleDescription({ text }: { text: string }) {
+  // Keep graphemes intact. Flex shrink clips the prefix with an ellipsis
+  // and exposes the end of the suffix without measuring pixel widths.
+  const characters = Array.from(
+    new Intl.Segmenter().segment(text),
+    (part) => part.segment,
+  );
+  const middle = Math.ceil(characters.length / 2);
+  return (
+    <span className={s.middleDescription} data-command-middle-description="">
+      <span className={s.descriptionStart}>
+        {characters.slice(0, middle).join("")}
+      </span>
+      <span className={s.descriptionEnd}>
+        <span>{characters.slice(middle).join("")}</span>
+      </span>
+    </span>
+  );
+}
+
 export function CommandResults({
   groups,
   listId,
@@ -140,7 +160,11 @@ export function CommandResults({
                           className={s.description}
                           data-command-description=""
                         >
-                          {item.description}
+                          {item.descriptionTruncate === "middle" ? (
+                            <MiddleDescription text={item.description} />
+                          ) : (
+                            item.description
+                          )}
                         </span>
                       )}
                     </span>
