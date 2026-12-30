@@ -6,5 +6,5 @@ import styles from './SettingsScreen.module.css'
 export function SettingsScreen({ pageId, settings, onUpdate, ai }: { pageId: string; settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; ai: AiProviderController }) {
   const page = settingsPages.find((item) => item.id === pageId) ?? settingsPages[0]
   const Panel = page.panel
-  return <main className={styles.content} aria-label="Settings content"><Panel settings={settings} onUpdate={onUpdate} ai={ai} /></main>
+  return <main className={styles.content} data-page={page.id} aria-label="Settings content"><Panel settings={settings} onUpdate={onUpdate} ai={ai} /></main>
 }

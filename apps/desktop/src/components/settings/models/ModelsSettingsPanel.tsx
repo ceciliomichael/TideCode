@@ -53,7 +53,7 @@ export function ModelsSettingsPanel({ ai }: SettingsPageProps) {
   const filtered = ai.state.models.filter(model => `${model.name} ${model.id} ${providerFor(model).label}`.toLowerCase().includes(needle))
   const active = ai.state.profiles.find(p => p.id === ai.state.activeId)
   const connected = !!active?.planEnabled || !!ai.state.customProviders?.length
-  return <SettingsPanel>
+  return <SettingsPanel className={styles.panel}>
     <div className={styles.catalog}>
       <div className={styles.toolbar}>
         <Input variant="outline" className={compactField.field} type="text" placeholder="Search models" aria-label="Search models" leadingIcon={<Search size={16} />} value={query} onValueChange={setQuery} />

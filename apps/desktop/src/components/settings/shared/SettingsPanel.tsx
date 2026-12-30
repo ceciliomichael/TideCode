@@ -2,8 +2,8 @@ import type { ReactNode } from 'react'
 import { Card } from '../../ui/components/card/Card'
 import styles from './SettingsPanel.module.css'
 
-export function SettingsPanel({ children }: { children: ReactNode }) {
-  return <div className={styles.panel}>{children}</div>
+export function SettingsPanel({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={[styles.panel, className].filter(Boolean).join(' ')}>{children}</div>
 }
 
 export function SettingsSection({ title, children }: { title?: string; children: ReactNode }) {
