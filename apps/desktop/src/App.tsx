@@ -123,7 +123,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     const target = messages.findIndex(message => message.role === 'user' && message.turnId === revertedTurn)
     return target < 0 ? messages : messages.slice(0, target)
   }, [chat.active?.messages, revertedTurn])
-  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, contextMessages, runningModel?.id ?? selectedModel?.id, chat.activeExample, /Win/i.test(navigator.platform))
+  const contextUsage = useContextEstimate(chat.active?.id, runningModel?.value ?? modelSelection.model, contextMessages, runningModel?.id ?? selectedModel?.id, chat.activeExample, /Win/i.test(navigator.platform), { projectId:chat.currentProjectId,threadId:chat.composerThreadId,beforeTurnId:revertedTurn,sameProvider:!!boundProfile&&((runningModel??selectedModel)?.profileId===boundProfile) })
   const pickingProject = useRef(false)
   const [pendingSwitch, setPendingSwitch] = useState<ContextSwitch | null>(null)
   const [deletingThread, setDeletingThread] = useState<string | null>(null)

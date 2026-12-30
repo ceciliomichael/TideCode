@@ -6,6 +6,7 @@ import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
 import { estimateTokens } from '../tokenEstimate.ts'
 import { estimateDisplayTokens } from '../../../src/shared/chatContext.ts'
+import { createContextSystemText } from '../../../src/shared/contextSystem.ts'
 import { ImageRead } from './imageRead.ts'
 import { materializeReadImages, snapshotReadImage, withoutEncodedImages, type CodeModeImageStorage, type ReadImageReference } from './visionTransport.ts'
 import type { CodeModeDispatch } from './registry.ts'
@@ -68,6 +69,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const example = request.codeModeExample ?? codeModeExample
   const preflight=request.codeModePreflight??[]
   const formattedPreflight=(await materializeReadImages(preflight,custom&&!options?.multipartToolImages,undefined,signal)).messages
+  const systemTokens=estimateDisplayTokens(createContextSystemText(example,request.terminalEnabled,formattedPreflight))
   const messages: ModelMessage[] = [...example, ...preflight, ...(request.codeModeHistory ?? request.messages)]
   const reserved=new Set(messages.flatMap(message=>message.role==='assistant'&&Array.isArray(message.content)?message.content.flatMap(part=>part.type==='tool-call'&&part.toolCallId.startsWith('call_tidecode_preflight_')?[part.toolCallId]:[]):[]))
   const seen = new Set<string>()
@@ -96,12 +98,8 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     }
     const countableText = imageCount ? textForEstimate(serialized) : body
     const admittedTokens = await estimateContext(countableText, custom)+imageTokens
-    const usedTokens = estimateDisplayTokens(countableText)+imageTokens
-    const system = { instructions: serialized.instructions,
-      messages: Array.isArray(serialized.messages) ? serialized.messages.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined,
-      input: Array.isArray(serialized.input) ? serialized.input.filter(message => message?.role === 'system' || message?.role === 'developer') : undefined, tools: serialized.tools, example, ...(preflight.length?{preflight:formattedPreflight}:{}) }
-    const systemTokens = Math.min(usedTokens, estimateDisplayTokens(JSON.stringify(system)))
-    emit({ id: request.id, type: 'context', estimate: { usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true } })
+    const usedTokens = Math.max(systemTokens,estimateDisplayTokens(countableText)+imageTokens)
+    emit({ id: request.id, type: 'context', estimate: { usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true, canonicalSystemEstimate:true } })
     if (contextWindow - admittedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)) throw new ContextLimitError(contextWindow)
     return body
   }

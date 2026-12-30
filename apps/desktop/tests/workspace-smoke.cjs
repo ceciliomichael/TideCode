@@ -2966,7 +2966,7 @@ app.whenReady().then(async () => {
       const panel = '[aria-label="Settings content"]'
       await until(`document.querySelector('${panel}')?.innerText.includes('Not connected')`, 'Providers shows disconnected state')
       assert.deepEqual(await js(`[...document.querySelectorAll('${panel} [data-provider]')].map(card=>[card.dataset.provider, card.querySelector('h2').textContent, !!card.querySelector('svg'), getComputedStyle(card).boxShadow])`), [
-        ['openai','OpenAI',true,'none'], ['anthropic','Anthropic',true,'none'], ['google','Google Gemini',true,'none'], ['deepseek','DeepSeek',true,'none']
+        ['openai','OpenAI',true,'none'], ['deepseek','DeepSeek',true,'none'], ['anthropic','Anthropic',true,'none'], ['google','Google Gemini',true,'none']
       ],'Providers uses consistent, flat branded cards')
       assert.ok(await js(`[...document.querySelectorAll('${panel} [data-provider]')].every(card=>{
         const logo=card.querySelector('svg').parentElement.getBoundingClientRect(), title=card.querySelector('h2').getBoundingClientRect(), subtitle=card.querySelector('p').getBoundingClientRect();
@@ -3169,6 +3169,12 @@ app.whenReady().then(async () => {
         const messages=(await js(`window.tidecodeChatHistory.read(${JSON.stringify(saved.id)})`)).value
         assert.equal(messages[1].live.reasoning,'Fixture thought')
         assert.equal(messages[1].live.usage.inputTokens,8)
+        const savedEstimate=messages[1].live.contextEstimate.usedTokens
+        await click('Model')
+        await js(`[...document.querySelectorAll('[role=option]')].find(option=>option.querySelector('[data-model-name]')?.textContent===${JSON.stringify(remote.models[1].name)}).click()`)
+        await until(`Number(document.querySelector('[data-context-indicator]').dataset.contextUsed)===${savedEstimate}`,'Same compatible provider keeps the existing context estimate across model selection')
+        await click('Model')
+        await js(`[...document.querySelectorAll('[role=option]')].find(option=>option.querySelector('[data-model-name]')?.textContent===${JSON.stringify(remote.models[0].name)}&&option.querySelector('small')?.textContent==='Custom gateway').click()`)
         await click('Model')
         assert.ok(await js(`[...document.querySelectorAll('[role=option]')].some(option=>option.querySelector('small')?.textContent==='Local gateway')`),'Existing thread shows enabled models from other providers')
         await type('Search models','Local gateway')

@@ -583,6 +583,19 @@ export class ChatStore {
   async clearRollback(id:string){
     const db=await this.db();db.prepare('DELETE FROM code_reverts WHERE id=?').run(id)
   }
+  async initialProviderPreflight(threadId:string,projectId:string,beforeTurnId?:string):Promise<ModelMessage[]|undefined> {
+    const db=await this.db()
+    const owner=db.prepare('SELECT project_id FROM threads WHERE id=?').get(threadId)
+    if(!owner)return undefined // Unsaved composer draft.
+    if(owner.project_id!==projectId)throw new Error('Conversation belongs to a different project.')
+    const boundary=beforeTurnId?db.prepare('SELECT seq FROM turns WHERE thread_id=? AND run_id=?').get(threadId,beforeTurnId):undefined
+    if(beforeTurnId&&!boundary)throw new Error('Conversation changed.')
+    const row=db.prepare('SELECT preflight_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq<?) AND preflight_json IS NOT NULL ORDER BY seq LIMIT 1').get(threadId,boundary?.seq??null,boundary?.seq??null)
+    if(!row)return undefined
+    const record=parsePreflightCheckpoint(String(row.preflight_json))
+    if(!record.initial)throw new Error('Initial workspace context is missing.')
+    return record.messages
+  }
   async prepareProviderPreflight(id:string,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]) {
     const db=await this.db()
     const current=db.prepare("SELECT thread_id,seq,preflight_json FROM turns WHERE run_id=? AND owner_pid=? AND status='running'").get(id,process.pid)

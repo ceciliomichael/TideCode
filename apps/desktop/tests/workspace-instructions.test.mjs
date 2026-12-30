@@ -58,3 +58,10 @@ test('preflight respects actual files and aborts; matched hidden read results ne
   assert.doesNotMatch(JSON.stringify(paired),/OUTSIDE PRIVATE|IGNORED RULE/)
   assert.doesNotMatch(JSON.stringify(codeModeExample),/CURRENT RULE|INSTRUCTIONS.md/)
 })
+
+test('static preview Describe contracts equal real guarded registry results',async()=>{
+  const {describePreflight,previewDescribePreflight}=await import('../electron/ai/codeMode/preflight.ts')
+  const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
+  const registry=createWorkspaceRegistry(async()=>null,undefined,{mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()})
+  assert.deepEqual(previewDescribePreflight(false),await describePreflight(registry.dispatch,false,signal()))
+})

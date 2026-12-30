@@ -31,7 +31,7 @@ export function ContextIndicator({ usage, maxTokens, side = 'top' }: ContextIndi
         {!hasLimit && <span className={styles.tokens}>Context limit unavailable</span>}
         <span className={styles.breakdown} data-context-breakdown>
           <span><span>Chat history</span><strong data-conversation-tokens>{conversationTokens === undefined ? '—' : exactTokens.format(conversationTokens)}</strong></span>
-          <span><span>System</span><strong data-system-tokens>{exactTokens.format(systemTokens)}</strong></span>
+          <span><span>System</span><strong data-system-tokens>{systemTokens===undefined?'-':exactTokens.format(systemTokens)}</strong></span>
           {usage.lastInputTokens!==undefined&&<span><span>Last API input</span><strong>{exactTokens.format(usage.lastInputTokens)}</strong></span>}
         </span>
       </span>

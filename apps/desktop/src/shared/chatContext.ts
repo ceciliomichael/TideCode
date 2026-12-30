@@ -17,7 +17,7 @@ export function chatContextMessages(messages: readonly ChatMessage[]): AiTextMes
 export interface ContextEstimate {
   usedTokens?: number
   conversationTokens?: number
-  systemTokens: number
+  systemTokens?: number
   contextWindowTokens?: number
   lastInputTokens?: number
 }

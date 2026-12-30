@@ -51,43 +51,48 @@ export function ProvidersSettingsPanel({ ai }: SettingsPageProps) {
   const [editingProvider, setEditingProvider] = useState<CustomProvider>()
   const [removingProvider, setRemovingProvider] = useState<CustomProvider>()
   const active = ai.state.profiles.find(p => p.id === ai.state.activeId)
+  const openAiConnected = ai.state.profiles.some(profile=>profile.connected)
+  const openAiCard = <ProviderCard key="openai" id="openai" name="OpenAI" description="Sign in with ChatGPT" icon={<BsOpenai />} actions={<>
+    <Badge tone={active?.planEnabled ? 'success' : active?.connected ? 'warning' : 'neutral'}>{active?.planEnabled ? 'Connected' : active?.connected ? 'Plan usage off' : 'Not connected'}</Badge>
+    <Button size="sm" variant="primary" disabled={ai.busy} onClick={() => void ai.signIn(active && !active.connected ? active.id : undefined)}>{active?.connected ? 'Add account' : 'Continue with ChatGPT'}</Button>
+    {ai.signingIn && <Button size="sm" variant="outline" onClick={() => void ai.cancelSignIn()}>Cancel</Button>}
+  </>}>
+    {ai.state.profiles.length > 0 && <div className={styles.accounts}>
+      {ai.state.profiles.map(profile => <SettingsRow key={profile.id} title={profile.email ?? profile.label} description={profile.planEnabled ? 'ChatGPT plan usage enabled' : profile.connected ? 'Plan usage not enabled' : 'Signed out'}>
+        <div className={styles.actions}>
+          {profile.id === ai.state.activeId ? <Badge>Selected</Badge> : <Button size="sm" disabled={ai.busy} variant="outline" onClick={() => void ai.select(profile.id)}>Select</Button>}
+          {!profile.planEnabled && <Button size="sm" disabled={ai.busy} variant="outline" onClick={() => void ai.signIn(profile.id)}>{profile.connected ? 'Enable plan usage' : 'Continue with ChatGPT'}</Button>}
+          {profile.connected && <Button size="sm" disabled={ai.busy} variant="ghost" onClick={() => void ai.disconnect(profile.id)}>Disconnect</Button>}
+        </div>
+      </SettingsRow>)}
+    </div>}
+    {active?.planEnabled && <div className={styles.usage}>
+      <span>ChatGPT plan usage</span>
+      <Button size="sm" variant="outline" onClick={() => void ai.manageUsage()}>Manage usage</Button>
+    </div>}
+    {ai.error && <p role="alert" className={styles.status}>{ai.error}</p>}
+    {ai.signingIn && <p role="status" className={styles.status}>Complete sign-in and consent in your browser.</p>}
+  </ProviderCard>
+  const deepSeekCard = <ProviderCard key="deepseek" id="deepseek" name="DeepSeek" description={deepSeek?deepSeek.models.length+' models':'DeepSeek models'} icon={<SiDeepseek />} actions={<>
+    <Badge tone={deepSeek?'success':'neutral'}>{deepSeek?'Connected':'Not connected'}</Badge>
+    {deepSeek?<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>:<Button size="sm" variant="primary" disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>Connect</Button>}
+  </>} />
   return <SettingsPanel>
     <div className={styles.providers}>
       <div className={styles.toolbar}>
         <Button variant="outline" size="sm" leadingIcon={<Plus size={14} aria-hidden="true" />} onClick={() => { setEditingProvider(undefined); setCustomOpen(true) }}>Add custom provider</Button>
       </div>
-      <ProviderCard id="openai" name="OpenAI" description="Sign in with ChatGPT" icon={<BsOpenai />} actions={<>
-        <Badge tone={active?.planEnabled ? 'success' : active?.connected ? 'warning' : 'neutral'}>{active?.planEnabled ? 'Connected' : active?.connected ? 'Plan usage off' : 'Not connected'}</Badge>
-        <Button size="sm" variant="primary" disabled={ai.busy} onClick={() => void ai.signIn(active && !active.connected ? active.id : undefined)}>{active?.connected ? 'Add account' : 'Continue with ChatGPT'}</Button>
-        {ai.signingIn && <Button size="sm" variant="outline" onClick={() => void ai.cancelSignIn()}>Cancel</Button>}
-      </>}>
-        {ai.state.profiles.length > 0 && <div className={styles.accounts}>
-          {ai.state.profiles.map(profile => <SettingsRow key={profile.id} title={profile.email ?? profile.label} description={profile.planEnabled ? 'ChatGPT plan usage enabled' : profile.connected ? 'Plan usage not enabled' : 'Signed out'}>
-            <div className={styles.actions}>
-              {profile.id === ai.state.activeId ? <Badge>Selected</Badge> : <Button size="sm" disabled={ai.busy} variant="outline" onClick={() => void ai.select(profile.id)}>Select</Button>}
-              {!profile.planEnabled && <Button size="sm" disabled={ai.busy} variant="outline" onClick={() => void ai.signIn(profile.id)}>{profile.connected ? 'Enable plan usage' : 'Continue with ChatGPT'}</Button>}
-              {profile.connected && <Button size="sm" disabled={ai.busy} variant="ghost" onClick={() => void ai.disconnect(profile.id)}>Disconnect</Button>}
-            </div>
-          </SettingsRow>)}
-        </div>}
-        {active?.planEnabled && <div className={styles.usage}>
-          <span>ChatGPT plan usage</span>
-          <Button size="sm" variant="outline" onClick={() => void ai.manageUsage()}>Manage usage</Button>
-        </div>}
-        {ai.error && <p role="alert" className={styles.status}>{ai.error}</p>}
-        {ai.signingIn && <p role="status" className={styles.status}>Complete sign-in and consent in your browser.</p>}
-      </ProviderCard>
+      {openAiConnected&&openAiCard}
       {ai.state.customProviders?.filter(provider=>!provider.preset).map(provider => <ProviderCard key={provider.id} id={provider.id} name={provider.name}
         description={provider.baseURL + ' · ' + provider.models.length + ' models'} icon={<Server />} actions={<>
           <Badge>Configured</Badge>
           <Button size="sm" variant="outline" disabled={ai.busy} onClick={() => { setEditingProvider(provider); setCustomOpen(true) }}>Edit</Button>
           <Button size="sm" variant="ghost" disabled={ai.busy} onClick={() => setRemovingProvider(provider)}>Remove</Button>
         </>} />)}
+      {deepSeek&&deepSeekCard}
+      {!openAiConnected&&openAiCard}
+      {!deepSeek&&deepSeekCard}
       {upcoming.map(provider => <ProviderCard key={provider.id} {...provider} actions={<Badge>Not available yet</Badge>} />)}
-      <ProviderCard id="deepseek" name="DeepSeek" description={deepSeek?deepSeek.models.length+' models':'DeepSeek models'} icon={<SiDeepseek />} actions={<>
-        <Badge tone={deepSeek?'success':'neutral'}>{deepSeek?'Connected':'Not connected'}</Badge>
-        {deepSeek?<Button size="sm" variant="ghost" disabled={ai.busy} onClick={()=>setRemovingProvider(deepSeek)}>Disconnect</Button>:<Button size="sm" variant="primary" disabled={ai.busy} onClick={()=>setDeepSeekOpen(true)}>Connect</Button>}
-      </>} />
     </div>
     {customOpen && <CustomProviderDialog existing={editingProvider} busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={() => setCustomOpen(false)} />}
     {deepSeekOpen&&!deepSeek&&<DeepSeekProviderDialog busy={ai.busy} error={ai.error} onSave={ai.saveCustomProvider} onClose={()=>setDeepSeekOpen(false)} />}

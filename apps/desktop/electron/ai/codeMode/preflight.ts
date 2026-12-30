@@ -8,6 +8,12 @@ export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInp
 
 /** Describe each canonical available function through the actual registry. Each result has its
  * own matching native Describe call. */
+export function previewDescribePreflight(terminalEnabled:boolean):PreflightCall[] {
+  return [...workspaceContracts,...(terminalEnabled?terminalContracts:[])].map(contract=>({
+    toolName:'describe',input:{name:contract.name},result:{kind:'tool-description',...contract}
+  }))
+}
+
 export async function describePreflight(dispatch:CodeModeDispatch,terminalEnabled:boolean,signal:AbortSignal):Promise<PreflightCall[]> {
   const contracts=[...workspaceContracts,...(terminalEnabled?terminalContracts:[])]
   const results:PreflightCall[]=[]

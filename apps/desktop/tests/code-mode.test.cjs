@@ -451,12 +451,11 @@ test('upfront contracts and exec round-trip through both providers; approval set
     await runCodeMode(provider==='compatible'?{...req,codeModeExample:baseExample,terminalEnabled:true}:{...req,model:'gpt-6.1-sol',codeModeExample:baseExample,terminalEnabled:true},16384,provider==='compatible',abort(),event=>{if(event.type==='context')estimates.push(event.estimate)},dispatch,
       (r,s,e,step)=>provider==='compatible'?streamCustomChat(profile,model,r,s,e,transport,step):streamChat('fake',r,s,e,transport,step),async m=>history.splice(0,history.length,...m))
     assert.equal(estimates.length,requests.length)
-    for(const [index,body] of requests.entries()){
-      const system={instructions:body.instructions,
-        messages:Array.isArray(body.messages)?body.messages.filter(message=>['system','developer'].includes(message.role)):undefined,
-        input:Array.isArray(body.input)?body.input.filter(message=>['system','developer'].includes(message.role)):undefined,
-        tools:body.tools,example:codeModeExample}
-      assert.equal(estimates[index].systemTokens,Math.min(estimates[index].usedTokens,Math.ceil(JSON.stringify(system).length/4)))
+    const {createContextSystemText}=await import('../src/shared/contextSystem.ts')
+    const systemTokens=Math.ceil(createContextSystemText(baseExample,true,[]).length/4)
+    for(const estimate of estimates){
+      assert.equal(estimate.systemTokens,systemTokens)
+      assert.equal(estimate.canonicalSystemEstimate,true)
     }
     assert.deepEqual(calls,['list','describe','read','dir','read'])
     assert.deepEqual(receipts.map(r=>r.kind),['discovery','discovery','read','list','read'])

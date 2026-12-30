@@ -1,7 +1,9 @@
 import type { McpManager } from '../mcp/manager'
 import { AiTerminalProcesses } from './terminal/processes'
 import { WorkspaceInstructionCache } from './codeMode/workspaceInstructions'
-import { describePreflight } from './codeMode/preflight'
+import { describePreflight, preflightMessages, previewDescribePreflight } from './codeMode/preflight'
+import { estimateDisplayTokens } from '../../src/shared/chatContext'
+import { createContextSystemText } from '../../src/shared/contextSystem'
 import { advanceReasoning, advanceAssistantText, type ReasoningSegment, type AssistantTextSegment } from '../../src/shared/reasoningTimeline'
 import { captureSnapshot, snapshotHash, planRollback, executeRollback, planRedo, rollbackDisplayPath, type RollbackSession } from './codeMode/rollback'
 import type { ModelMessage } from 'ai'
@@ -177,6 +179,23 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     })
   }
   handle('state', async () => { await load(); return snapshot() })
+  const contextPreviews=new WeakMap<WebContents,AbortController>()
+  handle('preview-system-context',async(event,projectId,threadId,beforeTurnId)=>{
+    if(!validId(projectId)||!validId(threadId)||(beforeTurnId!==undefined&&!validId(beforeTurnId)))throw new Error('Invalid context preview.')
+    contextPreviews.get(event.sender)?.abort()
+    const controller=new AbortController(),signal=controller.signal
+    contextPreviews.set(event.sender,controller)
+    try{
+      const saved=await history.initialProviderPreflight(threadId,projectId,beforeTurnId as string|undefined)
+      const terminalEnabled=process.platform==='win32'
+      const root=saved===undefined?await workspaceRoot(projectId):null
+      const preflight=saved??preflightMessages([...previewDescribePreflight(terminalEnabled),...await instructionCache.read(threadId,root,signal)])
+      signal.throwIfAborted()
+      const {materializeReadImages}=await import('./codeMode/visionTransport')
+      const formatted=await materializeReadImages(preflight,false,undefined,signal)
+      return estimateDisplayTokens(createContextSystemText(undefined,terminalEnabled,formatted.messages))
+    }finally{if(contextPreviews.get(event.sender)===controller)contextPreviews.delete(event.sender)}
+  })
   handle('sign-in', async (event, id) => exclusive(async () => {
     const db = await load()
     if (id !== undefined && (!validId(id) || !db.profiles.some(p => p.id === id))) throw new Error('Unknown connection.')

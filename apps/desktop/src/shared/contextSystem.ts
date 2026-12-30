@@ -1,8 +1,9 @@
-import { codeModeExample, codeModePrompt, codeModeToolDefinitions, type CodeModeExample } from './codeModePrompt'
-import { workspaceContracts, terminalContracts } from './workspaceFunctions'
+import type { ModelMessage } from 'ai'
+import { codeModeExample, codeModePrompt, codeModeToolDefinitions, type CodeModeExample } from './codeModePrompt.ts'
+import { workspaceContracts, terminalContracts } from './workspaceFunctions.ts'
 
-export function createContextSystemText(example: CodeModeExample = codeModeExample, terminalEnabled=false) {
-  // Before a provider request, approximate the hidden Describe batch locally.
-  // Actual matched preflight results and instruction text are counted by admission.
-  return JSON.stringify({system: codeModePrompt, tools: codeModeToolDefinitions, example, preflight:[...workspaceContracts,...(terminalEnabled?terminalContracts:[])]})
+export function createContextSystemText(example: CodeModeExample = codeModeExample, terminalEnabled=false, formattedPreflight?:readonly ModelMessage[]) {
+  // UI preview and admitted request count the same canonical system payload.
+  // The raw static contracts are only for non-Electron development previews.
+  return JSON.stringify({system: codeModePrompt, tools: codeModeToolDefinitions, example, preflight:formattedPreflight??[...workspaceContracts,...(terminalEnabled?terminalContracts:[])]})
 }
