@@ -18,6 +18,7 @@ export function deletedFileDiff(file: Extract<DeletedFile, { kind: 'text' }>): P
 }
 
 export type ToolResult =
+  | import('../../shared/contextCompaction').CompactionReceipt
   | { kind:'terminal'; process:TerminalToolResult; command?:string }
   | { kind:'mcp'; server:string; tool:string; status:string; output:string; format?:'markdown' }
   | { kind: 'discovery'; entries: DiscoveryReceiptEntry[] }
@@ -45,6 +46,11 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
       <p>Not run.</p>
     </div>
   }
+  if (result.kind === 'compaction') return <div className={styles.result} aria-label="Compaction summary">
+    <p>Summary model: {result.model}</p>
+    <p>{result.beforeTokens.toLocaleString()} → {result.afterTokens.toLocaleString()} tokens</p>
+    <Markdown content={result.summary} variant="compact" size="md" className={compactMarkdown.prose} lineNumbers={false} />
+  </div>
   if (result.kind === 'mcp') return <div className={styles.result}>
     {result.format==='markdown'?<Markdown content={result.output.replace(/^## MCP result\r?\n(?:- status: "ok"\r?\n)?/,'')} variant="compact" size="md" className={compactMarkdown.prose} lineNumbers={false}/>:<pre>{result.output}</pre>}
   </div>

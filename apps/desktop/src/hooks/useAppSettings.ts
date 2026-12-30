@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import type { WorkspaceView } from '../shared/workspaceState'
 import { approvalModes, type ApprovalMode, type AiModelSelection, type AiTaskModelSelection, type ServiceTier } from '../shared/ai'
 
+import { defaultContextCompaction, normalizeContextCompaction, type ContextCompactionSettings } from '../shared/contextCompaction'
+
 export type Appearance = 'light' | 'dark' | 'system'
 export type AppLanguage = 'en-US' | 'en-GB' | 'fil-PH'
 export type FollowUpBehavior = 'queue' | 'steer'
@@ -15,6 +17,7 @@ export interface AppSettings {
   sendMessageOnEnter: boolean
   chatModelSelection: AiModelSelection
   gitTaskModel: AiTaskModelSelection | null
+  contextCompaction: ContextCompactionSettings
   chatApprovalMode: ApprovalMode
   chatServiceTier: ServiceTier
   debugShowDiscovery: boolean
@@ -34,6 +37,7 @@ const defaults: AppSettings = {
   sendMessageOnEnter: true,
   chatModelSelection: { model: '', effort: '' },
   gitTaskModel: null,
+  contextCompaction: defaultContextCompaction,
   chatApprovalMode: 'Manual',
   chatServiceTier: 'standard',
   debugShowDiscovery: false,
@@ -59,6 +63,7 @@ function loadSettings(): AppSettings {
         typeof git.modelId === 'string' && git.modelId.length > 0 && git.modelId.length <= 256 &&
         typeof git.effort === 'string' && git.effort.length <= 32
         ? { profileId: git.profileId, modelId: git.modelId, effort: git.effort } : null,
+      contextCompaction: normalizeContextCompaction(stored?.contextCompaction),
       chatApprovalMode: approvalModes.find(mode => mode === stored?.chatApprovalMode) ?? defaults.chatApprovalMode,
       chatServiceTier: stored?.chatServiceTier === 'fast' ? 'fast' : 'standard',
       debugShowDiscovery: stored?.debugShowDiscovery === true,

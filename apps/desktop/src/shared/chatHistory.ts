@@ -19,12 +19,14 @@ export interface FollowUpEntry {
   id: string; threadId: string; runId: string; projectId: string
   text: string; draft: ComposerDraft; behavior: 'queue' | 'steer'
   profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; approvalMode: import('./ai').ApprovalMode
+  contextCompaction?: import('./contextCompaction').ContextCompactionSettings
 }
 export interface ChatStartRequest {
   id: string; threadId: string; projectId: string; title: string; profileId: string; model: string; effort?: string; text: string
   draft?: ComposerDraft
   approvalMode?: import('./ai').ApprovalMode
   serviceTier?: ServiceTier
+  contextCompaction?: import('./contextCompaction').ContextCompactionSettings
   followUpId?: string
   /** Original thread provider, supplied only after explicit transfer confirmation. */
   switchFromProfileId?: string

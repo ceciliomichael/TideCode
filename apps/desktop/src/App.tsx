@@ -69,7 +69,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const { workspace, setView, updateLayout, updateProjectTabs } = useWorkspaceState(startup.state, appSettings.workspaceView)
   const settings = { ...appSettings, workspaceView: workspace.view }
   const editorView = settings.workspaceView === 'editor'
-  const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }), settings.chatApprovalMode)
+  const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }), settings.chatApprovalMode, settings.contextCompaction)
   const activeChatTab = editorView && workspace.layout.editorChatOpen ? chat.editorTabs.activeId : undefined
   // Weight rich output conservatively by source size; never evict the active surface.
   const chatBytes = useMemo(() => 64 * 1024 + chatHistoryBytes(chat.active?.messages ?? []) * 6, [chat.active?.messages])

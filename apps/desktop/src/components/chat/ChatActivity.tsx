@@ -26,7 +26,7 @@ export interface MockActivity {
 }
 
 function Disclosure({ label, active = false, kind, rejected = false, children, collapsedChildren }: {
-  label: string; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode
+  label: string; active?: boolean; kind?: 'work' | 'change' | 'reasoning' | 'discovery' | 'compaction'; rejected?: boolean; children: ReactNode; collapsedChildren?:ReactNode
 }) {
   const [choice, setChoice] = useState<{ open: boolean; active: boolean }>()
   const open = choice?.active === active ? choice.open : active
@@ -104,13 +104,13 @@ function LiveMutationReceipt({receipt,runId}:{receipt:Extract<WorkspaceToolRecei
 }
 
 interface LiveActivityProps {
-  id:string; threadId?:string; projectId?:string; showDiscovery?:boolean; showFailedCalls?:boolean; activityDeferred?: true; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
+  id:string; threadId?:string; projectId?:string; showDiscovery?:boolean; showFailedCalls?:boolean; activityDeferred?: true; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text' | 'compacting'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
 }
 function LegacySteerBubble({receipt,threadId,projectId}:{receipt:Extract<WorkspaceToolReceipt,{kind:'steer'}>;threadId?:string;projectId?:string}) {
   return <div className={messageStyles.userMessage} aria-label="You" data-activity-kind="steer"><ChatUserMessage threadId={threadId} projectId={projectId} text={receipt.text} draft={receipt.draft}/></div>
 }
 
-function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,reasoning,running,startedAt,reasoningStartedAt,firstTextAt,finishedAt,toolReceipts:rawReceipts=[],reasoningSegments,textSegments,text,compact,waiting,thinking,pendingApproval}: LiveActivityProps & {waiting:boolean;thinking:boolean}) {
+function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,reasoning,running,startedAt,reasoningStartedAt,firstTextAt,finishedAt,toolReceipts:rawReceipts=[],reasoningSegments,textSegments,text,compact,waiting,thinking,compacting,pendingApproval}: LiveActivityProps & {waiting:boolean;thinking:boolean;compacting:boolean}) {
   const rawIntermediate = textSegments?.filter(segment => segment.intermediate && text.slice(segment.start,segment.end).trim()) ?? []
   // New runs retain exact segment offsets and the receipt position. Legacy
   // histories only have one combined reasoning string; display it honestly.
@@ -159,14 +159,15 @@ function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,
       activityRows.push(<LegacySteerBubble key={receipt.id} receipt={receipt} threadId={threadId} projectId={projectId} />)
       continue
     }
-    activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':undefined}
-      label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.label}>
+    activityRows.push(receipt.kind==='mutation'?<LiveMutationReceipt key={receipt.id} runId={id} receipt={receipt}/>:<Disclosure key={receipt.id} rejected={receipt.kind==='denied'} kind={receipt.kind==='discovery'?'discovery':receipt.kind==='compaction'?'compaction':undefined}
+      label={receipt.kind==='read'?receipt.label+' · Lines '+receipt.startLine+'-'+receipt.endLine:receipt.kind==='compaction'?receipt.label+' · '+receipt.beforeTokens.toLocaleString()+' → '+receipt.afterTokens.toLocaleString()+' tokens':receipt.label}>
       {receipt.kind==='error'||receipt.kind==='denied'?<div className={styles.result}><p>{receipt.message}</p></div>:<ChatToolResult result={receipt} threadId={threadId}/>}
       {receipt.limited&&<div className={styles.result}><p>Limited result</p></div>}
     </Disclosure>)
   }
   return <div className={styles.workBody} data-worked-steps>
     {activityRows}
+    {compacting && <p className={styles.waiting} role="status" aria-label="Compacting context" data-compacting-context>Compacting context…</p>}
     {waiting && !currentReasoning && <WaitingSplash />}
   </div>
 }
@@ -189,7 +190,7 @@ function SavedActivitySteps({ props }: { props: LiveActivityProps }) {
   }, [props.threadId, props.id, retry])
   if (error) return <div className={styles.result}><button type="button" className={styles.trigger} onClick={()=>setRetry(value=>value+1)}>Retry loading saved activity</button></div>
   if (!detail) return <div className={styles.result} aria-busy="true" />
-  return <LiveActivitySteps {...props} {...detail} waiting={false} thinking={false}/>
+  return <LiveActivitySteps {...props} {...detail} waiting={false} thinking={false} compacting={false}/>
 }
 
 export const LiveChatActivity = memo(function LiveChatActivity(props: LiveActivityProps) {
@@ -197,10 +198,11 @@ export const LiveChatActivity = memo(function LiveChatActivity(props: LiveActivi
   const phase = activityPhase ?? (hasText ? 'text' : reasoning.trim() ? 'reasoning' : 'waiting')
   const waiting = running && phase === 'waiting' && !pendingApproval
   const thinking = running && phase === 'reasoning'
+  const compacting = running && phase === 'compacting' && !pendingApproval
   const hasIntermediate = textSegments?.some(segment => segment.intermediate && text.slice(segment.start,segment.end).trim()) ?? false
   const hasVisibleReceipts=toolReceipts.some(receipt=>isVisibleActivityReceipt(receipt,props))
-  if (!activityDeferred && !hasVisibleReceipts && !reasoning.trim() && !waiting && !hasIntermediate) return null
-  const steps = activityDeferred ? <SavedActivitySteps props={props}/> : <LiveActivitySteps {...props} waiting={waiting} thinking={thinking} />
+  if (!activityDeferred && !hasVisibleReceipts && !reasoning.trim() && !waiting && !compacting && !hasIntermediate) return null
+  const steps = activityDeferred ? <SavedActivitySteps props={props}/> : <LiveActivitySteps {...props} waiting={waiting} thinking={thinking} compacting={compacting} />
   const grouped = !running && finishedAt !== undefined && (activityDeferred || hasVisibleReceipts || reasoningStartedAt !== undefined || hasIntermediate)
   const steers = grouped ? toolReceipts.filter((receipt):receipt is Extract<WorkspaceToolReceipt,{kind:'steer'}>=>receipt.kind==='steer') : []
   return <div className={styles.activity} aria-label="Agent activity">

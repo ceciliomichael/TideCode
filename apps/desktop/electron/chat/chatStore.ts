@@ -5,6 +5,7 @@ import path from 'node:path'
 import { inspectProjectTarget, parseProjectReference, readProjectBytes } from '../projects/projectFilesystem.ts'
 import { profileDirectory, isMissing } from '../projects/profileStorage.ts'
 import type { ModelMessage } from 'ai'
+import { normalizeContextCompaction, type CompactionReceipt } from '../../src/shared/contextCompaction.ts'
 import type { CreatedParent } from '../ai/codeMode/createdParents.ts'
 import { nextPreflightCheckpoint, parsePreflightCheckpoint, type PreflightCall } from '../ai/codeMode/preflight.ts'
 import type { AiRunEvent, AiTextMessage, AiContextEstimate, WorkspaceToolReceipt, MutationPreview, WorkspaceDiff } from '../../src/shared/ai'
@@ -34,6 +35,58 @@ function rollbackDraft(raw: unknown): ComposerDraft | undefined {
 }
 const metadata = (row: ThreadRow): ChatThreadMetadata => ({ id: row.id, title: row.title, projectId: row.project_id, updatedAt: row.updated_at, providerProfileId: row.profile_id, pinned: !!row.pinned, archived: !!row.archived, codeModeExample })
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH' } }
+type ProviderTrace = { profileId:string; messages:ModelMessage[] }
+type CompactionState = { profileId:string; stepCount:number; rawPrefixHash:string; history:ModelMessage[] }
+type CompactionCheckpoint = CompactionState & {digest:string}
+const hashJson=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const isProviderHistory=(messages:unknown):messages is ModelMessage[] => Array.isArray(messages)&&messages.every(message=>
+  !!message&&typeof message==='object'&&['assistant','tool','user'].includes(message.role)&&
+  (message.role==='tool'?Array.isArray(message.content):typeof message.content==='string'||Array.isArray(message.content)))
+function providerTrace(raw:string|null):ProviderTrace|undefined {
+  if(!raw)return undefined
+  const trace=JSON.parse(raw) as ProviderTrace
+  if(!trace||typeof trace.profileId!=='string'||!isProviderHistory(trace.messages))throw new Error('Invalid saved Code Mode history.')
+  return trace
+}
+function parseCompaction(raw:string,trace:ProviderTrace|undefined):CompactionCheckpoint {
+  const saved=JSON.parse(raw) as CompactionCheckpoint
+  if(!saved||typeof saved.profileId!=='string'||!Number.isSafeInteger(saved.stepCount)||saved.stepCount<0||
+    saved.stepCount>(trace?.messages.length??0)||(trace&&trace.profileId!==saved.profileId)||!isProviderHistory(saved.history)||!saved.history.length)
+    throw new Error('Invalid saved context compaction checkpoint.')
+  const {digest,...state}=saved
+  if(digest!==hashJson(state)||saved.rawPrefixHash!==hashJson(trace?.messages.slice(0,saved.stepCount)??[]))throw new Error('Saved context compaction checkpoint changed.')
+  return saved
+}
+/** Same connection keeps actual provider parts. Switching connections only
+ * carries generic user/text/tool data plus host-owned image references. */
+function appendProviderHistory(target:ModelMessage[],saved:ModelMessage[],sameProfile:boolean) {
+  if(sameProfile){for(const message of saved)target.push(message);return}
+  for(const message of saved){
+    if(message.role==='assistant'&&Array.isArray(message.content)){
+      const content=message.content.flatMap<import('ai').TextPart|import('ai').ToolCallPart>(part=>{
+        if(part.type==='text')return [{type:'text',text:part.text}]
+        if(part.type==='tool-call')return [{type:'tool-call',toolCallId:part.toolCallId,toolName:part.toolName,input:part.input}]
+        return []
+      })
+      if(content.length)target.push({role:'assistant',content})
+    }else if(message.role==='tool'){
+      const content=message.content.flatMap<import('ai').ToolResultPart>(part=>part.type==='tool-result'?[{
+        type:'tool-result',toolCallId:part.toolCallId,toolName:part.toolName,output:part.output,
+        ...(Array.isArray(part.providerOptions?.tidecode?.readImages)?{providerOptions:{tidecode:{readImages:part.providerOptions.tidecode.readImages}}}:{})
+      }]:[])
+      if(content.length)target.push({role:'tool',content})
+    }else target.push(message)
+  }
+}
+function plainProviderHistory(messages:ModelMessage[]):AiTextMessage[] {
+  const result:AiTextMessage[]=[]
+  for(const message of messages){
+    if(message.role!=='user'&&message.role!=='assistant')continue
+    const text=typeof message.content==='string'?message.content:message.content.flatMap(part=>part.type==='text'?[part.text]:[]).join('')
+    if(text.trim())result.push({role:message.role,content:text})
+  }
+  return result
+}
 export class ChatStore {
   private database?: Promise<DatabaseSync>
   private closing = false
@@ -53,7 +106,7 @@ export class ChatStore {
       db.exec('PRAGMA busy_timeout=1500; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;')
       db.exec('BEGIN IMMEDIATE')
       const version = Number(db.prepare('PRAGMA user_version').get()?.user_version)
-      if (version > 9) throw new Error('Chat database belongs to a newer TideCode version.')
+      if (version > 10) throw new Error('Chat database belongs to a newer TideCode version.')
       db.exec(`
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,title TEXT NOT NULL,project_id TEXT NOT NULL,profile_id TEXT NOT NULL,updated_at INTEGER NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS threads_project_history ON threads(project_id,archived,pinned,updated_at DESC);
@@ -69,7 +122,7 @@ export class ChatStore {
       // provider text; saved references never depend on today's project root.
       if (!db.prepare('PRAGMA table_info(turns)').all().some(column => column.name === 'draft_relative_text')) db.exec('ALTER TABLE turns ADD COLUMN draft_relative_text TEXT')
       if (!db.prepare('PRAGMA table_info(turns)').all().some(column => column.name === 'provider_json')) db.exec('ALTER TABLE turns ADD COLUMN provider_json TEXT')
-      for (const column of ['tool_receipts_json', 'context_json', 'reasoning_segments_json', 'text_segments_json', 'approval_option', 'preflight_json']) {
+      for (const column of ['tool_receipts_json', 'context_json', 'reasoning_segments_json', 'text_segments_json', 'approval_option', 'preflight_json', 'compaction_json']) {
         if (!db.prepare('PRAGMA table_info(turns)').all().some(info => info.name === column)) db.exec('ALTER TABLE turns ADD COLUMN ' + column + ' TEXT')
       }
       db.exec("CREATE TABLE IF NOT EXISTS code_mutations(run_id TEXT NOT NULL REFERENCES turns(run_id) ON DELETE CASCADE,id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('started','applied','unchanged','uncertain')),root TEXT NOT NULL,before_hash TEXT,after_hash TEXT,preview_json TEXT NOT NULL,PRIMARY KEY(run_id,id)); PRAGMA user_version=4;")
@@ -92,7 +145,7 @@ export class ChatStore {
       INSERT INTO code_reverts_v8 SELECT id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid,draft_json FROM code_reverts;
       DROP TABLE code_reverts;
       ALTER TABLE code_reverts_v8 RENAME TO code_reverts;`)
-      db.exec('CREATE INDEX IF NOT EXISTS code_reverts_project ON code_reverts(project_id); PRAGMA user_version=9;')
+      db.exec('CREATE INDEX IF NOT EXISTS code_reverts_project ON code_reverts(project_id); PRAGMA user_version=10;')
       db.exec(`CREATE TABLE IF NOT EXISTS chat_followups(
         id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
         run_id TEXT NOT NULL, position INTEGER NOT NULL, behavior TEXT NOT NULL CHECK(behavior IN ('queue','steer')),
@@ -317,77 +370,77 @@ export class ChatStore {
         const row=db.prepare('SELECT entry_json,id FROM chat_followups WHERE thread_id=? ORDER BY position LIMIT 1').get(request.threadId)
         if(row?.id!==request.followUpId)throw new Error('The pending message order changed. Review the queue before resuming.')
         const entry=row?JSON.parse(String(row.entry_json)) as FollowUpEntry:undefined
-        if(!entry||request.replace||entry.text!==request.text||entry.profileId!==request.profileId||entry.model!==request.model||entry.effort!==request.effort||entry.approvalMode!==request.approvalMode||(entry.serviceTier??'standard')!==(request.serviceTier??'standard'))
+        if(!entry||request.replace||entry.text!==request.text||entry.profileId!==request.profileId||entry.model!==request.model||entry.effort!==request.effort||entry.approvalMode!==request.approvalMode||(entry.serviceTier??'standard')!==(request.serviceTier??'standard')||
+          (entry.contextCompaction!==undefined&&JSON.stringify(normalizeContextCompaction(entry.contextCompaction))!==JSON.stringify(normalizeContextCompaction(request.contextCompaction))))
           throw new Error('The pending message changed. Review it before resuming.')
         db.prepare('DELETE FROM chat_followups WHERE id=?').run(request.followUpId)
       }
       db.prepare("INSERT INTO turns(run_id,thread_id,user_text,model,status,owner_pid,started_at,draft_json,draft_relative_text,replacement,approval_option) VALUES(?,?,?,?,'running',?,?,?,?,?,?)").run(request.id,request.threadId,text,request.model,process.pid,now,draft ? JSON.stringify(draft) : null,draft && absoluteText !== undefined ? request.text : null,+!!replace,request.approvalMode==='Approve for me'?'1':'0')
-      const rows = db.prepare('SELECT user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option,preflight_json FROM turns WHERE thread_id=? ORDER BY seq').all(request.threadId) as (Pick<TurnRow,'user_text' | 'assistant_text' | 'status'> & { provider_json: string | null;tool_receipts_json:string|null;approval_option:string|null;preflight_json:string|null })[]
-      const history: AiTextMessage[] = []
-      for (const row of rows) { if (row.user_text.trim()) history.push({role:'user',content:row.user_text}); if (row.status === 'completed' && row.assistant_text.trim()) history.push({role:'assistant',content:row.assistant_text}) }
-      if (providerHistory) {
-        let previousOption = false
-        for (const row of rows) {
-          // Only the optional confirmation capability is disclosed, once on a
-          // transition. Saved user text and the stable system prefix stay intact.
-          const option = row.approval_option === '1'
-          const update = option === previousOption ? '' : option
-            ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
-            : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
-          if (row.user_text.trim()) providerHistory.push({role:'user',content:row.user_text+update})
-          previousOption = option
-          if(row.preflight_json){
-            const preflight=parsePreflightCheckpoint(row.preflight_json)
-            if(!preflight.initial)providerHistory.push(...preflight.messages)
-          }
-          if (row.provider_json) {
-            // Provider history is host-generated, never renderer-supplied.
-            const trace = JSON.parse(row.provider_json) as { profileId: string; messages: ModelMessage[] }
-            const saved = trace.messages
-            if (!Array.isArray(saved) || saved.some(message => message.role !== 'assistant' && message.role !== 'tool' && message.role !== 'user')) throw new Error('Invalid saved Code Mode history.')
-            if (row.approval_option === null) {
-              const first = saved.find(message => message.role === 'tool')
-              if (first?.role === 'tool') {
-                const part = first.content[0]
-                if (part?.type === 'tool-result' && part.output.type === 'text') {
-                  try {
-                    const envelope = JSON.parse(part.output.value)
-                    if (envelope && Object.keys(envelope).length === 2 &&
-                        Object.hasOwn(envelope, 'result') &&
-                        ['Manual','Approve for me','Full access'].includes(envelope.runtime?.approvalMode)) {
-                      part.output = {type:'text',value:JSON.stringify(envelope.result)}
-                    }
-                  } catch { /* Leave non-envelope historical output unchanged. */ }
+      // The latest surviving compaction is part of its owning turn. Replacing
+      // that turn automatically removes the checkpoint. Query only the active
+      // suffix, never load earlier summarized provider traces or text again.
+      const latest=providerHistory?db.prepare("SELECT seq,compaction_json FROM turns WHERE thread_id=? AND compaction_json IS NOT NULL ORDER BY seq DESC LIMIT 1").get(request.threadId):undefined
+      let history:AiTextMessage[]=[]
+      if(providerHistory){
+        let previousOption=false
+        const rows=db.prepare('SELECT seq,user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option,preflight_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq>=?) ORDER BY seq').iterate(request.threadId,latest?.seq??null,latest?.seq??null) as Iterable<Pick<TurnRow,'user_text'|'assistant_text'|'status'>&{seq:number;provider_json:string|null;tool_receipts_json:string|null;approval_option:string|null;preflight_json:string|null}>
+        for(const row of rows){
+          const option=row.approval_option==='1'
+          const trace=providerTrace(row.provider_json)
+          if(latest&&row.seq===latest.seq){
+            const compacted=parseCompaction(String(latest.compaction_json),trace)
+            appendProviderHistory(providerHistory,compacted.history,compacted.profileId===request.profileId)
+            // The owning prompt and host transitions already belong to the
+            // projection. Replay only newly saved genuine output after it.
+            if(trace)appendProviderHistory(providerHistory,trace.messages.slice(compacted.stepCount),trace.profileId===request.profileId)
+            previousOption=option
+          }else{
+            // Only the optional confirmation capability is disclosed, once on a
+            // transition. Saved user text and the stable system prefix stay intact.
+            const update=option===previousOption?'':option
+              ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using {requireApproval:true} as the second argument to that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
+              : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
+            if(row.user_text.trim())providerHistory.push({role:'user',content:row.user_text+update})
+            previousOption=option
+            if(row.preflight_json){
+              const preflight=parsePreflightCheckpoint(row.preflight_json)
+              if(!preflight.initial)providerHistory.push(...preflight.messages)
+            }
+            if(trace){
+              const saved=trace.messages
+              if(row.approval_option===null){
+                const first=saved.find(message=>message.role==='tool')
+                if(first?.role==='tool'){
+                  const part=first.content[0]
+                  if(part?.type==='tool-result'&&part.output.type==='text'){
+                    try{
+                      const envelope=JSON.parse(part.output.value)
+                      if(envelope&&Object.keys(envelope).length===2&&Object.hasOwn(envelope,'result')&&['Manual','Approve for me','Full access'].includes(envelope.runtime?.approvalMode))
+                        part.output={type:'text',value:JSON.stringify(envelope.result)}
+                    }catch{/* Leave non-envelope historical output unchanged. */}
+                  }
                 }
               }
-            }
-            // On provider switches preserve generic tool history but omit provider-specific reasoning payloads.
-            if (trace.profileId !== request.profileId) {
-              for (const message of saved) {
-                if (message.role === 'assistant' && Array.isArray(message.content)) {
-                  const content = message.content.flatMap<import('ai').TextPart | import('ai').ToolCallPart>(part => {
-                    if (part.type === 'text') return [{ type: 'text', text: part.text }]
-                    if (part.type === 'tool-call') return [{ type: 'tool-call', toolCallId: part.toolCallId, toolName: part.toolName, input: part.input }]
-                    return []
-                  })
-                  if (content.length) providerHistory.push({ role: 'assistant', content })
-                } else if (message.role === 'tool') {
-                  const content = message.content.flatMap<import('ai').ToolResultPart>(part =>
-                    part.type === 'tool-result' ? [{ type: 'tool-result', toolCallId: part.toolCallId, toolName: part.toolName, output: part.output,
-                      ...(Array.isArray(part.providerOptions?.tidecode?.readImages) ? {providerOptions:{tidecode:{readImages:part.providerOptions.tidecode.readImages}}} : {}) }] : [])
-                  if (content.length) providerHistory.push({ role: 'tool', content })
-                } else providerHistory.push(message)
-              }
-            } else providerHistory.push(...saved)
-          } else if (row.status === 'completed' && row.assistant_text.trim()) providerHistory.push({role:'assistant',content:row.assistant_text})
+              appendProviderHistory(providerHistory,saved,trace.profileId===request.profileId)
+            }else if(row.status==='completed'&&row.assistant_text.trim())providerHistory.push({role:'assistant',content:row.assistant_text})
+          }
           if(row.status!=='completed'&&row.tool_receipts_json){
             const operations=(JSON.parse(row.tool_receipts_json) as WorkspaceToolReceipt[]).filter(receipt=>receipt.kind==='mutation')
             if(operations.length)providerHistory.push({role:'assistant',content:'Recorded workspace operations before the interrupted response (do not replay): '+operations.map(operation=>operation.label).join('; ')})
           }
+          if(!latest){
+            if(row.user_text.trim())history.push({role:'user',content:row.user_text})
+            if(row.status==='completed'&&row.assistant_text.trim())history.push({role:'assistant',content:row.assistant_text})
+          }
         }
-        if (providerHistory.length > 500 || JSON.stringify(providerHistory).length > 2_000_000) throw new Error('Conversation is too large for the current request limit.')
+        if(latest)history=plainProviderHistory(providerHistory)
+        // Actual provider admission and compaction own the active context
+        // budget; an arbitrary stored-history size cap cannot prevent rescue.
+      }else{
+        const rows=db.prepare('SELECT user_text,assistant_text,status FROM turns WHERE thread_id=? ORDER BY seq').iterate(request.threadId) as Iterable<Pick<TurnRow,'user_text'|'assistant_text'|'status'>>
+        for(const row of rows){if(row.user_text.trim())history.push({role:'user',content:row.user_text});if(row.status==='completed'&&row.assistant_text.trim())history.push({role:'assistant',content:row.assistant_text})}
+        if(history.length>500||history.reduce((total,message)=>total+message.content.length,0)>2_000_000)throw new Error('Conversation is too large for the current request limit.')
       }
-      if (history.length > 500 || history.reduce((total,message) => total + message.content.length,0) > 2_000_000) throw new Error('Conversation is too large for the current request limit.')
       db.exec('COMMIT')
       return history
     } catch (error) { db.exec('ROLLBACK'); throw error }
@@ -645,12 +698,41 @@ export class ChatStore {
     }
     return {initial:first?.messages??checkpoint?.messages??[],update:checkpoint&&!checkpoint.initial?checkpoint.messages:[]}
   }
+  /** Persist one logical compaction boundary and its visible activity marker
+   * together. Genuine provider history remains append-only and untouched. */
+  async saveCompaction(runId:string,profileId:string,stepCount:number,projectedHistory:ModelMessage[],marker:CompactionReceipt,estimate?:AiContextEstimate):Promise<void> {
+    if(!Number.isSafeInteger(stepCount)||stepCount<0||!isProviderHistory(projectedHistory)||!projectedHistory.length||
+      marker.kind!=='compaction'||!marker.id||typeof marker.summary!=='string'||typeof marker.label!=='string'||
+      !Number.isFinite(marker.beforeTokens)||!Number.isFinite(marker.afterTokens)||!Number.isFinite(marker.at)||typeof marker.model!=='string')
+      throw new Error('Invalid context compaction checkpoint.')
+    const db=await this.db()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const row=db.prepare("SELECT t.provider_json,t.compaction_json,h.profile_id FROM turns t JOIN threads h ON h.id=t.thread_id WHERE t.run_id=? AND t.owner_pid=? AND t.status='running'").get(runId,process.pid)
+      if(!row||row.profile_id!==profileId)throw new Error('Chat checkpoint no longer exists.')
+      const trace=providerTrace(row.provider_json===null?null:String(row.provider_json))
+      if((trace?.messages.length??0)!==stepCount||(trace&&trace.profileId!==profileId))throw new Error('Context compaction does not match the saved provider step.')
+      if(row.compaction_json&&parseCompaction(String(row.compaction_json),trace).stepCount>stepCount)throw new Error('Context compaction step moved backwards.')
+      const state:CompactionState={profileId,stepCount,rawPrefixHash:hashJson(trace?.messages??[]),history:projectedHistory}
+      const serialized=JSON.stringify({...state,digest:hashJson(state)} satisfies CompactionCheckpoint)
+      // Projection data is local, not renderer-supplied; a generous storage
+      // envelope still rejects pathological payloads before checkpointing.
+      if(Buffer.byteLength(serialized)>64*1024*1024)throw new Error('Context compaction checkpoint is too large to store.')
+      if(!db.prepare("UPDATE turns SET compaction_json=?,context_json=COALESCE(?,context_json) WHERE run_id=? AND owner_pid=? AND status='running'").run(serialized,estimate===undefined?null:JSON.stringify(estimate),runId,process.pid).changes)throw new Error('Chat checkpoint no longer exists.')
+      this.appendReceipt(db,runId,marker)
+      db.exec('COMMIT')
+    }catch(error){db.exec('ROLLBACK');throw error}
+  }
   async saveProviderHistory(id: string, profileId: string, messages: ModelMessage[]) {
-    const serialized = JSON.stringify({profileId,messages})
-    if (serialized.length > 2_000_000) throw new Error('Code Mode history is too large to save.')
-    const db = await this.db()
-    const result = db.prepare("UPDATE turns SET provider_json=? WHERE run_id=? AND owner_pid=? AND status='running'").run(serialized,id,process.pid)
-    if (!result.changes) throw new Error('Chat checkpoint no longer exists.')
+    const serialized=JSON.stringify({profileId,messages})
+    const db=await this.db()
+    const row=db.prepare("SELECT compaction_json FROM turns WHERE run_id=? AND owner_pid=? AND status='running'").get(id,process.pid)
+    if(!row)throw new Error('Chat checkpoint no longer exists.')
+    // Keep the saved boundary valid as genuine steps accumulate in this turn.
+    // Do not truncate the original trace merely because it was compacted.
+    if(row.compaction_json)parseCompaction(String(row.compaction_json),{profileId,messages})
+    const result=db.prepare("UPDATE turns SET provider_json=? WHERE run_id=? AND owner_pid=? AND status='running'").run(serialized,id,process.pid)
+    if(!result.changes)throw new Error('Chat checkpoint no longer exists.')
   }
   async update(id: string, patch: ChatThreadPatch) {
     const db = await this.db()
@@ -674,9 +756,10 @@ export class ChatStore {
     const available=await this.attachments.list(threadId)
     const scanPrefix=()=>{
       const hash=createHash('sha256'),aliases=new Set<string>(),ids=new Set<string>()
-      const rows=db.prepare('SELECT run_id,status,user_text,draft_json,assistant_text,provider_json,preflight_json FROM turns WHERE thread_id=? AND seq<=? ORDER BY seq').iterate(threadId,targetSnapshot.seq)
+      const rows=db.prepare('SELECT run_id,status,user_text,draft_json,assistant_text,provider_json,preflight_json,compaction_json FROM turns WHERE thread_id=? AND seq<=? ORDER BY seq').iterate(threadId,targetSnapshot.seq)
       for(const row of rows){
         hash.update(JSON.stringify(row))
+        if(typeof row.compaction_json==='string')parseCompaction(row.compaction_json,providerTrace(typeof row.provider_json==='string'?row.provider_json:null))
         for(const item of available)if([row.user_text,row.draft_json,row.assistant_text,row.provider_json].some(value=>typeof value==='string'&&value.includes(item.path)))aliases.add(item.path)
         if(typeof row.draft_json==='string'){
           try{
@@ -714,8 +797,8 @@ export class ChatStore {
       const now = Date.now(), title = 'Branch · ' + source.title.slice(0,491)
       const example = codeModeExample
       db.prepare('INSERT INTO threads(id,title,project_id,profile_id,updated_at,example_json) VALUES(?,?,?,?,?,?)').run(id,title,source.project_id,source.profile_id,now,JSON.stringify(example))
-      const copy = db.prepare(`INSERT INTO turns(run_id,thread_id,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,replacement,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option,preflight_json)
-        SELECT ?,?,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,0,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option,preflight_json FROM turns WHERE run_id=? AND thread_id=?`)
+      const copy = db.prepare(`INSERT INTO turns(run_id,thread_id,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,replacement,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option,preflight_json,compaction_json)
+        SELECT ?,?,user_text,assistant_text,reasoning,model,status,owner_pid,started_at,thinking_at,text_at,finished_at,error,input_tokens,output_tokens,draft_json,draft_relative_text,0,provider_json,tool_receipts_json,context_json,reasoning_segments_json,text_segments_json,approval_option,preflight_json,compaction_json FROM turns WHERE run_id=? AND thread_id=?`)
       const copyArtifacts=db.prepare("INSERT INTO code_mutations(run_id,id,state,root,before_hash,after_hash,preview_json,owned) SELECT ?,id,state,root,before_hash,after_hash,preview_json,0 FROM code_mutations WHERE run_id=? AND state='applied'")
       for (const turn of prefix) { const runId=randomUUID();copy.run(runId,id,turn.run_id,threadId);copyArtifacts.run(runId,turn.run_id) }
       db.exec('COMMIT')

@@ -21,7 +21,7 @@ export interface ChatMessage {
   text: string
   turnId?: string
   draft?: ComposerDraft
-  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; activityDeferred?: true; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
+  live?: { id: string; status: 'running' | 'completed' | 'cancelled' | 'error'; activityDeferred?: true; reasoning: string; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; startedAt: number; activityPhase?: 'waiting' | 'reasoning' | 'text' | 'compacting'; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; error?: string; contextEstimate?: import('../../shared/ai').AiContextEstimate; toolReceipts?: import('../../shared/ai').WorkspaceToolReceipt[]; pendingApproval?: import('../../shared/ai').MutationPreview; usage?: { inputTokens: number; outputTokens: number }; model?: string }
   fileDiffs?: PreviewFileDiff[]
   activity?: MockActivity
   demo?: { id: string; startedAt: number; mode: ApprovalMode; decision?: ApprovalDecision; decidedAt?: number }

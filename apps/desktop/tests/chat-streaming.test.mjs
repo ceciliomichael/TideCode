@@ -85,3 +85,24 @@ test('failed call rows are a presentation-only preference and preserve chronolog
   assert.deepEqual(projectVisibleActivity(receipts,reasoning,[],{showFailedCalls:true,showDiscovery:true}).receipts,receipts)
   assert.deepEqual({receipts,reasoning},baseline)
 })
+
+
+test('compaction closes streamed thinking and progress, remains visible, and preserves exact neighboring spans',async()=>{
+  const {projectVisibleActivity,groupReasoningForDisplay}=await import('../src/shared/reasoningTimeline.ts')
+  const receipt={id:'summary',kind:'compaction',label:'Context compacted',summary:'Older context',beforeTokens:12000,afterTokens:4300,model:'fixture',at:1200}
+  const events=[{type:'reasoning',delta:'first',at:100},{type:'compacting',at:200},{type:'tool',receipts:[receipt],at:1200},{type:'reasoning',delta:'second',at:1300},{type:'text',delta:'answer',at:1400}]
+  let reasoning=[],text=[],reasoningLength=0,textLength=0,receiptCount=0
+  for(const event of events){
+    text=advanceAssistantText(text,event,textLength,receiptCount,reasoning.length)
+    reasoning=advanceReasoning(reasoning,event,reasoningLength,receiptCount,event.at)
+    if(event.type==='reasoning')reasoningLength+=event.delta.length
+    if(event.type==='text')textLength+=event.delta.length
+    if(event.type==='tool')receiptCount+=event.receipts.length
+  }
+  assert.deepEqual(reasoning.map(s=>[s.startedAt,s.finishedAt,s.receiptIndex]),[[100,200,0],[1300,1400,1]])
+  const visible=projectVisibleActivity([receipt],reasoning,text)
+  assert.deepEqual(visible.receipts,[receipt],'Compaction is not hidden by discovery/failure visibility preferences')
+  assert.equal(groupReasoningForDisplay(visible.reasoning,'firstsecond',[],visible.receipts.length).size,2)
+  const progress=advanceAssistantText([],{type:'text',delta:'progress'},0,0,0)
+  assert.equal(advanceAssistantText(progress,{type:'compacting'},8,0,0)[0].intermediate,true)
+})

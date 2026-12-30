@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AiRunEvent, ApprovalMode, ServiceTier } from '../shared/ai'
 import type { ChatStartRequest, ChatThreadPatch, FollowUpEntry } from '../shared/chatHistory'
+import { defaultContextCompaction, type ContextCompactionSettings } from '../shared/contextCompaction'
 import { codeModeExample, type CodeModeExample } from '../shared/codeModePrompt'
 import { advanceReasoning, advanceAssistantText } from '../shared/reasoningTimeline'
 import { appendChatStreamDeltas, type ChatStreamDelta } from '../shared/chatStreaming'
@@ -44,7 +45,7 @@ const streamPaintInterval = 33
 const maxBufferedStreamDeltas = 256
 const maxBufferedStreamCharacters = 64 * 1024
 interface StreamPaintBatch { runId: string; events: ChatStreamDelta[] }
-export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void, approvalMode:ApprovalMode='Manual') {
+export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void, approvalMode:ApprovalMode='Manual', contextCompaction:ContextCompactionSettings=defaultContextCompaction) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const history = window.tidecodeChatHistory
   const [historyReady, setHistoryReady] = useState(!history)
@@ -419,7 +420,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       if (message.live?.id !== event.id) return message
       const textSegments=advanceAssistantText(message.live.textSegments??[],event,message.text.length,message.live.toolReceipts?.length??0,message.live.reasoningSegments?.length??0)
       const reasoningSegments=advanceReasoning(message.live.reasoningSegments??[],event,message.live.reasoning.length,message.live.toolReceipts?.length??0,now)
-      if (event.type === 'working') return { ...message, live: { ...message.live, reasoningSegments, textSegments, activityPhase: 'waiting' } }
+      if (event.type === 'working' || event.type === 'compacting') return { ...message, live: { ...message.live, reasoningSegments, textSegments, activityPhase: event.type === 'compacting' ? 'compacting' : 'waiting' } }
       if (event.type === 'context') return { ...message, live: { ...message.live, contextEstimate: event.estimate } }
       if(event.type==='approval')return {...message,live:{...message.live,pendingApproval:event.proposal,textSegments}}
       if(event.type==='approval-cleared')return {...message,live:{...message.live,pendingApproval:message.live.pendingApproval?.id===event.proposalId?undefined:message.live.pendingApproval}}
@@ -481,7 +482,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       finish(runId, run, 'error'); setHistoryError(message)
       return false
     }
-    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: targetProject, title, text, draft, replace, switchFromProfileId,approvalMode:queued?.approvalMode??approvalMode,serviceTier:queued?.serviceTier??serviceTier,followUpId:queued?.id }).then(result => {
+    return bridge.start({ id: runId, profileId, model, effort, threadId: id, projectId: targetProject, title, text, draft, replace, switchFromProfileId,approvalMode:queued?.approvalMode??approvalMode,serviceTier:queued?.serviceTier??serviceTier,contextCompaction:queued?.contextCompaction??contextCompaction,followUpId:queued?.id }).then(result => {
       if (!result.ok) return fail(result.message)
       const canonical = result.value.text
       if (result.value.codeModeExample) setConversations(previous => previous.map(thread => thread.id === id ? { ...thread, codeModeExample: result.value.codeModeExample } : thread))
@@ -529,7 +530,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     if(!followUpsRef.current.some(entry=>entry.threadId===threadId))pausePending(threadId,false)
     const id=crypto.randomUUID()
     void queueOperation(async()=>{
-      const result=await window.tidecodeAi!.enqueueFollowUp(runId,{id,text,draft,behavior,model,effort,approvalMode,serviceTier})
+      const result=await window.tidecodeAi!.enqueueFollowUp(runId,{id,text,draft,behavior,model,effort,approvalMode,serviceTier,contextCompaction})
       if(!result.ok)throw new Error(result.message)
       // Persistence succeeded. A failed refresh must not restore a duplicate draft.
       try{await refreshFollowUps()}

@@ -26,12 +26,24 @@ import { absoluteMentionText } from './absoluteMentionText'
 import { readStagedCommitDiff } from '../projects/projectGit'
 import { getOpenAiModelMetadata } from '../../src/shared/openAiModelCatalog'
 import { generateCommitMessage } from './tasks/commitMessage'
+import { generateContextSummary } from './tasks/contextSummary'
+import { normalizeContextCompaction, type ContextCompactionSettings } from '../../src/shared/contextCompaction'
 import { deepSeekTaskOutputTokens } from './providers/deepseek/configuration'
 import { normalizeContextWindow, normalizeReasoning, publicModel, publicProvider, validateCustomInput, type CustomProfile } from './providers/custom/configuration'
 import { defaultCustomContextWindowTokens, defaultReasoningDraft, type CustomModel } from '../../src/shared/customProviders'
 
 const invalidRefresh = new Set(['invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused'])
 const validId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200
+function checkedCompaction(value: unknown): ContextCompactionSettings | undefined {
+  if(value===undefined)return undefined
+  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid context compaction settings.')
+  const raw=value as Partial<ContextCompactionSettings>
+  const normalized=normalizeContextCompaction(raw)
+  if(raw.model!==null&&raw.model!==undefined&&(!normalized.model||!validId(normalized.model.profileId)||!validId(normalized.model.modelId)))
+    throw new Error('Choose a valid summary model in Configurations.')
+  return normalized
+}
+
 
 function safeError(error: unknown) {
   const message = error instanceof Error ? error.message : 'AI request could not complete.'
@@ -142,7 +154,8 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   }
   function stopRuns(profileId?: string) {
     void terminals.stopMatching(scope=>!profileId||scope.profileId===profileId)
-    for (const run of [...runs.values(), ...gitRuns.values()]) if (!profileId || run.profileId === profileId) run.controller.abort()
+    for (const run of runs.values()) if (!profileId || run.profileId === profileId || run.start.contextCompaction?.model?.profileId === profileId) run.controller.abort()
+    for (const run of gitRuns.values()) if (!profileId || run.profileId === profileId) run.controller.abort()
   }
   function clearCatalog() { catalog = []; catalogProfile = undefined }
   function restoreCatalog() { const profile = active(); if (profile && planEnabled(profile.tokens)) { catalog = profile.cachedModels ?? []; catalogProfile = profile.id } else clearCatalog() }
@@ -603,7 +616,8 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     const queued=input.behavior==='queue'
     const entry:FollowUpEntry={id:input.id,runId:run.start.id,threadId:run.threadId,projectId:run.start.projectId,text:input.text,draft,behavior:input.behavior,profileId:run.profileId,
       model:queued?(input.model??run.start.model):run.start.model,effort:queued&&input.model?input.effort:run.start.effort,approvalMode:queued?(input.approvalMode??run.start.approvalMode??'Manual'):(run.start.approvalMode??'Manual'),
-      serviceTier:(queued&&input.model||input.model===run.start.model)?(input.serviceTier??'standard'):(run.start.serviceTier??'standard')}
+      serviceTier:(queued&&input.model||input.model===run.start.model)?(input.serviceTier??'standard'):(run.start.serviceTier??'standard'),
+      contextCompaction:checkedCompaction(input.contextCompaction??run.start.contextCompaction)}
     const canonical=await absoluteMentionText({...run.start,text:entry.text,draft},rootForProject,(id,alias)=>history.validateAttachment(id,alias))
     if(run.controller.signal.aborted)throw new Error('Response stopped before the follow-up was queued.')
     await history.enqueueFollowUp(entry,canonical.text)
@@ -614,6 +628,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     if (!start || !validId(start.id) || !validId(start.threadId) || !validId(start.projectId) || !validId(start.profileId) || !validId(start.model) || typeof start.title !== 'string' || !start.title.trim() || start.title.length > 500 || typeof start.text !== 'string' || !start.text.trim() || start.text.length > 2_000_000 || (start.effort !== undefined && typeof start.effort !== 'string') || runs.has(start.id) || [...runs.values()].some(run => run.threadId === start.threadId)) throw new Error('Invalid chat request.')
     if(start.approvalMode!==undefined&&!approvalModes.includes(start.approvalMode))throw new Error('Invalid approval mode.')
     if(start.serviceTier!==undefined&&!serviceTiers.includes(start.serviceTier))throw new Error('Invalid service tier.')
+    start.contextCompaction=checkedCompaction(start.contextCompaction)
     if(start.followUpId!==undefined&&(!validId(start.followUpId)||start.replace||start.switchFromProfileId))throw new Error('Invalid queued message.')
     // Reserve synchronously: a Stop click can arrive while SQLite is opening,
     // and must be seen even before the user's turn has reached disk.
@@ -704,14 +719,14 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       else if (part.type === 'reasoning') { reasoning += part.delta; thinkingAt ??= at }
       else if (part.type === 'context') contextEstimate = part.estimate
       else if (part.type === 'tool') receiptCount+=part.receipts.length
-      else if (part.type !== 'working' && part.type !== 'approval' && part.type !== 'approval-cleared') return
+      else if (part.type !== 'working' && part.type !== 'compacting' && part.type !== 'approval' && part.type !== 'approval-cleared') return
       if (!timer) timer = setTimeout(() => { timer = undefined; void save() }, 1000)
       deliver({...part,at})
     }
     const task = (async () => {
       let result: Extract<AiRunEvent,{ type: 'completed' | 'cancelled' | 'error' }>
       try {
-        if (messages.length > 500 || messages.reduce((size,m) => size + m.content.length,0) > 2_000_000) throw new Error('Conversation is too large for the current request limit.')
+        if (!start.contextCompaction?.enabled && (messages.length > 500 || messages.reduce((size,m) => size + m.content.length,0) > 2_000_000)) throw new Error('Conversation is too large for the current request limit.')
         controller.signal.throwIfAborted()
         const connection = connectionBeforeReplacement ?? await untilCancelled(getConnection(), controller.signal)
         controller.signal.throwIfAborted()
@@ -832,6 +847,32 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         request.codeModePreflight=preflight.initial
         codeModeHistory.push(...preflight.update)
         controller.signal.throwIfAborted()
+        const compactionSettings=start.contextCompaction
+        const summarySelection=compactionSettings?.model??{profileId:start.profileId,modelId:start.model,effort:start.effort??''}
+        let summaryConnection: Awaited<ReturnType<typeof resolveConnection>> | undefined
+        const compaction=compactionSettings?.enabled?{
+          settings:compactionSettings, model:summarySelection.modelId,
+          summarize:async(olderHistory:ModelMessage[],signal:AbortSignal,maxSummaryTokens=1400)=>{
+            summaryConnection??=compactionSettings.model?await untilCancelled(resolveConnection(summarySelection.profileId,summarySelection.modelId,summarySelection.effort,false),signal):connection
+            const selected=summaryConnection
+            return generateContextSummary(request.id,summarySelection,olderHistory,selected.context,selected.kind==='custom',
+              selected.kind==='custom'?selected.model.maxOutputTokens:undefined,Math.max(256,Math.min(6000,maxSummaryTokens*4)),signal,
+              (summaryRequest,summarySignal,summaryEmit)=>selected.kind==='custom'
+                ? import('./providers/custom/client').then(module=>module.streamCustomChat(selected.profile,selected.model,summaryRequest,summarySignal,summaryEmit))
+                : import('./providers/chatgpt/client').then(module=>module.streamChat(selected.token,summaryRequest,summarySignal,summaryEmit)))
+          },
+          save:async(projectedHistory:ModelMessage[],stepCount:number,marker:import('../../src/shared/contextCompaction').CompactionReceipt,estimate:AiContextEstimate)=>{
+            controller.signal.throwIfAborted()
+            // Flush older delayed UI context writes before the atomic checkpoint;
+            // they must not overwrite its newly measured compacted occupancy.
+            if(timer){clearTimeout(timer);timer=undefined}
+            await save()
+            controller.signal.throwIfAborted()
+            await history.saveCompaction(request.id,request.profileId,stepCount,projectedHistory,marker,estimate)
+            contextEstimate=estimate
+            publishReceipt(marker)
+          },
+        }:undefined
         const usage = await runCodeMode(request, connection.context, connection.kind === 'custom', controller.signal, emit, dispatch,
           async (stepRequest, signal, deliverStep, step) => connection.kind === 'custom'
             ? (await import('./providers/custom/client')).streamCustomChat(connection.profile, connection.model, stepRequest, signal, deliverStep, fetch, step)
@@ -840,7 +881,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
           async()=>history.prioritizeSteering(request.id,controller.signal),{
             saveImage:(bytes,mediaType,signal)=>history.saveReadImage(start.threadId,bytes,mediaType,signal),
             readImage:(id,signal)=>history.readReadImage(start.threadId,id,signal),
-          },connection.kind==='custom'&&connection.profile.preset==='deepseek'?{maxOutputTokens:connection.model.maxOutputTokens,multipartToolImages:true}:undefined)
+          },{...(connection.kind==='custom'&&connection.profile.preset==='deepseek'?{maxOutputTokens:connection.model.maxOutputTokens,multipartToolImages:true}:{}),compaction})
         // If no tool boundary remained, the steering message still becomes
         // the next actual turn rather than being silently left behind.
         const steered=await history.prioritizeSteering(request.id,controller.signal)

@@ -9,7 +9,10 @@ type Scope = {projectId:string;threadId:string;beforeTurnId?:string;sameProvider
 
 export function useContextEstimate(conversationId: string | undefined, model: string, messages: readonly ChatMessage[] = empty, rawModel = model, example?: CodeModeExample,terminalEnabled=false,scope?:Scope): ContextEstimate {
   const latest = messages.at(-1)
-  const measured = (latest?.live?.status==='running'||scope?.sameProvider) ? latest?.live?.contextEstimate : undefined
+  // A compacted projection stays active when changing providers; the full
+  // visible transcript is no longer the provider context. The previous wire
+  // estimate is the closest cross-provider preview until the next admission.
+  const measured = (latest?.live?.status==='running'||scope?.sameProvider||latest?.live?.contextEstimate?.compacted) ? latest?.live?.contextEstimate : undefined
   const estimatedHistory = useMemo(() => measured ? 0 : quickConversationEstimate(chatContextMessages(messages)), [measured,messages,conversationId])
   const fallback = useMemo(() => estimateDisplayTokens(createContextSystemText(example,terminalEnabled)), [example,terminalEnabled])
   const projectId=scope?.projectId,threadId=scope?.threadId,beforeTurnId=scope?.beforeTurnId
@@ -42,7 +45,7 @@ export function useContextEstimate(conversationId: string | undefined, model: st
     // total estimate, but classify it against the current canonical prefix.
     const legacyCustom = model !== rawModel && !measured.characterEstimate
     const total=Math.max(system,legacyCustom?Math.ceil(measured.usedTokens/4):measured.usedTokens)
-    const lastInputTokens = latest?.live?.status==='completed' ? latest.live.usage?.inputTokens : undefined
+    const lastInputTokens = latest?.live?.status==='completed' && scope?.sameProvider ? latest.live.usage?.inputTokens : undefined
     return { ...measured, systemTokens:system, conversationTokens:total-system, usedTokens:total, ...(lastInputTokens!==undefined?{lastInputTokens}:{}) }
   }
   return {usedTokens:system+estimatedHistory,conversationTokens:estimatedHistory,systemTokens:system}

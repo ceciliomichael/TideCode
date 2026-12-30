@@ -21,7 +21,7 @@ export function advanceReasoning(segments: ReasoningSegment[], event: AiRunEvent
     return [...segments, { start: textLength, end: textLength + event.delta.length, receiptIndex: receiptCount, startedAt: now }]
   }
   if (last && last.finishedAt === undefined &&
-      (event.type === 'working' || event.type === 'tool' || event.type === 'completed' || event.type === 'cancelled' ||
+      (event.type === 'working' || event.type === 'compacting' || event.type === 'tool' || event.type === 'completed' || event.type === 'cancelled' ||
        event.type === 'error' || (event.type === 'text' && event.delta.trim()))) {
     return [...segments.slice(0,-1), { ...last, finishedAt: Math.max(now,last.startedAt) }]
   }
@@ -46,7 +46,7 @@ export function advanceAssistantText(segments: AssistantTextSegment[], event: Ai
     return [...segments, { start: textLength, end: textLength + event.delta.length, receiptIndex: receiptCount, reasoningIndex: reasoningCount }]
   }
   if (last && !last.intermediate &&
-      (event.type === 'working' || event.type === 'tool' || event.type === 'approval' ||
+      (event.type === 'working' || event.type === 'compacting' || event.type === 'tool' || event.type === 'approval' ||
        (event.type === 'reasoning' && event.delta.trim())))
     return [...segments.slice(0, -1), { ...last, intermediate: true }]
   return segments

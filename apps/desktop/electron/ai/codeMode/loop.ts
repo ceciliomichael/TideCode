@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { maxMcpFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { jsonSchema, tool, type ModelMessage, type ToolResultPart } from 'ai'
-import type { AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
+import type { AiContextEstimate, AiRunEvent, AiRunRequest } from '../../../src/shared/ai.ts'
 import { codeModeExample, codeModePrompt, codeModeToolName, execDescription, execInputSchema, listDescription, listInputSchema, describeDescription, describeInputSchema, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { executeCodeMode } from './executor.ts'
 import { DeferredOperation } from './approval.ts'
@@ -10,6 +11,8 @@ import { createContextSystemText } from '../../../src/shared/contextSystem.ts'
 import { ImageRead } from './imageRead.ts'
 import { materializeReadImages, snapshotReadImage, withoutEncodedImages, type CodeModeImageStorage, type ReadImageReference } from './visionTransport.ts'
 import type { CodeModeDispatch } from './registry.ts'
+import type { ContextCompactionSettings, CompactionReceipt } from '../../../src/shared/contextCompaction.ts'
+import { isSummary, compactionThreshold, planCompaction, summaryMessage, type CompactionPlan } from './compaction.ts'
 
 export const codeModeTools = {
   [codeModeToolName]: tool({ description: execDescription, inputSchema: jsonSchema<CodeModeInput>({ ...execInputSchema, required: [...execInputSchema.required] }) }),
@@ -51,6 +54,27 @@ export class ContextLimitError extends Error {
   constructor(limit: number) { super('The ' + limit.toLocaleString('en-US') + '-token context limit was reached. Start a shorter conversation. No history was truncated.') }
 }
 
+/** Admission deliberately aborts the SDK request before transport. Both adapters
+ * already preserve ContextLimitError instances rather than hiding them as
+ * generic provider failures. The outer loop runs the summary separately. */
+class CompactionRequested extends ContextLimitError {
+  readonly plan:CompactionPlan
+  readonly beforeTokens:number
+  constructor(limit:number, plan:CompactionPlan, beforeTokens:number) { super(limit);this.plan=plan;this.beforeTokens=beforeTokens }
+}
+class CompactionRejected extends ContextLimitError {
+  constructor(limit:number, reason:string) {
+    super(limit)
+    this.message = 'Context compaction could not continue: ' + reason + ' Original conversation history is intact.'
+  }
+}
+export interface CodeModeCompaction {
+  settings: ContextCompactionSettings
+  model: string
+  summarize: (olderHistory:ModelMessage[], signal:AbortSignal, maxSummaryTokens:number) => Promise<string>
+  save: (projectedHistory:ModelMessage[], stepCount:number, marker:CompactionReceipt, estimate:AiContextEstimate) => Promise<void>
+}
+
 export async function estimateContext(serialized: string, custom: boolean) {
   return estimateTokens(serialized, custom)
 }
@@ -60,7 +84,7 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   saveStep?: (messages: ModelMessage[]) => Promise<void>,
   yieldForSteering?: () => Promise<boolean>,
   imageStorage?: CodeModeImageStorage,
-  options?:{maxOutputTokens?:number;multipartToolImages?:boolean},
+  options?:{maxOutputTokens?:number;multipartToolImages?:boolean;compaction?:CodeModeCompaction},
 ) {
   // The provider adapters check the actual serialized payload immediately
   // before transmission. This estimate is deliberately conservative.
@@ -69,8 +93,15 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
   const example = request.codeModeExample ?? codeModeExample
   const preflight=request.codeModePreflight??[]
   const formattedPreflight=(await materializeReadImages(preflight,custom&&!options?.multipartToolImages,undefined,signal)).messages
-  const systemTokens=estimateDisplayTokens(createContextSystemText(example,request.terminalEnabled,formattedPreflight))
-  const messages: ModelMessage[] = [...example, ...preflight, ...(request.codeModeHistory ?? request.messages)]
+  const systemText=createContextSystemText(example,request.terminalEnabled,formattedPreflight)
+  const systemTokens=estimateDisplayTokens(systemText)
+  const prefix:ModelMessage[]=[...example,...preflight]
+  const messages: ModelMessage[] = [...prefix, ...(request.codeModeHistory ?? request.messages)]
+  const compaction=options?.compaction?.settings.enabled?options.compaction:undefined
+  const systemAdmission=compaction?await estimateContext(systemText,custom):0
+  const currentUser=[...request.messages].reverse().find(message=>message.role==='user')?.content
+  let attemptedBoundary=-1
+  let pendingCompaction:{history:ModelMessage[];summary:string;beforeTokens:number;stepCount:number}|undefined
   const reserved=new Set(messages.flatMap(message=>message.role==='assistant'&&Array.isArray(message.content)?message.content.flatMap(part=>part.type==='tool-call'&&part.toolCallId.startsWith('call_tidecode_preflight_')?[part.toolCallId]:[]):[]))
   const seen = new Set<string>()
   const steps: ModelMessage[] = []
@@ -99,8 +130,41 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     const countableText = imageCount ? textForEstimate(serialized) : body
     const admittedTokens = await estimateContext(countableText, custom)+imageTokens
     const usedTokens = Math.max(systemTokens,estimateDisplayTokens(countableText)+imageTokens)
-    emit({ id: request.id, type: 'context', estimate: { usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true, canonicalSystemEstimate:true } })
-    if (contextWindow - admittedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)) throw new ContextLimitError(contextWindow)
+    const estimate:AiContextEstimate={ usedTokens, systemTokens, conversationTokens: usedTokens - systemTokens, contextWindowTokens: contextWindow, characterEstimate:true, canonicalSystemEstimate:true, ...(messages.some(isSummary)?{compacted:true}:{}) }
+    const exceedsBudget=contextWindow - admittedTokens - margin < minimumOutput || (custom && Number(serialized.max_tokens) < minimumOutput)
+    if (pendingCompaction && compaction) {
+      const pending=pendingCompaction
+      // Never publish an optimistic summary. Verify the actual reserialized
+      // provider request before durable checkpoint/receipt publication.
+      if(exceedsBudget || usedTokens>=pending.beforeTokens)
+        throw new CompactionRejected(contextWindow,'The compacted context did not fit or shrink sufficiently.')
+      signal.throwIfAborted()
+      try {
+        await compaction.save(pending.history,pending.stepCount,{
+          kind:'compaction',id:randomUUID(),label:'Context compacted',summary:pending.summary,
+          beforeTokens:pending.beforeTokens,afterTokens:usedTokens,model:compaction.model,at:Date.now(),
+        },estimate)
+      } catch(error) {
+        signal.throwIfAborted()
+        throw new CompactionRejected(contextWindow,'The checkpoint could not be saved.')
+      }
+      pendingCompaction=undefined
+      signal.throwIfAborted()
+    }
+    emit({ id: request.id, type: 'context', estimate })
+    if(compaction && attemptedBoundary!==steps.length && (usedTokens>=compactionThreshold(compaction.settings,contextWindow)||exceedsBudget)) {
+      const plan=planCompaction(messages.slice(prefix.length),currentUser,compaction.settings,{
+        beforeDisplay:usedTokens,beforeAdmission:admittedTokens,systemDisplay:systemTokens,systemAdmission,
+        maxInput:contextWindow-margin-minimumOutput,contextWindow,custom,
+      })
+      if(plan)throw new CompactionRequested(contextWindow,plan,usedTokens)
+      // There is nothing eligible to summarize. A soft threshold must not
+      // interrupt a valid request; the true admission guard still applies.
+    }
+    if(exceedsBudget) {
+      if(compaction)throw new CompactionRejected(contextWindow,'There is not enough eligible older history to summarize within this model’s context window.')
+      throw new ContextLimitError(contextWindow)
+    }
     return body
   }
   // Every continuation admits its actual growing history. Stop, context and
@@ -110,9 +174,26 @@ export async function runCodeMode(request: AiRunRequest, contextWindow: number, 
     let outcome: StepOutcome | undefined
     const materialized = await materializeReadImages(messages,custom&&!options?.multipartToolImages,imageStorage,signal)
     imageCount=materialized.imageCount;imageTokens=materialized.imageTokens
-    usage = await stream({ ...request, system: codeModePrompt }, signal, emit, {
-      messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
-    })
+    try {
+      usage = await stream({ ...request, system: codeModePrompt }, signal, emit, {
+        messages:materialized.messages, imageCount, admit, complete: result => { outcome = result },
+      })
+    } catch(error) {
+      if(!(error instanceof CompactionRequested)||!compaction)throw error
+      signal.throwIfAborted()
+      attemptedBoundary=steps.length
+      emit({id:request.id,type:'compacting'})
+      const summary=(await compaction.summarize(error.plan.older,signal,error.plan.maxSummaryTokens)).trim()
+      signal.throwIfAborted()
+      if(!summary || estimateDisplayTokens(summary)>error.plan.maxSummaryTokens)
+        throw new CompactionRejected(contextWindow,'The summary model returned an empty or over-budget handoff.')
+      const history=[summaryMessage(summary),...error.plan.retained]
+      pendingCompaction={history,summary,beforeTokens:error.beforeTokens,stepCount:steps.length}
+      messages.splice(prefix.length,messages.length-prefix.length,...history)
+      // Admission cancelled the old request before transmission. Retry exactly
+      // the same safe boundary with the staged summary + verbatim tail.
+      continue
+    }
     signal.throwIfAborted()
     if (!outcome) throw new Error('The provider did not complete its response.')
     const { calls, messages: response, finishReason } = outcome

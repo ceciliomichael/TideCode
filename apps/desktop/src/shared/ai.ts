@@ -25,7 +25,7 @@ export interface AiProfile { id: string; label: string; email?: string; connecte
 export interface AiProviderState { profiles: AiProfile[]; activeId?: string; models: AiModel[]; customProviders?: CustomProvider[] }
 export interface AiTextMessage { role: 'user' | 'assistant'; content: string }
 export interface AiRunRequest { id: string; profileId: string; model: string; effort?: string; serviceTier?: ServiceTier; messages: AiTextMessage[]; system?: string; terminalEnabled?:boolean; task?: true; taskOutputTokens?:number; codeModeHistory?: import('ai').ModelMessage[]; codeModeExample?: import('./codeModePrompt').CodeModeExample; codeModePreflight?: import('ai').ModelMessage[] }
-export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number; characterEstimate?: true; canonicalSystemEstimate?: true }
+export interface AiContextEstimate { usedTokens: number; conversationTokens: number; systemTokens: number; contextWindowTokens?: number; characterEstimate?: true; canonicalSystemEstimate?: true; compacted?: true }
 export interface WorkspaceDiff { filename: string; oldContent: string; newContent: string; status: 'modified' | 'added' | 'deleted' }
 export interface MutationFile { path: string; binary?: boolean; addedLines: number; removedLines: number }
 export interface MutationPreview {
@@ -40,6 +40,7 @@ export interface TerminalLiveStatus { status: TerminalToolResult['status'] | 'un
 export interface TerminalStatusEvent extends TerminalLiveStatus { threadId: string; id: string }
 export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolean } & (
   ReadImageMetadata |
+  import('./contextCompaction').CompactionReceipt |
   { kind: 'steer'; text: string; draft: import('./composerMentions').ComposerDraft } |
   { kind: 'discovery'; entries: DiscoveryReceiptEntry[] } |
   { kind: 'read'; path: string; startLine: number; endLine: number; text: string } |
@@ -53,6 +54,7 @@ export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolea
 )
 export type AiRunEvent = ({ id: string; type: 'text' | 'reasoning'; delta: string }
   | { id: string; type: 'working' }
+  | { id: string; type: 'compacting' }
   | { id: string; type: 'context'; estimate: AiContextEstimate }
   | { id: string; type: 'tool'; receipts: WorkspaceToolReceipt[] }
   | { id: string; type: 'approval'; proposal: MutationPreview }
@@ -86,7 +88,7 @@ export interface AiBridge {
   cancelGitMessage(id: string): Promise<AiResult<void>>
   start(request: import('./chatHistory').ChatStartRequest): Promise<AiResult<{ text: string; codeModeExample?: import('./codeModePrompt').CodeModeExample }>>
   followUps(): Promise<AiResult<import('./chatHistory').FollowUpEntry[]>>
-  enqueueFollowUp(runId: string, input: {id:string;text:string;draft:import('./composerMentions').ComposerDraft;behavior:'queue'|'steer';model?:string;effort?:string;approvalMode?:ApprovalMode;serviceTier?:ServiceTier}): Promise<AiResult<import('./chatHistory').FollowUpEntry>>
+  enqueueFollowUp(runId: string, input: {id:string;text:string;draft:import('./composerMentions').ComposerDraft;behavior:'queue'|'steer';model?:string;effort?:string;approvalMode?:ApprovalMode;serviceTier?:ServiceTier;contextCompaction?:import('./contextCompaction').ContextCompactionSettings}): Promise<AiResult<import('./chatHistory').FollowUpEntry>>
   removeFollowUp(id:string):Promise<AiResult<void>>
   moveFollowUp(id:string,beforeId:string|null):Promise<AiResult<void>>
   cancel(id: string, withdrawEmpty?: boolean): Promise<AiResult<void>>
