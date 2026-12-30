@@ -46,7 +46,7 @@ global.fetch=async(input,init)=>{
   }
   assert.equal(url,mainUrl,'No actual provider network traffic')
   assert.equal(body.model,mainModel);assert.deepEqual(body.tools.map(tool=>tool.function.name),['exec','list','describe'])
-  if(sameModel&&String(body.messages.at(-1)?.content).includes('Please pause the current task and summarize our conversation')){
+  if(sameModel&&String(body.messages.at(-1)?.content).includes('TideCode automatic context compaction')){
     assert.equal(captures.length,taskRequest)
     const previous=captures.at(-1)
     assert.deepEqual(body.tools,previous.tools)
@@ -159,7 +159,7 @@ app.whenReady().then(async()=>{
   assert.ok(thread)
   const saved=await js(id=>window.tidecodeChatHistory.read(id),thread.id)
   assert.equal(saved.value.length,deepSeek?6:4,'Full chat remains')
-  assert.doesNotMatch(JSON.stringify(saved.value),/Please pause the current task and summarize our conversation/)
+  assert.doesNotMatch(JSON.stringify(saved.value),/TideCode automatic context compaction/)
   assert.equal(saved.value[0].text,'Earlier task');assert.equal(saved.value[1].text,prior);assert.equal(saved.value.at(-2).text,user)
   const activity=await js((id,run)=>window.tidecodeChatHistory.readActivity(id,run),thread.id,saved.value.at(-1).live.id)
   assert.ok(activity.ok)

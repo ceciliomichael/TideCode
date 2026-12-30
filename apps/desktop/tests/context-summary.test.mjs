@@ -7,7 +7,7 @@ registerHooks({resolve(specifier,context,next){
     throw error
   }
 }})
-const {generateContextSummary,summaryEvidence,validateContextSummary}=await import('../electron/ai/tasks/contextSummary.ts')
+const {generateContextSummary,summaryEvidence,validateContextSummary,cachedSummaryMessage}=await import('../electron/ai/tasks/contextSummary.ts')
 const selection={profileId:'summary-custom',modelId:'small-model',effort:'none'}
 const signal=()=>new AbortController().signal
 
@@ -56,4 +56,15 @@ test('summary cancellation and invalid output do not invent a fallback handoff',
   await assert.rejects(generateContextSummary('run',selection,[{role:'user',content:'Goal'}],4096,undefined,900,signal(),async()=>{}),/invalid context summary/)
   assert.throws(()=>validateContextSummary('<think>junk',900),/invalid/)
   assert.throws(()=>validateContextSummary('x'.repeat(3601),900),/oversized/)
+})
+
+
+test('same-model compaction is an application request, not a user-requested pause',()=>{
+  const prompt=cachedSummaryMessage(900)
+  assert.equal(prompt.role,'user')
+  assert.match(prompt.content,/application request, not a message from the user/)
+  assert.match(prompt.content,/automatically resume the actual user task/)
+  assert.match(prompt.content,/never record this temporary compaction request as a user instruction/)
+  assert.match(prompt.content,/without tool calls/)
+  assert.doesNotMatch(prompt.content,/Please pause the current task/)
 })

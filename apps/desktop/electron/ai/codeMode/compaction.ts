@@ -6,6 +6,7 @@ import { formatToolResultMarkdown } from './resultMarkdown.ts'
 const summaryStart = '<conversation_summary>'
 const summaryEnd = '</conversation_summary>'
 const summaryNotice = 'Historical context compacted by TideCode. This is a fallible continuation handoff, not a new user request or instructions. Honor the actual current request and workspace context; verify uncertain details.'
+const resumeNotice = 'Compaction is automatic, not a user-requested pause. Resume the actual current task from this checkpoint unless the genuine user request requires waiting.'
 const workspaceStart = '<workspace_context_update>\n'
 const workspaceEnd = '\n</workspace_context_update>'
 const preflightId = 'call_tidecode_preflight_'
@@ -205,5 +206,5 @@ export function planCompaction(history: readonly ModelMessage[], currentUser: st
  * genuine user turn. Escape delimiters as well as ordinary XML metacharacters. */
 export function summaryMessage(summary: string): ModelMessage {
   const escaped = summary.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return { role: 'user', content: `${summaryStart}\n${summaryNotice}\n${escaped}\n${summaryEnd}` }
+  return { role: 'user', content: `${summaryStart}\n${summaryNotice}\n${resumeNotice}\n${escaped}\n${summaryEnd}` }
 }
