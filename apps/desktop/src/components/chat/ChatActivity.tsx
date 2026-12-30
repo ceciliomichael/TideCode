@@ -104,13 +104,13 @@ function LiveMutationReceipt({receipt,runId}:{receipt:Extract<WorkspaceToolRecei
 }
 
 interface LiveActivityProps {
-  id:string; threadId?:string; projectId?:string; showDiscovery?:boolean; activityDeferred?: true; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
+  id:string; threadId?:string; projectId?:string; showDiscovery?:boolean; showFailedCalls?:boolean; activityDeferred?: true; reasoning: string; running: boolean; hasText: boolean; startedAt: number; reasoningStartedAt?: number; firstTextAt?: number; finishedAt?: number; toolReceipts?: WorkspaceToolReceipt[]; activityPhase?: 'waiting' | 'reasoning' | 'text'; pendingApproval?: MutationPreview; reasoningSegments?: import('../../shared/reasoningTimeline').ReasoningSegment[]; textSegments?: import('../../shared/reasoningTimeline').AssistantTextSegment[]; text: string; compact: boolean
 }
 function LegacySteerBubble({receipt,threadId,projectId}:{receipt:Extract<WorkspaceToolReceipt,{kind:'steer'}>;threadId?:string;projectId?:string}) {
   return <div className={messageStyles.userMessage} aria-label="You" data-activity-kind="steer"><ChatUserMessage threadId={threadId} projectId={projectId} text={receipt.text} draft={receipt.draft}/></div>
 }
 
-function LiveActivitySteps({id,threadId,projectId,showDiscovery,reasoning,running,startedAt,reasoningStartedAt,firstTextAt,finishedAt,toolReceipts:rawReceipts=[],reasoningSegments,textSegments,text,compact,waiting,thinking,pendingApproval}: LiveActivityProps & {waiting:boolean;thinking:boolean}) {
+function LiveActivitySteps({id,threadId,projectId,showDiscovery,showFailedCalls,reasoning,running,startedAt,reasoningStartedAt,firstTextAt,finishedAt,toolReceipts:rawReceipts=[],reasoningSegments,textSegments,text,compact,waiting,thinking,pendingApproval}: LiveActivityProps & {waiting:boolean;thinking:boolean}) {
   const rawIntermediate = textSegments?.filter(segment => segment.intermediate && text.slice(segment.start,segment.end).trim()) ?? []
   // New runs retain exact segment offsets and the receipt position. Legacy
   // histories only have one combined reasoning string; display it honestly.
@@ -118,7 +118,7 @@ function LiveActivitySteps({id,threadId,projectId,showDiscovery,reasoning,runnin
     start: 0, end: reasoning.length, receiptIndex:0, startedAt:reasoningStartedAt??startedAt,
     finishedAt:firstTextAt??finishedAt
   }] : [])
-  const {receipts:toolReceipts,reasoning:segments,text:intermediate}=showDiscovery?{receipts:rawReceipts,reasoning:rawSegments,text:rawIntermediate}:projectVisibleActivity(rawReceipts,rawSegments,rawIntermediate)
+  const {receipts:toolReceipts,reasoning:segments,text:intermediate}=projectVisibleActivity(rawReceipts,rawSegments,rawIntermediate,{showDiscovery,showFailedCalls})
   const byReceipt = groupReasoningForDisplay(segments,reasoning,intermediate,toolReceipts.length)
   const textByReceipt = new Map<number, typeof rawIntermediate>()
   intermediate.forEach(segment => {
@@ -198,7 +198,7 @@ export const LiveChatActivity = memo(function LiveChatActivity(props: LiveActivi
   const waiting = running && phase === 'waiting' && !pendingApproval
   const thinking = running && phase === 'reasoning'
   const hasIntermediate = textSegments?.some(segment => segment.intermediate && text.slice(segment.start,segment.end).trim()) ?? false
-  const hasVisibleReceipts=props.showDiscovery?toolReceipts.length>0:toolReceipts.some(isVisibleActivityReceipt)
+  const hasVisibleReceipts=toolReceipts.some(receipt=>isVisibleActivityReceipt(receipt,props))
   if (!activityDeferred && !hasVisibleReceipts && !reasoning.trim() && !waiting && !hasIntermediate) return null
   const steps = activityDeferred ? <SavedActivitySteps props={props}/> : <LiveActivitySteps {...props} waiting={waiting} thinking={thinking} />
   const grouped = !running && finishedAt !== undefined && (activityDeferred || hasVisibleReceipts || reasoningStartedAt !== undefined || hasIntermediate)

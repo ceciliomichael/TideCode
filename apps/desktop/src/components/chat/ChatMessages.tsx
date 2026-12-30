@@ -41,6 +41,7 @@ interface ChatMessageRowProps {
   projectId?: string
   compact: boolean
   showDiscovery?: boolean
+  showFailedCalls?: boolean
   lastInTurn: boolean
   editComposer?: ReactNode
   onEdit?: (message: ChatMessage) => void
@@ -51,7 +52,7 @@ interface ChatMessageRowProps {
   onBranch?: (turnId: string) => Promise<void>
 }
 
-const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,compact,showDiscovery,lastInTurn,editComposer,onEdit,revertTarget,onRevert,standaloneRevert,deferLayout,onBranch}:ChatMessageRowProps) {
+const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,compact,showDiscovery,showFailedCalls,lastInTurn,editComposer,onEdit,revertTarget,onRevert,standaloneRevert,deferLayout,onBranch}:ChatMessageRowProps) {
   const edit = onEdit ? () => onEdit(message) : undefined
   const revert = revertTarget?.turnId && onRevert ? { turnId: revertTarget.turnId, invoke: () => onRevert(revertTarget) } : undefined
   const finalText = finalAssistantText(message.text, message.live?.textSegments)
@@ -66,7 +67,7 @@ const ChatMessageRow = memo(function ChatMessageRow({message,threadId,projectId,
     {message.role === 'assistant' ? (
       message.demo ? <MockAssistant message={message} demo={message.demo} compact={compact} lastInTurn={lastInTurn} /> :
         <>
-          {message.live && <LiveChatActivity threadId={threadId} projectId={projectId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} showDiscovery={showDiscovery} />}
+          {message.live && <LiveChatActivity threadId={threadId} projectId={projectId} {...message.live} running={message.live.status === 'running'} hasText={!!message.text} text={message.text} compact={compact} showDiscovery={showDiscovery} showFailedCalls={showFailedCalls} />}
           {finalText && <AssistantBody message={message.text === finalText ? message : {...message,text:finalText}} compact={compact} />}
           {message.live?.status === 'error' && <p role="alert">{message.live.error}</p>}
           {message.live?.status === 'cancelled' && <p role="status">Stopped</p>}
@@ -87,6 +88,7 @@ interface ChatMessagesProps {
   ref?: Ref<ChatMessagesHandle>
   messages: ChatMessage[]
   showDiscovery?: boolean
+  showFailedCalls?: boolean
   loading?: boolean
   emptyStateFolderName?: string
   compact?: boolean
@@ -183,7 +185,7 @@ function MockAssistant({ message, demo, compact, lastInTurn }: {
 
 // App-authored provider prefix shown in the conversation. These bubbles
 // are rendered separately from real messages and have no edit/revert/actions.
-export function ChatMessages({ ref, messages, showDiscovery, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
+export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, loading, emptyStateFolderName, onDecision, onRealDecision, composerMenuOpen = false, scrollState, approvalState,
   visible = true, compact = false, tabId, threadId, projectId, onEditMessage, onRevertMessage, editingTurnId, revertPreview, editComposer, onBranchMessage }: ChatMessagesProps) {
   const approvalDock = useRef<ChatApprovalHandle>(null)
   const collapseOnScroll = useCallback(() => approvalDock.current?.collapse(), [])
@@ -292,7 +294,7 @@ export function ChatMessages({ ref, messages, showDiscovery, loading, emptyState
             const revertTarget = visible && onRevertMessage ? (message.role === 'user' ? message : message.live ? userTurns.get(message.live.id) : undefined) : undefined
             return <ChatMessageRow
               key={message.demo?.id ?? (message.turnId ? message.role + ':' + message.turnId : index)}
-              message={message} threadId={threadId} projectId={projectId} compact={compact} showDiscovery={showDiscovery} lastInTurn={lastInTurn}
+              message={message} threadId={threadId} projectId={projectId} compact={compact} showDiscovery={showDiscovery} showFailedCalls={showFailedCalls} lastInTurn={lastInTurn}
               editComposer={editing ? editComposer : undefined}
               onEdit={message.role === 'user' && !!message.turnId && visible && onEditMessage ? editMessage : undefined}
               revertTarget={revertTarget} onRevert={revertTarget ? revertMessage : undefined}

@@ -18,6 +18,7 @@ export interface AppSettings {
   chatApprovalMode: ApprovalMode
   chatServiceTier: ServiceTier
   debugShowDiscovery: boolean
+  debugShowFailedCalls: boolean
 }
 
 const STORAGE_KEY = 'tidecode.app-settings.v1'
@@ -36,6 +37,7 @@ const defaults: AppSettings = {
   chatApprovalMode: 'Manual',
   chatServiceTier: 'standard',
   debugShowDiscovery: false,
+  debugShowFailedCalls: false,
 }
 
 function loadSettings(): AppSettings {
@@ -60,6 +62,7 @@ function loadSettings(): AppSettings {
       chatApprovalMode: approvalModes.find(mode => mode === stored?.chatApprovalMode) ?? defaults.chatApprovalMode,
       chatServiceTier: stored?.chatServiceTier === 'fast' ? 'fast' : 'standard',
       debugShowDiscovery: stored?.debugShowDiscovery === true,
+      debugShowFailedCalls: stored?.debugShowFailedCalls === true,
     }
   } catch {
     return defaults

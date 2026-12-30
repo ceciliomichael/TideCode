@@ -81,15 +81,23 @@ export function groupReasoningForDisplay(segments: readonly ReasoningSegment[], 
 /** Discovery stays in authoritative history but does not occupy a visible
  * timeline slot. Remap only presentation offsets, preserving text and reasoning
  * indices/timestamps so neighboring spans merge across hidden calls. */
-export function isVisibleActivityReceipt(receipt:WorkspaceToolReceipt):receipt is Exclude<WorkspaceToolReceipt,{kind:'discovery'}>{
-  return receipt.kind!=='discovery'&&!(receipt.kind==='error'&&(receipt.internalDiscovery||receipt.label==='List failed'||receipt.label==='Describe failed'))
+interface ActivityVisibility { showDiscovery?: boolean; showFailedCalls?: boolean }
+export function isVisibleActivityReceipt(receipt:WorkspaceToolReceipt,visibility:ActivityVisibility={}):boolean {
+  if(receipt.kind==='discovery')return !!visibility.showDiscovery
+  if(receipt.kind==='error'){
+    const discovery=receipt.internalDiscovery||receipt.label==='List failed'||receipt.label==='Describe failed'
+    if(discovery)return !!visibility.showDiscovery&&!!visibility.showFailedCalls
+    if(receipt.label==='Terminal failed')return true
+    return !!visibility.showFailedCalls
+  }
+  return true
 }
-export function projectVisibleActivity(receipts:readonly WorkspaceToolReceipt[],reasoning:readonly ReasoningSegment[],text:readonly AssistantTextSegment[]){
-  if(receipts.every(isVisibleActivityReceipt))return {receipts,reasoning,text}
-  const visible:Exclude<WorkspaceToolReceipt,{kind:'discovery'}>[]=[]
+export function projectVisibleActivity(receipts:readonly WorkspaceToolReceipt[],reasoning:readonly ReasoningSegment[],text:readonly AssistantTextSegment[],visibility:ActivityVisibility={}){
+  if(receipts.every(receipt=>isVisibleActivityReceipt(receipt,visibility)))return {receipts,reasoning,text}
+  const visible:WorkspaceToolReceipt[]=[]
   const offsets=[0]
   for(const receipt of receipts){
-    if(isVisibleActivityReceipt(receipt))visible.push(receipt)
+    if(isVisibleActivityReceipt(receipt,visibility))visible.push(receipt)
     offsets.push(visible.length)
   }
   const slot=(index:number)=>offsets[Math.max(0,Math.min(receipts.length,index))]

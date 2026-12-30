@@ -62,3 +62,26 @@ test('pending tool time is excluded from adjacent reasoning durations',()=>{
   assert.deepEqual(spans.map(s=>[s.startedAt,s.finishedAt]),[[100,200],[1200,1500]])
   assert.equal(spans.reduce((sum,s)=>sum+s.finishedAt-s.startedAt,0),400)
 })
+
+
+test('failed call rows are a presentation-only preference and preserve chronological tool boundaries',async()=>{
+  const {projectVisibleActivity,groupReasoningForDisplay}=await import('../src/shared/reasoningTimeline.ts')
+  const receipts=[
+    {id:'failed',label:'Create_file failed',kind:'error',message:'already exists'},
+    {id:'created',label:'Created index.html',kind:'mutation'},
+    {id:'denied',label:'Rejected by user',kind:'denied'},
+    {id:'terminal',label:'Terminal failed',kind:'error'},
+    {id:'discovery',label:'Listed tools',kind:'discovery'},
+  ]
+  const reasoning=[0,1,2,3,4,5].map(i=>({start:i,end:i+1,receiptIndex:i,startedAt:i*10,finishedAt:i*10+5}))
+  const baseline=structuredClone({receipts,reasoning})
+  const hidden=projectVisibleActivity(receipts,reasoning,[])
+  assert.deepEqual(hidden.receipts.map(r=>r.id),['created','denied','terminal'])
+  const groups=groupReasoningForDisplay(hidden.reasoning,'abcdef',[],hidden.receipts.length)
+  assert.deepEqual(groups.get(0).map(g=>[g.firstIndex,g.lastIndex]),[[0,1]])
+  assert.deepEqual(groups.get(1).map(g=>[g.firstIndex,g.lastIndex]),[[2,2]],'Reasoning after successful tools stays in the next slot')
+  assert.deepEqual(projectVisibleActivity(receipts,reasoning,[],{showFailedCalls:true}).receipts.map(r=>r.id),['failed','created','denied','terminal'])
+  assert.deepEqual(projectVisibleActivity(receipts,reasoning,[],{showDiscovery:true}).receipts.map(r=>r.id),['created','denied','terminal','discovery'])
+  assert.deepEqual(projectVisibleActivity(receipts,reasoning,[],{showFailedCalls:true,showDiscovery:true}).receipts,receipts)
+  assert.deepEqual({receipts,reasoning},baseline)
+})

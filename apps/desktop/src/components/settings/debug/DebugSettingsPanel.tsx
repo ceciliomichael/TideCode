@@ -12,6 +12,10 @@ export function DebugSettingsPanel({settings,onUpdate}:SettingsPageProps){
         <Tabs selectionOnly selectedStyle="ghost" className={styles.segmented} label="Show internal discovery" items={options}
           value={settings.debugShowDiscovery?'on':'off'} onValueChange={value=>{if(value)onUpdate({debugShowDiscovery:value==='on'})}}/>
       </SettingsRow>
+      <SettingsRow title="Show failed tool calls" description="Reveal individual failed calls. Off keeps the timeline clean; approval rejections and turn errors remain visible.">
+        <Tabs selectionOnly selectedStyle="ghost" className={styles.segmented} label="Show failed tool calls" items={options}
+          value={settings.debugShowFailedCalls?'on':'off'} onValueChange={value=>{if(value)onUpdate({debugShowFailedCalls:value==='on'})}}/>
+      </SettingsRow>
     </SettingsSection>
   </SettingsPanel>
 }

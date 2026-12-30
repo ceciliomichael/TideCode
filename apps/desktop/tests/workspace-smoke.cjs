@@ -553,6 +553,16 @@ app.whenReady().then(async () => {
             assert.match(result.output,/result: [(]1 item[)][\s\S]*subdomain:.*fixture-route[\s\S]*enabled:.*true/)
             assert.doesNotMatch(result.output,/"result":\[/)
             events=[begin,...progress('The route was found.',0),end]
+          } else if(round===10){
+            events=[begin,...thought('Trying the existing file'),...call('return await tools.create_file({path:"src/main.ts",content:"not allowed"})','failed_create'),end]
+          } else if(round===11){
+            const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='failed_create')
+            assert.match(result.output,/error/i,'Hidden failure remains available to the model')
+            events=[begin,...thought('Recovering from the failure'),...call('return await Promise.all([tools.read({path:"src/main.ts"}),tools.dir({path:"src"})])','recovered_batch'),end]
+          } else if(round===12){
+            const result=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='recovered_batch')
+            assert.match(result.output,/const answer = 42/)
+            events=[begin,...thought('Verified the file and directory'),...progress('Recovered successfully.',1),end]
           } else {
             if(round===5){const next=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_next_discovery');assert.equal(markdownValue(next.output,'runtime'),undefined,'No approval mode metadata in results')}
             const output=body.input.find(item=>item.type==='function_call_output'&&item.call_id==='code_mode_read')
@@ -2157,6 +2167,36 @@ app.whenReady().then(async () => {
       await debugSetting(false)
       await until(`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]').length===0&&${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length===1`,'Turning Debug off hides discovery and merges thinking again')
       await js(`window.tidecodeMcp.remove(${JSON.stringify(serverId)})`)
+      await type('Message','Test a recoverable failed call.')
+      await click('Send message')
+      await until(`${lastActivity}.textContent.includes('Recovered successfully.')&&!!document.querySelector('button[aria-label="Send message"]')`,'Recovery completed')
+      assert.equal(codeModeRequests.length,12)
+      await js(`${lastActivity}.querySelector('[data-activity-kind=work] > button').click()`)
+      await until(`${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length===2`,'Hidden failed call joins reasoning; successful receipts separate thinking')
+      assert.ok(!await js(`${lastActivity}.textContent.includes('Create_file failed')`))
+      const receiptOrder=await js(`[...${lastActivity}.querySelector('[data-worked-steps]').children].map(row=>row.dataset.activityKind??row.querySelector('button')?.textContent)`)
+      assert.deepEqual(receiptOrder.map(label=>label==='reasoning'?label:'tool'),['reasoning','tool','tool','reasoning'],'Successful completed tool batch precedes next reasoning')
+      const savedRecovery=(await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value.at(-1).live
+      assert.equal(savedRecovery.toolReceipts[0].kind,'error')
+      const failedSetting=async value=>{
+        await click('Settings')
+        await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Debug')).click()`)
+        await until(`!!document.querySelector('[aria-label="Show failed tool calls"]')`,'Failed-call debug setting available')
+        await clickText('[aria-label="Show failed tool calls"] button',value?'On':'Off')
+        await until(`JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowFailedCalls===${value}`,'Failed-call setting persists')
+        await clickText('button','Back to app')
+        await until(`!!${lastActivity}.querySelector('[data-activity-kind=work] > button')`,'Return from Debug')
+        await js(`(()=>{const b=${lastActivity}.querySelector('[data-activity-kind=work] > button');if(b.getAttribute('aria-expanded')!=='true')b.click()})()`)
+      }
+      await failedSetting(true)
+      await until(`${lastActivity}.textContent.includes('Create_file failed')&&${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length===3`,'Debug reveals failed call in correct chronological slot')
+      await win.webContents.reload()
+      await until(`${lastActivity}?.textContent.includes('Recovered successfully.')`,'Recovery history restored')
+      await js(`${lastActivity}.querySelector('[data-activity-kind=work] > button').click()`)
+      await until(`${lastActivity}.textContent.includes('Create_file failed')`,'Failed-call visibility survives reload')
+      await failedSetting(false)
+      await until(`!${lastActivity}.textContent.includes('Create_file failed')&&${lastActivity}.querySelectorAll('[data-activity-kind=reasoning]').length===2`,'Debug hides failed calls again')
+      assert.deepEqual((await js('window.tidecodeChatHistory.read('+JSON.stringify(thread.id)+')')).value.at(-1).live,savedRecovery,'Debug does not alter history')
       // The selected thread, not the sidebar's All/other project filter,
       // determines the destination of the restored direct action.
       await click('Settings')

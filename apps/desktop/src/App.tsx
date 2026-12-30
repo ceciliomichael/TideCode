@@ -393,14 +393,14 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
             const selected = editorView && id === activeChatTab
             const thread = chat.conversations.find(item => item.id === id)
             return <Activity key={id} mode={selected ? 'visible' : 'hidden'}>
-              <ChatMessages showDiscovery={settings.debugShowDiscovery} ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id} projectId={thread?.projectId}
+              <ChatMessages showDiscovery={settings.debugShowDiscovery} showFailedCalls={settings.debugShowFailedCalls} ref={selected ? activeMessages : undefined} messages={thread?.messages ?? []} loading={thread?.loaded === false} visible={selected} tabId={id} threadId={id} projectId={thread?.projectId}
                 {...(selected ? editProps : {})}
                 onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
                 composerMenuOpen={selected && composerMenuOpen} scrollState={chat.editorTabs.scrollFor(id)} approvalState={chat.editorTabs.approvalFor(id)}
                 compact emptyStateFolderName={chat.projects.find(project => project.id === chat.editorTabs.projectFor(id))?.name} />
             </Activity>
           })}
-          {!editorView && <ChatMessages showDiscovery={settings.debugShowDiscovery} ref={activeMessages} threadId={chat.composerThreadId} projectId={chat.active?.projectId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
+          {!editorView && <ChatMessages showDiscovery={settings.debugShowDiscovery} showFailedCalls={settings.debugShowFailedCalls} ref={activeMessages} threadId={chat.composerThreadId} projectId={chat.active?.projectId} key={chat.active?.id ?? 'new'} messages={chat.active?.messages ?? []} loading={chat.historyLoading}
             emptyStateFolderName={editorProject?.name}
             {...editProps}
             onDecision={chat.decideMockAction} onRealDecision={chat.decideRealApproval}
