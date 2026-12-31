@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createTrayPopupController } from './trayPopup'
 
 interface ApplicationTrayOptions {
+  development?: boolean
   showWindow: () => void
   toggleWindow: () => void
 }
@@ -31,12 +32,13 @@ export function createApplicationTray(mainDirectory: string, options: Applicatio
     if (!icon) throw new Error('The TideCode tray icon is missing.')
     tray = new Tray(icon)
     popup = createTrayPopupController({
+      development: options.development,
       onQuit: () => app.quit(),
       onToggleWindow: options.toggleWindow,
     })
     const activeTray = tray
     const activePopup = popup
-    activeTray.setToolTip('TideCode')
+    activeTray.setToolTip(options.development ? 'TideCode Dev' : 'TideCode')
     activeTray.on('click', () => {
       activePopup.hide()
       options.showWindow()

@@ -6,6 +6,7 @@ const POPUP_OVERLAP = 10
 const TRAY_CLICK_SLOP = 10
 
 interface TrayPopupOptions {
+  development?: boolean
   onQuit: () => void
   onToggleWindow: () => void
 }
@@ -67,7 +68,7 @@ function getPopupPosition(trayBounds: Rectangle) {
   }
 }
 
-function createPopupMarkup() {
+function createPopupMarkup(development = false) {
   return '<!doctype html>' +
     '<html><head><meta charset="utf-8">' +
     '<meta name="color-scheme" content="light dark">' +
@@ -81,7 +82,7 @@ function createPopupMarkup() {
     'a+a{border-top:1px solid var(--border)}a:hover,a:focus-visible{background:var(--hover)}' +
     '</style></head><body><div class="menu">' +
     '<a href="tidecode-tray://toggle" target="_blank">Show/Hide Window</a>' +
-    '<a href="tidecode-tray://quit" target="_blank">Quit TideCode</a>' +
+    '<a href="tidecode-tray://quit" target="_blank">Quit TideCode' + (development ? ' Dev' : '') + '</a>' +
     '</div></body></html>'
 }
 
@@ -190,7 +191,7 @@ export function createTrayPopupController(options: TrayPopupOptions) {
     }
 
     popupReady = currentPopup
-      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(createPopupMarkup()))
+      .loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(createPopupMarkup(options.development)))
       .then(() => undefined)
       .catch((error) => {
         console.error('Failed to load the TideCode tray popup.', error)

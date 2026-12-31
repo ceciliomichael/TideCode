@@ -9,6 +9,8 @@ import { AiTerminalProcesses } from './ai/terminal/processes'
 import { registerAiIpc } from './ai/registerAiIpc'
 import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
 import path from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { developmentProfile } from './projects/profileMode'
 import { pathToFileURL } from 'node:url'
 import { registerProjectIpc } from './projects/registerProjectIpc'
 import { registerAppSettingsIpc } from './projects/registerAppSettingsIpc'
@@ -17,7 +19,18 @@ import { createApplicationTray, getTideCodeAppIcon } from './window/applicationT
 
 const mainDirectory = __dirname
 const rendererPath = path.join(mainDirectory, '../dist/index.html')
-const devServerUrl = process.env['VITE_DEV_SERVER_URL']
+const devServerUrl = developmentProfile ? process.env['VITE_DEV_SERVER_URL'] : undefined
+const applicationName = developmentProfile ? 'TideCode Dev' : 'TideCode'
+
+// Separate Chromium data and the Windows single-instance lock before app readiness.
+if (developmentProfile) {
+  const userData = path.join(app.getPath('appData'), applicationName)
+  mkdirSync(userData, { recursive: true })
+  app.setName(applicationName)
+  app.setPath('userData', userData)
+  app.setPath('sessionData', userData)
+  if (process.platform === 'win32') app.setAppUserModelId('com.tidecode.app.dev')
+}
 let mainWindow: BrowserWindow | null = null
 let tray: ReturnType<typeof createApplicationTray> = null
 let quitting = false
@@ -66,7 +79,7 @@ function applyWindowTheme(window: BrowserWindow) {
 function createWindow() {
   const colors = windowColors()
   const window = new BrowserWindow({
-    title: 'TideCode',
+    title: applicationName,
     width: 1440,
     height: 900,
     minWidth: 420,
@@ -90,6 +103,7 @@ function createWindow() {
         }
       : {}),
   })
+  if (developmentProfile) window.on('page-title-updated', event => event.preventDefault())
   mainWindow = window
   let hiding = false
   window.on('query-session-end', () => { systemShutdown = true })
@@ -178,6 +192,7 @@ function startApplication() {
     stopWindowWork = ai.stopWork
     tray = createApplicationTray(mainDirectory, {
       showWindow: showApplicationWindow,
+      development: developmentProfile,
       toggleWindow: toggleApplicationWindow,
     })
     app.once('will-quit', event => {

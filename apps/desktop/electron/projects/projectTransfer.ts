@@ -4,6 +4,7 @@ import { constants, type Stats } from 'node:fs'
 import { copyFile, cp, link, lstat, mkdtemp, open, realpath, rename, rm, rmdir, unlink, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { profileDirectory } from './profileStorage.ts'
 import { hideActiveSaveStage, inspectProjectTarget, parseProjectReference, sameEntry, WorkspaceAccessError } from './projectFilesystem'
 
 interface CapturedFile {
@@ -364,7 +365,7 @@ export function createRecycleUndoStore(home: string) {
       const pending = (async () => {
         // Use the current user's existing TideCode profile, not a shared temp
         // directory or a path inside the selected project.
-        const profile = await inspectProjectTarget(await realpath(home), ['.tidecode'])
+        const profile = await inspectProjectTarget(await profileDirectory(home, false), [])
         const target = await mkdtemp(path.join(profile.target, '.recycle-undo-'))
         return inspectProjectTarget(profile.target, [path.basename(target)])
       })()

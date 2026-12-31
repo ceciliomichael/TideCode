@@ -11,6 +11,8 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
+The Vite dev app runs as TideCode Dev with its own profile at `%USERPROFILE%\.tidecode\dev` and Chromium data at `%APPDATA%\TideCode Dev`. It can run alongside the installed TideCode release without sharing credentials, chat history or settings. Nothing is copied from the installed profile. Quit any old development instance before first using this setup.
+
 `src/App.tsx` composes the workspace, chat, sidebar dialogs and settings. Put page-wide styles in `src/index.css` and add CSS Modules when a component needs its own styles. Electron creates the app window in `electron/main.ts`.
 
 Run `pnpm lint` to check the source. On Windows, `pnpm run build --win --x64` cleans the generated bundles, type-checks, builds and packages the unsigned local installer without publishing. Electron Builder writes packages to `release/<version>/` using the TideCode application identity in `electron-builder.json5`. Generated bundles and release artifacts are not committed.

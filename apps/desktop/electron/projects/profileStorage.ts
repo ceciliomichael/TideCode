@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
+import { developmentProfile } from './profileMode.ts'
 
 type ProfileFile = 'projects.json' | 'workspace-state.json' | 'settings.json'
 type ProtectedProfileFile = 'chatgpt.enc' | 'mcp.enc'
@@ -16,7 +17,8 @@ function invalidProfileLocation() {
 }
 
 export async function profileDirectory(home: string, create: boolean) {
-  return checkedDirectory(path.join(await realpath(home), '.tidecode'), create)
+  const root = await checkedDirectory(path.join(await realpath(home), '.tidecode'), create)
+  return developmentProfile ? checkedDirectory(path.join(root, 'dev'), create) : root
 }
 
 async function checkedDirectory(directory: string, create: boolean) {

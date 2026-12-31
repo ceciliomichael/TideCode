@@ -46,6 +46,7 @@ async function mainHarness(platform = 'win32', trayAvailable = true, instanceLoc
   let resolveStop
   const mocks = {
     electron: { app, BrowserWindow: Window, ipcMain: { handle() {} }, nativeTheme, shell: {} },
+    './projects/profileMode': { developmentProfile: false },
     './window/applicationTray': {
       getTideCodeAppIcon: () => 'mock-icon',
       createApplicationTray(_directory, options) {
@@ -78,6 +79,7 @@ async function mainHarness(platform = 'win32', trayAvailable = true, instanceLoc
     console: { error() {} },
     setImmediate,
     require(name) {
+      if (name === 'node:fs') return { mkdirSync() {} }
       if (name === 'node:path') return importPath
       if (name === 'node:url') return { pathToFileURL: () => ({ href: 'file:///test' }) }
       if (name in mocks) return mocks[name]
