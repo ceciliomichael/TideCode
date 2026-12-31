@@ -342,13 +342,16 @@ async function run() {
     for (const height of [792, 816, 829]) {
       win.setSize(1280, height)
       await waitFor(() => js(value => Math.abs(innerHeight - value) < 3, height), view + ' fixture window did not resize')
-      for (const [theme, rgb] of [['dark', 'rgb(23, 23, 24)'], ['light', 'rgb(255, 255, 255)']]) {
+      for (const [theme, rgb] of [['dark', 'rgb(15, 15, 16)'], ['light', 'rgb(246, 247, 246)']]) {
         await js(next => { document.documentElement.dataset.theme = next }, theme)
         await waitFor(() => js((pane, expected) => {
           const viewport = document.querySelector(pane + ' .xterm-viewport')
           const rows = document.querySelector(pane + ' .xterm-scrollable-element')
           const surface = document.querySelector(pane)?.closest('section')
-          return Boolean(viewport && rows && surface && getComputedStyle(viewport).backgroundColor === expected &&
+          const tab = surface?.querySelector('[data-terminal-tab][data-selected="true"]')
+          const actions = surface?.querySelector('[class*=tabActions]')
+          return Boolean(tab && actions && getComputedStyle(tab).backgroundColor === expected &&
+            getComputedStyle(actions).backgroundColor === expected && viewport && rows && surface && getComputedStyle(viewport).backgroundColor === expected &&
             getComputedStyle(rows).backgroundColor === expected && getComputedStyle(surface).backgroundColor === expected)
         }, activePane, rgb), view + ' xterm’s unused viewport must match its ' + theme + ' pane')
         await waitFor(() => js(pane => {
@@ -370,7 +373,7 @@ async function run() {
           const dimensions = image.getSize()
           const offset = 4 * (Math.floor(dimensions.height / 2) * dimensions.width + Math.floor(dimensions.width / 2))
           const actual = image.toBitmap().subarray(offset, offset + 3)
-          const expected = theme === 'dark' ? [24, 23, 23] : [255, 255, 255]
+          const expected = theme === 'dark' ? [16, 15, 15] : [246, 247, 246]
           assert.equal(actual.length, 3)
           assert.ok(expected.every((channel, index) => Math.abs(actual[index] - channel) <= 2),
             view + ' ' + theme + ' bottom gutter must paint the pane color, not a black band (' + [...actual] + ')')

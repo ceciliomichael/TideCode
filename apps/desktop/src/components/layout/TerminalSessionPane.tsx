@@ -23,7 +23,8 @@ const maxQueuedInput = 64 * 1024
 function terminalTheme() {
   const dark = document.documentElement.dataset.theme === 'dark'
   return {
-    background: dark ? '#171718' : '#ffffff',
+    // Keep the emulator and its surrounding panel on the AI chat surface.
+    background: getComputedStyle(document.documentElement).getPropertyValue('--ss-bg').trim(),
     foreground: dark ? '#e9e9ea' : '#202221',
     cursor: dark ? '#e9e9ea' : '#202221',
     selectionBackground: dark ? '#35504a' : '#d6e9df',

@@ -6,7 +6,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--ss-panel);
+  background: var(--ss-bg);
   border-top: 1px solid var(--ss-line);
 }
 
@@ -32,7 +32,7 @@
   min-width: 0;
   gap: 8px;
   padding: 0 8px 0 12px;
-  background: var(--ss-panel-2);
+  background: var(--ss-bg);
   border-bottom: 1px solid var(--ss-line);
 }
 
@@ -40,7 +40,7 @@
 .header > [data-ss-tooltip-trigger] { margin-inline-start: auto; }
 .tabHeader { display: flex; flex: none; height: 40px; min-width: 0; box-sizing: border-box; box-shadow: inset 0 -1px var(--ss-line); }
 .tabStrip { --ss-scrollbar-size: var(--ss-tab-scrollbar-size, 3px); display: flex; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
-.tab { position: relative; display: flex; flex: none; min-width: 128px; max-width: 320px; border-inline-end: 1px solid var(--ss-line); border-block-end: 1px solid var(--ss-line); background: var(--ss-panel); user-select: none; }
+.tab { position: relative; display: flex; flex: none; min-width: 128px; max-width: 320px; border-inline-end: 1px solid var(--ss-line); border-block-end: 1px solid var(--ss-line); background: var(--ss-bg); user-select: none; }
 /* Keep the selected tab continuous with the terminal content, not the header line. */
 .tab[data-selected="true"] { border-block-end-color: transparent; }
 .tab[data-selected="false"]:hover { background: var(--ss-hover); }
@@ -57,7 +57,7 @@
 .closeCell { display: grid; place-items: center; flex: 0 0 36px; }
 .closeCell .tabClose.tabClose { width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; color: var(--ss-muted); }
 .closeCell .tabClose.tabClose > svg { width: 14px; height: 14px; }
-.tabActions { display: flex; flex: none; align-items: center; padding-inline: 4px 8px; gap: 2px; background: var(--ss-panel); border-block-end: 1px solid var(--ss-line); }
+.tabActions { display: flex; flex: none; align-items: center; padding-inline: 4px 8px; gap: 2px; background: var(--ss-bg); border-block-end: 1px solid var(--ss-line); }
 .panel[data-dock="side"] :is(.tabActions,.promptSideActions) { --ss-control-height-sm: var(--editor-chat-header-control-size, 26px); --ss-icon-size-sm: var(--terminal-side-icon-size, 16px); --ss-icon-button-radius: var(--terminal-side-icon-radius, 8px); }
 .sideActions { display: flex; align-items: center; flex: none; gap: 2px; }
 .promptSideActions { display: flex; align-items: center; margin-inline-start: auto; gap: 2px; }
@@ -67,7 +67,7 @@
 .emulator { flex: 1; min-height: 0; overflow: hidden; margin: 6px 8px 4px; }
 .emulator > :global(.xterm) { height: 100%; }
 /* Fitted text rows leave a fractional gutter. Match xterm's viewport fallback to the pane. */
-.emulator :global(.xterm .xterm-viewport) { background-color: var(--ss-panel); }
+.emulator :global(.xterm .xterm-viewport) { background-color: var(--ss-bg); }
 /* xterm owns scroll behavior; match its scrollbar paint to the shared theme. */
 @media (forced-colors: none) {
   .emulator :global(.xterm .xterm-scrollable-element > .scrollbar > .slider) { background: var(--ss-scrollbar-thumb); }
