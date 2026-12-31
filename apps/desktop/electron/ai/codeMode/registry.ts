@@ -295,23 +295,17 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         }
         return result
       }
-      if(name==='skill_list'||name==='skill_load'){
+      if(name==='skill_list'){
         if(!skills||!policy)fail('Skill functions are unavailable.')
-        if(name==='skill_list')fields(args,['query','limit','cursor'])
-        else fields(args,['name','startLine'])
+        fields(args,['query','limit','cursor'])
         const run=async(runSignal:AbortSignal)=>{
-          if(name==='skill_list'){
-            const result=await skills!.list(args.query,args.limit,args.cursor,runSignal)
-            await onReceipt?.({id:randomUUID(),kind:'skill-list',label:'Found skills',skills:result.skills,limited:!!result.nextCursor})
-            return result
-          }
-          const result=await skills!.load(args.name,args.startLine,runSignal)
-          await onReceipt?.({id:randomUUID(),kind:'skill-loaded',label:'Loaded skill '+result.name,name:result.name,path:result.path,instructions:result.instructions,limited:!!result.nextStartLine})
+          const result=await skills!.list(args.query,args.limit,args.cursor,runSignal)
+          await onReceipt?.({id:randomUUID(),kind:'skill-list',label:'Found skills',skills:result.skills,limited:!!result.nextCursor})
           return result
         }
         if(requiresApproval){
           if(deferred||reviewPreparing||mutationCount)return {status:'error',code:'APPROVAL_BOUNDARY',message:'Finish the pending operation first.'}
-          const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:'@skills',summary:name==='skill_list'?'Find skills':'Load skill '+String(args.name),files:[],diffs:[]}
+          const preview:MutationPreview={id:randomUUID(),kind:'inspect',path:'@skills',summary:'Find skills',files:[],diffs:[]}
           deferred=true
           return new DeferredOperation(preview,async runSignal=>{
             try{

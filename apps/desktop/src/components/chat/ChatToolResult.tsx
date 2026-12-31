@@ -24,7 +24,7 @@ export type ToolResult =
   | { kind:'terminal'; process:TerminalToolResult; command?:string }
   | { kind:'mcp'; server:string; tool:string; status:string; output:string; format?:'markdown' }
   | { kind: 'discovery'; entries: DiscoveryReceiptEntry[] }
-  | { kind:'skill-list'; skills:{name:string;description:string}[] }
+  | { kind:'skill-list'; skills:{name:string;description:string;path?:string}[] }
   | { kind:'skill-loaded'; name:string;path:string;instructions:string }
   | { kind: 'list'; path: string; entries: string[]; limited?: boolean }
   | { kind: 'read'; path: string; startLine: number; endLine: number; text: string }
@@ -90,7 +90,7 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
     {result.entries.map(entry => <li key={entry}>{entry}</li>)}
   </ul> : <div className={styles.result}><p>{result.limited ? 'No entries returned.' : 'Directory is empty.'}</p></div>
 
-  if(result.kind==='skill-list')return <div className={styles.result}>{result.skills.length?<ul>{result.skills.map(skill=><li key={skill.name}><code>{skill.name}</code><span>{skill.description}</span></li>)}</ul>:<p>No matching enabled skills.</p>}</div>
+  if(result.kind==='skill-list')return <div className={styles.result}>{result.skills.length?<ul>{result.skills.map(skill=><li key={skill.name}><code>{skill.name}</code><span>{skill.description}</span>{skill.path&&<code>{skill.path}</code>}</li>)}</ul>:<p>No matching enabled skills.</p>}</div>
   if(result.kind==='skill-loaded')return <div className={styles.result}><code>{result.path}</code><pre>{result.instructions}</pre></div>
   if (result.kind === 'read') return <div className={styles.result}><pre>{result.text}</pre></div>
   if (result.kind === 'image') return <div className={styles.result} aria-label="Image read result">

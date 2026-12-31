@@ -113,19 +113,10 @@ export const skillContracts = [
     name:'skill_list',
     category:'skills',
     summary: 'Find enabled skills.',
-    description:'Find enabled skills by name or task. Omit query to browse.',
+    description:'Find enabled skills by name or task. Omit query to browse. Read the returned SKILL.md path with tools.read, then read any supporting files in that skill folder.',
     parameters:{query:'string?',limit:'number? (5, max 10)',cursor:'string?'},
-    result:'skills(name,description),nextCursor',
+    result:'skills(name,description,path),nextCursor',
     example:{code:'return tools.skill_list(query="design")'},
-  }),
-  builtin({
-    name:'skill_load',
-    category:'skills',
-    summary: 'Load skill instructions.',
-    description:'Load an enabled skill using its exact name from skill_list. Read supporting files with @skills/<name>/<relative path>.',
-    parameters:{name:'string',startLine:'number? (nextStartLine from previous result)'},
-    result:'name,path,instructions,nextStartLine?',
-    example:{code:'return tools.skill_load(name="exact-skill-name")'},
   }),
 ] as const
 

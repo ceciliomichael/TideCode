@@ -42,7 +42,7 @@ test('Every built-in example compiles, and auto-approval options retain separate
     const result=await executePythonCodeMode(contract.example.code,async(name,args)=>{calls++;return {name,args}},signal())
     assert.equal(result.name,contract.name)
   }
-  assert.equal(calls,12)
+  assert.equal(calls,11)
   const root=await mkdtemp(path.join(await realpath(tmpdir()),'tidecode-python-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   let asked=0,applied=0

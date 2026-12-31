@@ -6,7 +6,7 @@ import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntr
 import { profileSubdirectory } from '../projects/profileStorage.ts'
 import { discoverGlobalSkillFolders, globalSkillReference, globalSkillRoot, globalSkillSources } from './globalSkills.ts'
 import { globalSkillSourceLabels } from '../../src/shared/skills.ts'
-import type { SkillDraft, SkillsState, LoadedSkillResult, SkillCatalogResult } from '../../src/shared/skills.ts'
+import type { SkillDraft, SkillsState, SkillCatalogResult } from '../../src/shared/skills.ts'
 
 // A standard YAML parser, restricted to data-only JSON-schema scalar/collection types.
 const yaml = createRequire(import.meta.url)('js-yaml') as {
@@ -281,7 +281,7 @@ export class SkillsStore {
       const details=tokenize(description)
       const score=(key===query.trim()||name===query.trim().toLowerCase()?100:0)+terms.reduce((sum,term)=>sum+(match(names,term)?5:match(details,term)?1:0),0)
       return {name:key,description:source?name+' ('+globalSkillSourceLabels[source]+'): '+description:description,score}
-    }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description})=>({name,description}))
+    }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description})=>({name,description,path:'@skills/'+name+'/SKILL.md'}))
     const key=digest(JSON.stringify([query,results])).slice(0,20)
     let offset=0
     if(cursor!==undefined){
@@ -296,25 +296,6 @@ export class SkillsStore {
       page.push(skill);bytes+=size
     }
     return {kind:'skill-list',skills:page,nextCursor:offset+page.length<results.length?key+':'+(offset+page.length):null}
-  }
-  async load(name:unknown,startLine:unknown=1,signal:AbortSignal):Promise<LoadedSkillResult>{
-    const exact=validId(name)
-    const root=await this.root()
-    if(!(await this.enabled(root)).has(exact))throw new Error('Skill is disabled or unavailable. Use skill_list.')
-    const detail=await this.readById(exact);signal.throwIfAborted()
-    // Page only unusually large instructions, never silently truncate. Escapes
-    // also count toward the exec result byte limit.
-    const lines=detail.content.replace(/\r\n?/g,'\n').split('\n')
-    if(typeof startLine!=='number'||!Number.isInteger(startLine)||startLine<1||startLine>lines.length)throw new Error('Invalid skill startLine.')
-    const page:string[]=[];let bytes=0
-    for(const line of lines.slice(startLine-1)){
-      const size=Buffer.byteLength(JSON.stringify(line))+1
-      if(bytes+size>12000)break
-      page.push(line);bytes+=size
-    }
-    if(!page.length)throw new Error('A skill instruction line exceeds the result limit. Split the line in SKILL.md.')
-    const next=startLine+page.length
-    return {kind:'skill-loaded',name:exact,path:'@skills/'+exact,instructions:page.join('\n'),...(next<=lines.length?{nextStartLine:next}:{})}
   }
   async resolveAlias(value:string){
     if(!/^@skills[\\/]/i.test(value))throw new Error('Use @skills/<name>/<path>.')

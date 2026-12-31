@@ -94,7 +94,7 @@ function format(value: unknown, depth = 0): string {
     }
   }
   if(value.kind==='skill-list'&&Array.isArray(value.skills)){
-    return [...value.skills.map(skill=>'- '+scalar(skill.name)+': '+scalar(skill.description)),...(value.skills.length?[]:['No matching enabled skills.']),...(value.nextCursor?[field('nextCursor',value.nextCursor)]:[])].join('\n')
+    return [...value.skills.map(skill=>'- '+scalar(skill.name)+': '+scalar(skill.description)+(typeof skill.path==='string'?'\n  '+field('path',skill.path):'')),...(value.skills.some(skill=>typeof skill.path==='string')?['Read the selected SKILL.md with tools.read; continue at endLine + 1 until endLine reaches totalLines. Read supporting files in its folder as needed.']:[]),...(value.skills.length?[]:['No matching enabled skills.']),...(value.nextCursor?[field('nextCursor',value.nextCursor)]:[])].join('\n')
   }
   if(value.kind==='skill-loaded'&&typeof value.instructions==='string'){
     return ['Skill: '+scalar(value.name),'Resources: '+scalar(value.path),fenced(value.instructions),...(value.nextStartLine?[field('nextStartLine',value.nextStartLine)]:[])].join('\n')

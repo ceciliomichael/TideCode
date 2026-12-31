@@ -839,7 +839,7 @@ test('Describe accepts exact names with or without the tools prefix',async t=>{
   const mcp={contracts:()=>[{name,category:'mcp',description:'Read remote file.',inputSchema:{type:'object'},example:{code:'return await tools.'+name+'({})'}}]}
   const policy={mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()}
   const {dispatch}=createWorkspaceRegistry(async()=>root,undefined,policy,8192,undefined,{manager:{},scope:{}},mcp,{})
-  for(const exact of ['read','create_file','terminal','monitor','skill_list','skill_load',name]){
+  for(const exact of ['read','create_file','terminal','monitor','skill_list',name]){
     const actual=await dispatch('describe',{name:exact},abort())
     assert.notEqual(actual.status,'error')
     assert.deepEqual(await dispatch('describe',{name:'tools.'+exact},abort()),actual)
@@ -859,14 +859,14 @@ test('Describe accepts an array, returns each contract once, and keeps mixed MCP
   const policy={mode:'Manual',ask:async()=>assert.fail(),apply:async()=>assert.fail(),recycle:async()=>assert.fail()}
   const receipts=[]
   const {dispatch}=createWorkspaceRegistry(async()=>root,async receipt=>receipts.push(receipt),policy,8192,undefined,{manager:{},scope:{}},mcp,{})
-  const names=['read','create_file','edit_file','terminal','tools.monitor','skill_load','skill_list','search','delete',remote,'tools.read']
+  const names=['read','create_file','edit_file','terminal','tools.monitor','skill_list','search','delete',remote,'tools.read']
   const result=await executeCodeMode('return await tools.describe({name:'+JSON.stringify(names)+'})',dispatch,abort())
   assert.equal(result.kind,'tool-descriptions')
   assert.equal(result.category,'batch')
-  const expected=['read','create_file','edit_file','terminal','monitor','terminal_input','terminate','skill_list','skill_load','search','delete',remote]
+  const expected=['read','create_file','edit_file','terminal','monitor','terminal_input','terminate','skill_list','search','delete',remote]
   assert.deepEqual(result.tools.map(t=>t.name),expected)
   assert.ok(receipts.every(r=>r.kind==='discovery'))
-  assert.deepEqual(receipts.map(r=>r.entries.map(t=>t.name)),[['read'],['create_file'],['edit_file'],['terminal','monitor','terminal_input','terminate'],['skill_list','skill_load'],['search'],['delete'],[remote]])
+  assert.deepEqual(receipts.map(r=>r.entries.map(t=>t.name)),[['read'],['create_file'],['edit_file'],['terminal','monitor','terminal_input','terminate'],['skill_list'],['search'],['delete'],[remote]])
   assert.deepEqual(receipts.flatMap(r=>r.entries.map(t=>t.name)),expected)
   const markdown=formatToolResultMarkdown(JSON.stringify(result))
   for(const tool of result.tools)assert.ok(markdown.includes(tool.usage??tool.example.code),tool.name)
