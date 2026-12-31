@@ -11,6 +11,7 @@ import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerProjectIpc } from './projects/registerProjectIpc'
+import { registerAppSettingsIpc } from './projects/registerAppSettingsIpc'
 import { markdownWebUrl } from '../src/shared/markdownLinks'
 import { createApplicationTray, getTideCodeAppIcon } from './window/applicationTray'
 
@@ -165,6 +166,7 @@ function startApplication() {
 
   void app.whenReady().then(() => {
     const { flushWorkspaceState, closeTerminals, rootForProject, listProjectRoots } = registerProjectIpc(devServerUrl || pathToFileURL(rendererPath).href)
+    const flushAppSettings = registerAppSettingsIpc(devServerUrl || pathToFileURL(rendererPath).href)
     const history = new ChatStore(app.getPath('home'), rootForProject)
     const aiTerminals=new AiTerminalProcesses()
     registerChatIpc(devServerUrl || pathToFileURL(rendererPath).href, history,id=>aiTerminals.stopMatching(scope=>scope.threadId===id))
@@ -182,7 +184,7 @@ function startApplication() {
       event.preventDefault()
       closeTerminals()
       // Re-enter after Electron has finished cancelling this quit, even when there was nothing to write.
-      void Promise.all([flushWorkspaceState(), closeMcp(), ai.close().finally(() => history.close())]).finally(() => { setImmediate(() => app.quit()) })
+      void Promise.all([flushWorkspaceState(), flushAppSettings(), closeMcp(), ai.close().finally(() => history.close())]).finally(() => { setImmediate(() => app.quit()) })
     })
     readyToShowWindow = true
     return createWindow()

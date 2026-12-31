@@ -28,6 +28,8 @@ export interface WorkspaceState {
   view: WorkspaceView
   layout: WorkspaceLayout
   projectId: string | null
+  /** Chat View list filter, independent of the open workspace or draft. */
+  chatFilterId?: string
   projectTabs: ProjectTabs[]
   /** The last selected saved conversation, not a transient draft tab. */
   activeChatId?: string | null

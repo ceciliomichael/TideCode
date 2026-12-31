@@ -43,10 +43,10 @@ export type WorkspaceToolReceipt = { id: string; label: string; limited?: boolea
   import('./contextCompaction').CompactionReceipt |
   { kind: 'steer'; text: string; draft: import('./composerMentions').ComposerDraft } |
   { kind: 'discovery'; entries: DiscoveryReceiptEntry[] } |
-  { kind:'skill-list'; skills:{name:string;description:string}[] } |
+  { kind:'skill-list'; skills:{name:string;description:string;path?:string;totalLines?:number}[] } |
   { kind:'skill-loaded'; name:string;path:string;instructions:string } |
   { kind: 'read'; path: string; startLine: number; endLine: number; text: string } |
-  { kind: 'list'; path: string; entries: string[] } |
+  { kind: 'list'; path: string; entries: string[]; lineCounts?: Record<string,number> } |
   { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] } |
   { kind: 'error'; message: string; internalDiscovery?:true } |
   { kind: 'mutation'; action: 'edit' | 'create' | 'delete'; path: string; folder?: boolean; files: MutationFile[]; addedLines: number; removedLines: number } |

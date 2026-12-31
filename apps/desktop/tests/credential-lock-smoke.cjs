@@ -1,6 +1,6 @@
 // Native Electron integration fixture. Uses a separate temporary home, a
 // synthetic custom provider and an actual cross-process credential lock.
-const { app } = require('electron')
+const { app, BrowserWindow, safeStorage } = require('electron')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
 const { spawn } = require('node:child_process')
@@ -22,6 +22,8 @@ mkdirSync(settings, {recursive:true})
 writeFileSync(path.join(settings,'projects.json'),JSON.stringify({version:1,projects:[{id:projectId,root:project}]}))
 app.setPath('home', home)
 app.setPath('userData', profile)
+app.setName('TideCode Credential Lock Fixture')
+app.on('browser-window-created',(_,win)=>win.setOpacity(0))
 delete process.env.VITE_DEV_SERVER_URL
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms))
 
@@ -68,17 +70,15 @@ async function run() {
     const chunk=(delta,finish_reason=null)=>({id:'credential-fixture',object:'chat.completion.chunk',created:1,model:'fixture/model',choices:[{index:0,delta,finish_reason}]})
     return new Response([chunk({role:'assistant',content:'Fixture reply.'}),chunk({},'stop')].map(event=>'data: '+JSON.stringify(event)+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}})
   }
-  const opened=new Promise(resolve=>app.once('browser-window-created',(_event,win)=>{
-    win.hide();win.webContents.setBackgroundThrottling(false)
-    const loaded=new Promise((done,reject)=>{
-      win.webContents.once('did-finish-load',done)
-      win.webContents.once('did-fail-load',(_event,code,description)=>reject(new Error(code+': '+description)))
-    })
-    resolve({win,loaded})
-  }))
   await import(pathToFileURL(path.join(__dirname,'../dist-electron/main.cjs')).href)
-  const {win,loaded}=await opened
-  await loaded
+  let win
+  for(let attempt=0;attempt<100;attempt++){
+    win=BrowserWindow.getAllWindows().find(candidate=>candidate.webContents.getURL().includes('index.html')&&!candidate.webContents.isLoading())
+    if(win&&await win.webContents.executeJavaScript('!!window.tidecodeAi').catch(()=>false))break
+    await wait(75)
+  }
+  assert.ok(win,'Native main window loaded')
+  win.webContents.setBackgroundThrottling(false)
   const js=code=>win.webContents.executeJavaScript(code)
   const invoke=(bridge,method,...args)=>js(`window[${JSON.stringify(bridge)}][${JSON.stringify(method)}](...${JSON.stringify(args)})`)
   const ai=(method,...args)=>invoke('tidecodeAi',method,...args)
@@ -145,6 +145,103 @@ async function run() {
       await holder.release().catch(()=>holder.child.kill())
     }
   }
-  console.log('PASS: Native custom sends and replacements bypass a live cross-process credential lock; mutations wait and persisted selection is validated')
+  console.log('Custom lock checks passed')
+  // Seed a synthetic ChatGPT account in this disposable encrypted profile only.
+  // A slow startup catalog request must not hold up an ordinary send or resend.
+  const fixtureAccount=randomUUID(), chatThread=randomUUID(), chatModel='gpt-6.1-sol'
+  const fixtureData=JSON.parse((await safeStorage.decryptStringAsync(readFileSync(encrypted))).result)
+  fixtureData.activeId=fixtureAccount
+  fixtureData.profiles.push({id:fixtureAccount,label:'Fixture ChatGPT',clientId:'fixture-client',subject:'fixture-subject',
+    tokens:{access:'fixture-access',refresh:'fixture-refresh',expiresAt:Date.now()+3600000,earliestRefreshAt:Date.now()+1800000,scopes:['chatgpt.tokens.use.direct']},
+    enabledModels:[chatModel],cachedModels:[{id:chatModel,name:'Fixture ChatGPT',efforts:['low','medium','high']}]})
+  writeFileSync(encrypted,await safeStorage.encryptStringAsync(JSON.stringify(fixtureData)))
+  let announceCatalog, releaseCatalog, chatRequests=0
+  const catalogStarted=new Promise(resolve=>{announceCatalog=resolve})
+  const catalogGate=new Promise(resolve=>{releaseCatalog=resolve})
+  global.fetch=async(url,init)=>{
+    assert.equal(new Headers(init.headers).get('authorization'),'Bearer fixture-access')
+    if(String(url)==='https://api.openai.com/v1/models'){
+      announceCatalog();await catalogGate
+      return new Response(JSON.stringify({models:[{slug:chatModel,display_name:'Fixture ChatGPT',visibility:'list',supported_reasoning_efforts:['low','medium','high']}]}),{headers:{'content-type':'application/json'}})
+    }
+    assert.equal(String(url),'https://api.openai.com/v1/responses')
+    assert.equal(JSON.parse(init.body).model,chatModel);chatRequests++
+    const item={type:'message',id:'msg_fixture',role:'assistant',status:'completed',content:[{type:'output_text',text:'Fixture reply.',annotations:[]}]}
+    const events=[{type:'response.created',response:{id:'resp_fixture',created_at:1,model:chatModel}},
+      {type:'response.output_item.added',output_index:0,item:{...item,content:[],status:'in_progress'}},
+      {type:'response.output_text.delta',item_id:item.id,output_index:0,delta:'Fixture reply.'},
+      {type:'response.output_item.done',output_index:0,item},
+      {type:'response.completed',response:{usage:{input_tokens:10,output_tokens:10,total_tokens:20}}}]
+    return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}})
+  }
+  const refresh=ai('refreshModels').catch(()=>undefined) // Reload disposes the original renderer promise.
+  await catalogStarted
+  console.log('Catalog request held')
+  const freshRequest=(id,text,extra={})=>({id,threadId:chatThread,projectId,title:'ChatGPT refresh contention',profileId:fixtureAccount,model:chatModel,text,...extra})
+  async function chatCompleted(id){
+    for(let attempt=0;attempt<80;attempt++){
+      const result=await invoke('tidecodeChatHistory','read',chatThread)
+      const reply=result.value?.at(-1)
+      if(reply?.live?.id===id&&reply.live.status!=='running'){assert.equal(reply.live.status,'completed',reply.live.error);return result.value}
+      await wait(100)
+    }
+    throw Error('ChatGPT send was blocked by model catalog refresh')
+  }
+  try{
+    assert.equal(existsSync(credentialDirectory+'.lock'),false,'Network model request must release credential lock')
+    const firstChat=randomUUID(), resend=randomUUID()
+    let response=await ai('start',freshRequest(firstChat,'Initial ChatGPT message'))
+    assert.ok(response.ok,JSON.stringify(response));await chatCompleted(firstChat);console.log('First ChatGPT reply complete')
+    // Simulate the user reopening the renderer and resending while the
+    // original catalog refresh is still in progress.
+    const loadedAgain=new Promise(resolve=>win.webContents.once('did-finish-load',resolve))
+    win.webContents.reload();await loadedAgain;console.log('Renderer reloaded')
+    response=await ai('start',freshRequest(resend,'Revised ChatGPT message',{replace:{turnId:firstChat,expectedTailId:firstChat}}))
+    assert.ok(response.ok,JSON.stringify(response))
+    assert.equal((await chatCompleted(resend))[0].text,'Revised ChatGPT message')
+    assert.equal(chatRequests,2)
+    assert.equal(existsSync(credentialDirectory+'.lock'),false)
+  }finally{releaseCatalog();await refresh;assert.ok((await ai('refreshModels')).ok)}
+  // Verify the three actual composer controls, including the ChatGPT
+  // reasoning/service-tier Popover, share a cap-height-centered label.
+  async function until(action,label){
+    for(let attempt=0;attempt<80;attempt++){const value=await action();if(value)return value;await wait(75)}
+    throw Error('Timed out: '+label)
+  }
+  const clickWhenReady=(selector)=>until(()=>js(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el||el.disabled||!el.getClientRects().length)return false;el.click();return true})()`),selector)
+  await clickWhenReady('button[aria-label="Model"]')
+  await until(()=>js(`(()=>{const option=[...document.querySelectorAll('[role="option"]')].find(el=>el.querySelector('[data-model-name]')?.textContent==='Fixture ChatGPT');if(!option)return false;option.click();return true})()`),'select ChatGPT')
+  await clickWhenReady('button[aria-label="Approval mode"]')
+  await until(()=>js(`(()=>{const option=[...document.querySelectorAll('[role="option"]')].find(el=>el.textContent.trim()==='Full access');if(!option)return false;option.click();return true})()`),'Full access option')
+  for(const zoom of [1,1.25,1.5]){
+    win.webContents.setZoomFactor(zoom)
+    await wait(250)
+    const metrics=await until(()=>js(`(()=>{
+      const names=['Approval mode','Model','Reasoning effort']
+      const items=names.map(name=>document.querySelector('button[aria-label="'+name+'"]'))
+      if(items.some(item=>!item||!item.getClientRects().length))return null
+      return items.map(item=>{
+        const label=item.querySelector(':scope > span'),icon=item.querySelector('svg')
+        const range=document.createRange();range.selectNodeContents(label)
+        const r=range.getBoundingClientRect(),b=item.getBoundingClientRect(),i=icon.getBoundingClientRect()
+        const center=b.top+b.height/2
+        return {text:item.textContent.trim(),textCenter:r.top+r.height/2-center,iconCenter:i.top+i.height/2-center,rowCenter:center,trim:getComputedStyle(label).textBoxTrim}
+      })
+    })()`),'composer alignment')
+    assert.equal(metrics[0].text,'Full access')
+    assert.ok(metrics.every(m=>m.trim==='trim-both'&&Math.abs(m.iconCenter)<0.6&&Math.abs(m.textCenter-metrics[0].textCenter)<0.6&&Math.abs(m.rowCenter-metrics[0].rowCenter)<0.6),JSON.stringify({zoom,metrics}))
+    console.log('Composer alignment',zoom,metrics.map(m=>({text:m.text,center:m.textCenter,icon:m.iconCenter,rowCenter:m.rowCenter})))
+  }
+  // Force the responsive composer overflow without changing any real profile.
+  await js(`(()=>{const form=document.querySelector('textarea[aria-label="Message"]').closest('form');form.style.width='290px';form.style.boxSizing='border-box'})()`)
+  const overflow=await until(()=>js(`(()=>{
+    const button=document.querySelector('button[aria-label="Chat settings"]'),approval=document.querySelector('button[aria-label="Approval mode"]')
+    if(!button||!approval)return null
+    const b=button.getBoundingClientRect(),i=button.querySelector('svg').getBoundingClientRect(),a=approval.getBoundingClientRect()
+    return {height:b.height,width:b.width,approvalHeight:a.height,rowOffset:b.top+b.height/2-a.top-a.height/2,iconOffset:i.top+i.height/2-b.top-b.height/2}
+  })()`),'responsive composer overflow')
+  assert.ok(Math.abs(overflow.rowOffset)<0.6&&Math.abs(overflow.iconOffset)<0.6&&Math.abs(overflow.height-overflow.approvalHeight)<0.6&&Math.abs(overflow.width-overflow.height)<0.6,JSON.stringify(overflow))
+  console.log('Overflow alignment',overflow)
+  console.log('PASS: Custom credential lock, ChatGPT background discovery, native reload/resend, and aligned composer popover labels.')
 }
 run().then(()=>app.exit(0),error=>{console.error(error);app.exit(1)})

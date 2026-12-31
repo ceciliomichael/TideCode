@@ -582,7 +582,7 @@ async function run() {
       await label('Chat history');await assertCurrent('thread-memory-chat-0',true);await assertHover('thread-memory-chat-0','thread-memory-chat-1',true);await close()
       await label('Settings')
       assert.ok(await js(()=>!document.body.textContent.includes('Ctrl-drag scrolling')))
-      assert.ok(await js(()=>!Object.hasOwn(JSON.parse(localStorage.getItem('tidecode.app-settings.v1')),'ctrlDragScroll')))
+      assert.ok(await js(async ()=>!Object.hasOwn((await window.tidecodeSettings.read()).value,'ctrlDragScroll')))
       await click('button','Back to app')
       await label('Settings')
       await click('[aria-label="Theme"] button','Dark')

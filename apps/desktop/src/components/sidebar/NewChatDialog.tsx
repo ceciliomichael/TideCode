@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, MessageSquareText, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
-import { UNASSIGNED_PROJECT, type ChatProject, type Conversation } from '../../hooks/useConversations'
+import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
+import { ALL_PROJECTS, UNASSIGNED_PROJECT, type ChatProject, type Conversation } from '../../hooks/useConversations'
 import type { AppLanguage } from '../../hooks/useAppSettings'
 import { projectLocationHint } from '../../shared/projectWorkspace'
 import { CommandPalette, type CommandItem } from '../ui/components/command-palette/CommandPalette'
@@ -12,10 +12,11 @@ interface NewChatDialogProps {
   conversations: Conversation[]
   projects: ChatProject[]
   projectId: string
+  currentProjectId?: string
   editorView: boolean
   initialPage?: 'commands' | 'history'
   language: AppLanguage
-  onNewChat: (id: string) => void
+  onNewChat: (id: string, fromProjectChooser?: boolean) => void
   onChooseProject: () => void
   onSelectChat: (id: string) => void
   activeThreadId?: string
@@ -28,7 +29,7 @@ interface NewChatDialogProps {
 }
 
 export function NewChatDialog({
-  conversations, projects, projectId, language, editorView, initialPage = 'commands',
+  conversations, projects, projectId, currentProjectId, language, editorView, initialPage = 'commands',
   onNewChat, onChooseProject, onSelectChat, activeThreadId, onPinThread, onArchiveThread, onDeleteThread, onAddProject, onOpenSettings, onClose,
 }: NewChatDialogProps) {
   const [page, setPage] = useState<Page>(initialPage)
@@ -39,7 +40,7 @@ export function NewChatDialog({
   const target = projects.find(project => project.id === projectId)
   // In Chat View the sidebar filter is not the open thread's workspace.
   const activeProjectId = conversations.find(thread => thread.id === activeThreadId)?.projectId
-  const newThreadTarget = editorView ? target : projects.find(project => project.id === (activeProjectId ?? projectId))
+  const newThreadTarget = editorView ? target : projects.find(project => project.id === (activeProjectId ?? (currentProjectId && currentProjectId !== UNASSIGNED_PROJECT ? currentProjectId : projectId)))
   const historySearchLabel = target ? 'Search chat history in ' + target.name : 'Search chat history'
   const launcherSearchLabel = editorView ? 'Search commands and threads' : 'Search commands, projects, and threads'
   const recent = conversations.filter(conversation => !conversation.archived &&
@@ -71,19 +72,19 @@ export function NewChatDialog({
       description: editorView ? undefined : projects.find(project => project.id === conversation.projectId)?.rootPath ?? 'Unassigned',
       descriptionTruncate: editorView ? undefined : 'middle',
       trailingContent: editorView ? undefined : formatUpdatedAt(conversation.updatedAt),
-      icon: <MessageSquareText />,
       group,
       onSelect: () => onSelectChat(conversation.id),
     }
   }
 
+  const directNewThreadTarget = editorView ? newThreadTarget?.id : projectId === ALL_PROJECTS ? UNASSIGNED_PROJECT : target?.id ?? newThreadTarget?.id
   const items: CommandItem[] = [
-    ...(editorView || newThreadTarget ? [{
+    ...(editorView || directNewThreadTarget ? [{
       id: 'new-thread',
       label: 'New thread',
       icon: <SquarePen />,
       group: 'Actions',
-      onSelect: () => onNewChat(newThreadTarget?.id ?? UNASSIGNED_PROJECT),
+      onSelect: () => onNewChat(directNewThreadTarget ?? UNASSIGNED_PROJECT),
     }] : []),
     ...(!editorView ? [{
       id: 'choose-project',
@@ -108,10 +109,10 @@ export function NewChatDialog({
     group: 'Projects',
     icon: <Folder />,
     trailingContent: projectLocationHint(project, projects),
-    onSelect: () => onNewChat(project.id),
+    onSelect: () => onNewChat(project.id, true),
   }))
   if (choosingProject) {
-    projectItems.push({ id: 'add-project', label: 'Add project', icon: <FolderPlus />, group: projects.length ? 'Actions' : 'No projects yet', onSelect: onAddProject })
+    projectItems.unshift({ id: 'add-project', label: 'Add project', icon: <FolderPlus />, group: 'Actions', onSelect: onAddProject })
   }
 
   const historyItems: CommandItem[] = []
@@ -134,7 +135,6 @@ export function NewChatDialog({
           id: 'thread-' + thread.id,
           label: thread.title,
           current: thread.id === activeThreadId,
-          icon: <MessageSquareText />,
           group,
           onSelect: () => onSelectChat(thread.id),
         })

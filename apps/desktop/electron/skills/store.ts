@@ -2,11 +2,11 @@ import { mkdir, lstat, realpath, rename, unlink, writeFile, rm, opendir } from '
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntry } from '../projects/projectFilesystem.ts'
+import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntry, normalizeProjectLineEndings } from '../projects/projectFilesystem.ts'
 import { profileSubdirectory } from '../projects/profileStorage.ts'
 import { discoverGlobalSkillFolders, globalSkillReference, globalSkillRoot, globalSkillSources } from './globalSkills.ts'
 import { globalSkillSourceLabels } from '../../src/shared/skills.ts'
-import type { SkillDraft, SkillsState, LoadedSkillResult, SkillCatalogResult } from '../../src/shared/skills.ts'
+import type { SkillDraft, SkillsState, SkillCatalogResult } from '../../src/shared/skills.ts'
 
 // A standard YAML parser, restricted to data-only JSON-schema scalar/collection types.
 const yaml = createRequire(import.meta.url)('js-yaml') as {
@@ -105,7 +105,8 @@ export class SkillsStore {
     const file=await inspectProjectTarget(root,[...parts,'SKILL.md'])
     if(!file.info.isFile()||file.info.nlink>1)throw new Error('SKILL.md must be a regular, independent file.')
     const {bytes}=await readProjectBytes(root,name+'/SKILL.md',maxDocumentBytes)
-    return {...parseDocument(decode(bytes),expected),folder:checked.target}
+    const text=decode(bytes)
+    return {...parseDocument(text,expected),folder:checked.target,totalLines:normalizeProjectLineEndings(text).split('\n').length}
   }
   private async readById(id:string){
     const reference=globalSkillReference(id)
@@ -154,7 +155,7 @@ export class SkillsStore {
     return {skills,problems}
   }
   async detail(name:string):Promise<SkillDraft>{
-    const {metadata:_,folder:__,...detail}=await this.readById(validId(name))
+    const {metadata:_,folder:__,totalLines:___,...detail}=await this.readById(validId(name))
     return detail
   }
   async folder(name?:string,enabledOnly=false){
@@ -264,24 +265,24 @@ export class SkillsStore {
     // The agent needs only selected skills. Never rescan or parse disabled
     // external packages for every skill_list call; Settings owns discovery.
     const selected=await this.enabled(await this.root())
-    const skills:SkillsState['skills']=[]
+    const skills:(SkillsState['skills'][number]&{totalLines:number})[]=[]
     for(const id of selected){
       signal.throwIfAborted()
       try{
         const detail=await this.readById(id)
         const reference=globalSkillReference(id)
-        skills.push({id:reference?id:undefined,name:detail.name,description:detail.description,enabled:true,source:reference?.source})
+        skills.push({id:reference?id:undefined,name:detail.name,description:detail.description,enabled:true,source:reference?.source,totalLines:detail.totalLines})
       }catch{signal.throwIfAborted()}
     }
     signal.throwIfAborted()
     const match=(words:string[],term:string)=>words.some(word=>word===term||(term.length>=4&&(word===term+'s'||term===word+'s'||word.startsWith(term))))
-    const results=skills.filter(skill=>skill.enabled).map(({id,name,description,source})=>{
+    const results=skills.filter(skill=>skill.enabled).map(({id,name,description,source,totalLines})=>{
       const key=id??name
       const names=tokenize(name+' '+(source?globalSkillSourceLabels[source]:''))
       const details=tokenize(description)
       const score=(key===query.trim()||name===query.trim().toLowerCase()?100:0)+terms.reduce((sum,term)=>sum+(match(names,term)?5:match(details,term)?1:0),0)
-      return {name:key,description:source?name+' ('+globalSkillSourceLabels[source]+'): '+description:description,score}
-    }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description})=>({name,description}))
+      return {name:key,description:source?name+' ('+globalSkillSourceLabels[source]+'): '+description:description,totalLines,score}
+    }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description,totalLines})=>({name,description,path:'@skills/'+name+'/SKILL.md',totalLines}))
     const key=digest(JSON.stringify([query,results])).slice(0,20)
     let offset=0
     if(cursor!==undefined){
@@ -296,25 +297,6 @@ export class SkillsStore {
       page.push(skill);bytes+=size
     }
     return {kind:'skill-list',skills:page,nextCursor:offset+page.length<results.length?key+':'+(offset+page.length):null}
-  }
-  async load(name:unknown,startLine:unknown=1,signal:AbortSignal):Promise<LoadedSkillResult>{
-    const exact=validId(name)
-    const root=await this.root()
-    if(!(await this.enabled(root)).has(exact))throw new Error('Skill is disabled or unavailable. Use skill_list.')
-    const detail=await this.readById(exact);signal.throwIfAborted()
-    // Page only unusually large instructions, never silently truncate. Escapes
-    // also count toward the exec result byte limit.
-    const lines=detail.content.replace(/\r\n?/g,'\n').split('\n')
-    if(typeof startLine!=='number'||!Number.isInteger(startLine)||startLine<1||startLine>lines.length)throw new Error('Invalid skill startLine.')
-    const page:string[]=[];let bytes=0
-    for(const line of lines.slice(startLine-1)){
-      const size=Buffer.byteLength(JSON.stringify(line))+1
-      if(bytes+size>12000)break
-      page.push(line);bytes+=size
-    }
-    if(!page.length)throw new Error('A skill instruction line exceeds the result limit. Split the line in SKILL.md.')
-    const next=startLine+page.length
-    return {kind:'skill-loaded',name:exact,path:'@skills/'+exact,instructions:page.join('\n'),...(next<=lines.length?{nextStartLine:next}:{})}
   }
   async resolveAlias(value:string){
     if(!/^@skills[\\/]/i.test(value))throw new Error('Use @skills/<name>/<path>.')

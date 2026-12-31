@@ -11,6 +11,7 @@ import { SettingsPanel } from '../shared/SettingsPanel'
 import { McpServerDialog } from './McpServerDialog'
 import identity from '../../../shared/IdentityCard.module.css'
 import compact from '../../../shared/CompactField.module.css'
+import catalog from '../models/ModelsSettingsPanel.module.css'
 import styles from './McpSettingsPanel.module.css'
 
 function ServerCard({server,busy,act,onEdit,onRemove}:{
@@ -109,8 +110,9 @@ export function McpSettingsPanel(){
   }
   const needle=search.trim().toLowerCase()
   const filtered=state?.servers.filter(server=>[server.name,server.endpoint,server.type==='stdio'?'local server':'remote server',server.status].join(' ').toLowerCase().includes(needle))??[]
-  return <SettingsPanel>
-    <div className={styles.page}>
+  const empty=!!state&&!filtered.length
+  return <SettingsPanel className={empty?catalog.panel:undefined}>
+    <div className={empty?catalog.catalog:styles.page}>
       <div className={styles.toolbar}>
         <Input variant="outline" className={compact.field} type="text" placeholder="Search servers" aria-label="Search servers" leadingIcon={<Search size={16}/>} value={search} onValueChange={setSearch}/>
         <Button variant="outline" size="sm" leadingIcon={<Plus size={14} aria-hidden="true"/>} onClick={()=>{setError('');setDialog({mode:'add'})}}>Add server</Button>
@@ -118,7 +120,7 @@ export function McpSettingsPanel(){
       {error&&!dialog&&!removing&&<p role="alert" className={styles.error}>{error}</p>}
       {state?filtered.length?filtered.map(server=><ServerCard key={server.id} server={server} busy={!!busy[server.id]}
         act={work=>act(server.id,work)} onEdit={()=>void edit(server)} onRemove={()=>{setError('');setRemoving(server)}} />)
-        :<Card variant="outline" className={styles.server}><div className={styles.emptyState}><h3>{state.servers.length?'No matching servers':'No MCP servers'}</h3><p>{state.servers.length?'Try a different search.':'Add a server to give Tide access to more tools.'}</p></div></Card>
+        :<Card variant="outline" className={catalog.list} data-mcp-empty role="region" aria-label="MCP catalog"><div className={catalog.emptyState+' '+styles.emptyState}><h3>{state.servers.length?'No matching servers':'No MCP servers'}</h3><p>{state.servers.length?'Try a different search.':'Add a server to give Tide access to more tools.'}</p></div></Card>
         :!error&&<p role="status" className={styles.muted}>Loading MCP servers…</p>}
     </div>
     {dialog&&<McpServerDialog initial={dialog.input} busy={!!busy.dialog} error={error} onClose={()=>{setError('');setDialog(undefined)}}

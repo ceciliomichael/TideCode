@@ -14,6 +14,12 @@ test('Directory Read distinguishes empty, complete and paginated listings withou
   assert.doesNotMatch(partial,/are absent/)
   assert.match(partial,/- nextCursor: "opaque-cursor"/)
 })
+test('directory and skill metadata print counts beside known text files',()=>{
+  const output=render({...dir,entries:[{name:'AGENTS.md',kind:'file',totalLines:42},{name:'src',kind:'directory'},{name:'image.png',kind:'file'}]})
+  assert.match(output,/"AGENTS[.]md" \(42 lines\)/)
+  assert.match(output,/- Folder: "src"\n- File: "image[.]png"\n/)
+  assert.match(render({kind:'skill-list',skills:[{name:'design',description:'Design',path:'@skills/design/SKILL.md',totalLines:126}],nextCursor:null}),/"@skills\/design\/SKILL[.]md" \(126 lines\)/)
+})
 test('Read retains literal source, revision and range with safe Markdown fences',()=>{
   const literal='  code\r\n```\n<xml>\n~~~\n'
   const read=render({kind:'file',path:'src/main.ts',text:literal,startLine:11,endLine:14,totalLines:80,revision:'rev-123',limited:true})

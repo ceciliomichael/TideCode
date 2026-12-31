@@ -5,8 +5,7 @@ export const globalSkillSourceLabels:Record<GlobalSkillSource,string>={codex:'Co
 export interface SkillSummary { name:string; description:string; enabled:boolean; id?:string; source?:GlobalSkillSource; sourcePath?:string }
 export interface SkillDraft { name:string; description:string; content:string; revision?:string; id?:string; source?:GlobalSkillSource }
 export interface SkillsState { skills:SkillSummary[]; problems:string[] }
-export interface SkillCatalogResult { kind:'skill-list'; skills:{name:string;description:string}[]; nextCursor:string|null }
-export interface LoadedSkillResult { kind:'skill-loaded'; name:string; path:string; instructions:string; nextStartLine?:number }
+export interface SkillCatalogResult { kind:'skill-list'; skills:{name:string;description:string;path:string;totalLines:number}[]; nextCursor:string|null }
 
 export interface SkillsBridge {
   state():Promise<AiResult<SkillsState>>

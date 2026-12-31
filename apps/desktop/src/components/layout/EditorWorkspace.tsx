@@ -214,8 +214,8 @@ function EditorDocumentStatus({ filename, editor, retained }: {
   }, [editor])
   const position = (editor && live?.editor === editor ? live.position : retained) ?? startPosition
   return <div className={styles.documentStatus} aria-hidden={!filename || undefined}>
-    <span>{filename && `Ln ${position.lineNumber}, Col ${position.column}`}</span>
-    <span data-editor-status-language>{filename && getCodeLanguageInfo(undefined, filename).label}</span>
+    <span className={styles.statusLabel}>{filename && `Ln ${position.lineNumber}, Col ${position.column}`}</span>
+    <span className={styles.statusLabel} data-editor-status-language>{filename && getCodeLanguageInfo(undefined, filename).label}</span>
   </div>
 }
 
@@ -1307,12 +1307,12 @@ export function EditorWorkspace({
       {branchName && <Tooltip content="Switch branch" side="top" className={styles.statusTooltip}>
         <button type="button" className={styles.gitBranch} aria-label={'Git branch: ' + branchName}
           aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
-          <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>
+          <GitBranch size={13} aria-hidden="true" /><span className={styles.statusLabel}>{branchName}</span>
         </button>
       </Tooltip>}
       {onManageUsage && <Tooltip content="Open ChatGPT usage in your browser" side="top" className={styles.statusTooltip + ' ' + styles.manageUsage}>
         <button type="button" className={styles.gitBranch} onClick={onManageUsage}>
-          <ExternalLink size={13} aria-hidden="true" /><span>Manage usage</span>
+          <ExternalLink size={13} aria-hidden="true" /><span className={styles.statusLabel}>Manage usage</span>
         </button>
       </Tooltip>}
       <EditorDocumentStatus filename={statusFile}

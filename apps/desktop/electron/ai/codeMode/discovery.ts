@@ -4,13 +4,12 @@ type Discoverable = { name: string; category: string; description: string; serve
 type Intent = { actions: string[]; phrases: string[]; subjects: string[] }
 
 const intents: Record<string, Intent> = {
-  skill_list: {actions:['skill_list'],phrases:['find skills','search skills','list skills','browse skills','discover skills','available skills','find a skill','search for a skill'],subjects:['skill','skills','reusable','workflow','instruction']},
-  skill_load: {actions:['skill_load'],phrases:['load skill','load a skill','read skill','open skill','skill instructions','use skill','activate skill'],subjects:['skill','skills','instructions','workflow']},
+  skill_list: {actions:['skill_list'],phrases:['find skills','search skills','list skills','browse skills','discover skills','available skills','find a skill','search for a skill','use skill','activate skill'],subjects:['skill','skills','reusable','workflow','instruction']},
 
   read: {
     actions: ['read','open','view','inspect','display','show','retrieve','load','fetch','print','examine','peek','cat','get','head','tail','preview','obtain','access'],
-    phrases: ['read file','read text','read image','file content','file contents','show contents','get contents','get file','read lines','open file','read file content','get file content','read source code','view source','read specific lines','read line range','read first lines','read last lines','display file','show file content','inspect file','read document','file revision','file preview','check file existence','check if file exists','read exact file','file exists','file existence'],
-    subjects: ['file','document','line','text','image','content','path'],
+    phrases: ['read file','read text','read image','file content','file contents','show contents','get contents','get file','read lines','open file','read file content','get file content','read source code','view source','read specific lines','read line range','read first lines','read last lines','display file','show file content','inspect file','read document','file revision','file preview','check file existence','check if file exists','read exact file','file exists','file existence','read skill','load skill','load a skill','open skill','skill instructions','read skill.md'],
+    subjects: ['file','document','line','text','image','content','path','skill','instructions'],
   },
   list: {
     actions: ['dir','list','enumerate','browse','ls','explore','traverse'],

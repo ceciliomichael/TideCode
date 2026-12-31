@@ -4,9 +4,9 @@ Read [AGENTS.md](AGENTS.md) first. This is a short working handoff, not release 
 
 ## Working agreement
 
-- Main checkout: `C:/Users/Admin/Desktop/tidecode-v2`; canonical release repository: `https://github.com/ceciliomichael/TideCode` (new 1.0.0 release line). V1 reference: `C:/Users/Admin/Desktop/tidecode` (visual/interaction reference, not an AI architecture blueprint). Canonical SoftSurfaceUI: `D:/templates/softsurface`; use source-owned SSUI, shared tokens and existing primitives. Sync reusable improvements upstream through the registry.
+- Main checkout: `C:/Users/Admin/Desktop/tidecode` on `develop`; canonical repository: `https://github.com/ceciliomichael/TideCode`. The redesigned source now lives in the original checkout. The former `tidecode-v2` checkout is no longer the development location. Old code is preserved in Git history and the `legacy` branch, not an active reference folder. Canonical SoftSurfaceUI: `D:/templates/softsurface`; use source-owned SSUI, shared tokens and existing primitives. Sync reusable improvements upstream through the registry.
 - Work on native Windows, not the TideCode connector. Michael can test Windows; GitHub CI is acceptable for other platforms. Use Astra 6.2 Extra High when asked for Astra (6.3 was unavailable). Do not restart his running application for tests.
-- For nontrivial work, inspect first, present the concrete file-by-file plan and await approval; then implement and verify end to end. Keep changes focused. Commit verified cohesive changes as you go, except during interactive experiments when Michael asks to wait; push only on explicit request. Preserve real verification evidence, no invented claims.
+- For nontrivial work, inspect first, present the concrete file-by-file plan and await approval; then implement and verify end to end. Keep changes focused. Commit verified cohesive changes as you go, except during interactive experiments when Michael asks to wait; work on `develop`; only merge or push to `main` when Michael explicitly requests it. Push other changes on explicit request. Preserve real verification evidence, no invented claims.
 - Keep this file concise (roughly 300–800 words). Record durable decisions and current blockers here; move architecture into docs and meaningful dated findings into indexed `.memory/`. Refresh handoff when asked to hang up.
 
 ## Product and architecture direction
@@ -19,7 +19,7 @@ Read [AGENTS.md](AGENTS.md) first. This is a short working handoff, not release 
 
 ## Current checkpoint and next steps
 
-- Dec 31: TideCode 2.0.0 Windows release built with V1-style tray, close-to-tray, single-instance restore, and direct .tidecode storage (old v2 profile deleted at user request). Production build clears stale generated chunks; installer and isolated packaged startup verified. TypeScript passed. The user subsequently approved the original repository transition, deletion of its legacy releases/tags, and a fresh Windows-only 1.0.0 release.
+- Dec 31: redesigned TideCode 1.0.0 is published Windows x64 only, and installed on Michael’s PC. Original GitHub repository now has `main`, `develop`, and `legacy` only; all earlier commit histories were preserved and old releases/tags removed. Windows CI and local installer integrity passed. Use the original checkout on `develop`; Improved README and actual demo screenshots merged into main through PR #201 on explicit user request; future work stays on develop until Michael requests a main update.
 
 - Dec 30: interactive AI terminal and V1-style Git Sync Changes completed (`7118cc6`, `984c04f`). All 218 backend tests and integrated native Windows terminal and Chat/Editor Git sync smokes passed. Production build succeeded; the four former SSUI typecheck warnings were fixed for 2.0.0. Restart is user-controlled. [Verification and design](.memory/2026-12-30/terminal-and-git-sync.md), [desktop architecture](docs/architecture/desktop.md).
 - Live model compaction quality remains user-tested; recent prompt refinements are in [compaction history](.memory/2026-12-30/context-compaction.md). Preserve encrypted provider reasoning; Michael chose not to change the counter for now.

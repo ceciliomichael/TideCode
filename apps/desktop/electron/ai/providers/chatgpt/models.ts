@@ -24,8 +24,8 @@ export function parseModels(input: unknown): Omit<AiModel, 'enabled'>[] {
   }
   return result
 }
-export async function listModels(token: string) {
-  const response = await fetch('https://api.openai.com/v1/models', { redirect: 'error', headers: { authorization: `Bearer ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(30_000) })
+export async function listModels(token: string, signal?:AbortSignal) {
+  const response = await fetch('https://api.openai.com/v1/models', { redirect: 'error', headers: { authorization: `Bearer ${token}`, accept: 'application/json' }, signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000) })
   if (!response.ok) throw new Error(`Could not load ChatGPT models (HTTP ${response.status}).`)
   return parseModels(await response.json())
 }

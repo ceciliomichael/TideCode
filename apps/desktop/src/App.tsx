@@ -6,6 +6,7 @@ import { ChatWorkspacePanelActions, type ChatWorkspaceTool } from './components/
 import { ChatComposer, type ChatComposerHandle } from './components/chat/ChatComposer'
 import { useAiProvider, type AiProviderController } from './hooks/useAiProvider'
 import { aiModelKey, type AiModelSelection, type ServiceTier } from './shared/ai'
+import { chatModelPreference } from './shared/chatModelPreference'
 import { type ComposerDraft } from './shared/composerMentions'
 import { useContextEstimate } from './hooks/useContextEstimate'
 import { chatHistoryBytes } from './shared/chatMemory'
@@ -22,7 +23,7 @@ import { Card } from './components/ui/components/card/Card'
 import identity from './shared/IdentityCard.module.css'
 import { SettingsScreen } from './components/settings/SettingsScreen'
 import { SettingsSidebar } from './components/settings/SettingsSidebar'
-import { ALL_PROJECTS, ARCHIVED_PROJECT, useConversations } from './hooks/useConversations'
+import { ALL_PROJECTS, UNASSIGNED_PROJECT, useConversations } from './hooks/useConversations'
 import { useAppSettings, type AppSettings } from './hooks/useAppSettings'
 import { useSaveWorkspace, useWorkspaceStartup, useWorkspaceState } from './hooks/useWorkspaceState'
 import { useTabRetention } from './hooks/useTabRetention'
@@ -38,7 +39,7 @@ export default function App() {
   const appSettings = useAppSettings()
   const startup = useWorkspaceStartup(window.tidecodeProjects)
   const ai = useAiProvider()
-  if (!startup || !ai.ready) return <main aria-busy="true" />
+  if (!startup || !ai.ready || !appSettings.settingsReady) return <main aria-busy="true" />
   return <AppWorkspace startup={startup} ai={ai} {...appSettings} />
 }
 
@@ -69,7 +70,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   const { workspace, setView, updateLayout, updateProjectTabs } = useWorkspaceState(startup.state, appSettings.workspaceView)
   const settings = { ...appSettings, workspaceView: workspace.view }
   const editorView = settings.workspaceView === 'editor'
-  const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }), settings.chatApprovalMode, settings.contextCompaction)
+  const chat = useConversations(startup.projects, workspace.projectId, editorView, startup.state?.activeChatId, startup.state?.editorChatTabs, workspace.layout.editorChatOpen, () => updateLayout({ editorChatOpen: false }), settings.chatApprovalMode, settings.contextCompaction, startup.state?.chatFilterId)
   const activeChatTab = editorView && workspace.layout.editorChatOpen ? chat.editorTabs.activeId : undefined
   // Weight rich output conservatively by source size; never evict the active surface.
   const chatBytes = useMemo(() => 64 * 1024 + chatHistoryBytes(chat.active?.messages ?? []) * 6, [chat.active?.messages])
@@ -91,19 +92,26 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     defaultEffort: model.defaultEffort ?? (model.efforts.includes('medium') ? 'medium' : model.efforts[0] ?? ''),
   }))
   const [threadChoice, setThreadChoice] = useState<{ threadId: string; selection: AiModelSelection } | null>(null)
-  const explicitChoice = threadChoice && threadChoice.threadId === chat.active?.id ? threadChoice.selection : undefined
-  const chosenModel = explicitChoice ?? settings.chatModelSelection
-  const preferredModel = modelOptions.find(model => model.value === chosenModel.model &&
-    (explicitChoice || !boundProfile || model.profileId === boundProfile))
+  const explicitChoice = threadChoice && threadChoice.threadId === chat.composerThreadId ? threadChoice.selection : undefined
+  let recentModelId: string | undefined
+  if (settings.defaultChatModel && chat.active) {
+    for (let index = chat.active.messages.length - 1; index >= 0; index--) {
+      const message = chat.active.messages[index]
+      if (message.role === 'assistant' && message.live?.model) { recentModelId = message.live.model; break }
+    }
+  }
+  const { chosen: chosenModel, preferred: preferredModel, waitingForDefault } = chatModelPreference(
+    modelOptions, settings.chatModelSelection, explicitChoice, settings.defaultChatModel, boundProfile, recentModelId)
   const boundModel = modelOptions.find(model => model.profileId === boundProfile)
   // Keep the last choice until its account and catalog can be validated. Do not
   // paint (or send with) a substitute while a startup refresh can still find it.
   const modelsLoading = (!chat.historyReady && !!startup.state?.activeChatId) ||
-    (ai.initialRefreshing && (!modelOptions.length || (!!chosenModel.model && !preferredModel)))
+    (!!settings.defaultChatModel && !!chat.active && chat.historyLoading && !explicitChoice) ||
+    (ai.initialRefreshing && (waitingForDefault || !modelOptions.length || (!!chosenModel.model && !preferredModel)))
   const selectedModel = modelsLoading ? undefined : preferredModel ?? boundModel ?? modelOptions[0]
   const modelSelection = selectedModel ? { model: selectedModel.value, effort: selectedModel === preferredModel && selectedModel.efforts.includes(chosenModel.effort) ? chosenModel.effort : selectedModel.defaultEffort } : { model: '', effort: '' }
   const setModelSelection = (selection: AiModelSelection) => {
-    if (chat.active) setThreadChoice({ threadId: chat.active.id, selection })
+    setThreadChoice({ threadId: chat.composerThreadId, selection })
     if (settings.chatModelSelection.model !== selection.model || settings.chatModelSelection.effort !== selection.effort) updateAppSettings({ chatModelSelection: selection })
   }
   const serviceTier: ServiceTier = selectedModel?.supportsFastTier ? settings.chatServiceTier : 'standard'
@@ -161,7 +169,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     return () => window.removeEventListener('keydown', openProjectPicker, true)
   }, [editorView, settingsOpen, dialog, pendingSwitch])
   const bridge = window.tidecodeProjects
-  useSaveWorkspace(workspace, editorProject?.id ?? null, chat.historyReady ? chat.active?.id ?? null : undefined, chat.historyReady ? chat.tabSnapshots : undefined)
+  useSaveWorkspace(workspace, editorProject?.id ?? null, chat.historyReady ? chat.active?.id ?? null : undefined, chat.historyReady ? chat.tabSnapshots : undefined, chat.historyReady ? chat.projectId : undefined)
 
   function updateSettings(patch: Partial<AppSettings>) {
     if (patch.workspaceView) setView(patch.workspaceView)
@@ -170,6 +178,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
 
   function openSettings() {
     setDialog(null)
+    setSettingsPage('general')
     restoreWorkspaceFocus.current = true
     setSettingsOpen(true)
   }
@@ -186,8 +195,9 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     setSidebarQuery('')
   }
 
-  function startChat(projectId: string) {
-    if (!editorView && !chat.projects.some(project => project.id === projectId)) return
+  function startChat(projectId: string, fromProjectChooser = false) {
+    if (!editorView && projectId !== UNASSIGNED_PROJECT && !chat.projects.some(project => project.id === projectId)) return
+    if (!editorView && fromProjectChooser) chat.setProjectId(ALL_PROJECTS)
     chat.newChat(projectId)
     setSidebarQuery('')
     setDialog(null)
@@ -199,15 +209,6 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     if (id === chat.active?.id) {
       setDialog(null)
       return
-    }
-    const threadFilter = chat.projects.some(project => project.id === conversation.projectId)
-      ? conversation.projectId : ALL_PROJECTS
-    if (editorView) {
-      chat.setProjectId(threadFilter)
-    } else if (conversation.archived) {
-      chat.setProjectId(ARCHIVED_PROJECT)
-    } else if (chat.projectId !== ALL_PROJECTS) {
-      chat.setProjectId(threadFilter)
     }
     chat.selectChat(id)
     setSidebarQuery('')
@@ -269,7 +270,6 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
 
   function toggleEditorArchive(id: string) {
     const action = () => {
-      if (id === chat.active?.id) chat.setProjectId(editorProject?.id ?? ALL_PROJECTS)
       chat.toggleArchive(id)
     }
     const draft = chat.editorTabs.draftFor(id)
@@ -471,6 +471,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
           conversations={chat.conversations}
           projects={chat.projects}
           projectId={editorView ? editorProject?.id ?? ALL_PROJECTS : chat.projectId}
+          currentProjectId={chat.currentProjectId}
           language={settings.language}
           onNewChat={startChat}
           onChooseProject={() => setDialog('editorProjects')}

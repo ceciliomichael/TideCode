@@ -24,9 +24,9 @@ export type ToolResult =
   | { kind:'terminal'; process:TerminalToolResult; command?:string }
   | { kind:'mcp'; server:string; tool:string; status:string; output:string; format?:'markdown' }
   | { kind: 'discovery'; entries: DiscoveryReceiptEntry[] }
-  | { kind:'skill-list'; skills:{name:string;description:string}[] }
+  | { kind:'skill-list'; skills:{name:string;description:string;path?:string;totalLines?:number}[] }
   | { kind:'skill-loaded'; name:string;path:string;instructions:string }
-  | { kind: 'list'; path: string; entries: string[]; limited?: boolean }
+  | { kind: 'list'; path: string; entries: string[]; lineCounts?: Record<string,number>; limited?: boolean }
   | { kind: 'read'; path: string; startLine: number; endLine: number; text: string }
   | { kind: 'image'; path: string; mediaType: string; width?: number; height?: number; byteLength: number }
   | { kind: 'search'; summary: string; matches: { path: string; line?: number; text?: string }[] }
@@ -87,10 +87,10 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
   </div>
 
   if (result.kind === 'list') return result.entries.length ? <ul className={styles.directoryListing} role="list" aria-label="Directory contents">
-    {result.entries.map(entry => <li key={entry}>{entry}</li>)}
+    {result.entries.map(entry => <li key={entry}>{entry}{result.lineCounts&&Object.hasOwn(result.lineCounts,entry)?' ('+result.lineCounts[entry]+' lines)':''}</li>)}
   </ul> : <div className={styles.result}><p>{result.limited ? 'No entries returned.' : 'Directory is empty.'}</p></div>
 
-  if(result.kind==='skill-list')return <div className={styles.result}>{result.skills.length?<ul>{result.skills.map(skill=><li key={skill.name}><code>{skill.name}</code><span>{skill.description}</span></li>)}</ul>:<p>No matching enabled skills.</p>}</div>
+  if(result.kind==='skill-list')return <div className={styles.result}>{result.skills.length?<ul>{result.skills.map(skill=><li key={skill.name}><code>{skill.name}</code><span>{skill.description}</span>{skill.path&&<code>{skill.path}{skill.totalLines!==undefined?' ('+skill.totalLines+' lines)':''}</code>}</li>)}</ul>:<p>No matching enabled skills.</p>}</div>
   if(result.kind==='skill-loaded')return <div className={styles.result}><code>{result.path}</code><pre>{result.instructions}</pre></div>
   if (result.kind === 'read') return <div className={styles.result}><pre>{result.text}</pre></div>
   if (result.kind === 'image') return <div className={styles.result} aria-label="Image read result">

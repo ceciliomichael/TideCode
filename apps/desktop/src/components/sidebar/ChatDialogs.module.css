@@ -81,7 +81,7 @@
   white-space: nowrap;
 }
 
-.palette :global([data-command-id="new-thread"] [data-command-label]) {
+.palette :global([role="group"][aria-label="Actions"] [data-command-label]) {
   font-weight: 400;
 }
 
@@ -109,12 +109,6 @@
 .palette.editorPalette :global([data-command-id] > *),
 .palette.projectPalette :global([data-command-id] > *) {
   align-self: center;
-}
-
-/* The glyph's painted ink sits below its SVG center; share the optical lift across Editor recent rows. */
-.palette.editorLauncher :global([data-command-id^="thread-"] > [aria-hidden="true"]:first-child > svg),
-.palette.historyPalette :global([data-command-id^="thread-"]:has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"])) > [aria-hidden="true"]:first-child > svg) {
-  translate: 0 -0.5px;
 }
 
 /* History keeps separate, keyboard-selectable options in one visual thread row. */

@@ -94,7 +94,7 @@ function format(value: unknown, depth = 0): string {
     }
   }
   if(value.kind==='skill-list'&&Array.isArray(value.skills)){
-    return [...value.skills.map(skill=>'- '+scalar(skill.name)+': '+scalar(skill.description)),...(value.skills.length?[]:['No matching enabled skills.']),...(value.nextCursor?[field('nextCursor',value.nextCursor)]:[])].join('\n')
+    return [...value.skills.map(skill=>'- '+scalar(skill.name)+': '+scalar(skill.description)+(typeof skill.path==='string'?'\n  '+field('path',skill.path)+(Number.isSafeInteger(skill.totalLines)&&skill.totalLines>=1?' ('+skill.totalLines+' lines)':''):'')),...(value.skills.some(skill=>typeof skill.path==='string')?['Read the selected SKILL.md with tools.read; continue at endLine + 1 until endLine reaches totalLines. Read supporting files in its folder as needed.']:[]),...(value.skills.length?[]:['No matching enabled skills.']),...(value.nextCursor?[field('nextCursor',value.nextCursor)]:[])].join('\n')
   }
   if(value.kind==='skill-loaded'&&typeof value.instructions==='string'){
     return ['Skill: '+scalar(value.name),'Resources: '+scalar(value.path),fenced(value.instructions),...(value.nextStartLine?[field('nextStartLine',value.nextStartLine)]:[])].join('\n')
@@ -127,14 +127,14 @@ function format(value: unknown, depth = 0): string {
     return fenced(builtinExecUsage(value.description,value.parameters as Record<string,string>,value.result,value.example.code),value.example.code.startsWith('return tools.')?'python':'js')
   }
   if (value.kind==='directory' && typeof value.path==='string' && Array.isArray(value.entries) &&
-      value.entries.every(entry=>record(entry)&&typeof entry.name==='string'&&typeof entry.kind==='string'&&hasOnly(entry,['name','kind'])) &&
+      value.entries.every(entry=>record(entry)&&typeof entry.name==='string'&&typeof entry.kind==='string'&&hasOnly(entry,['name','kind','totalLines'])) &&
       (value.nextCursor===null||typeof value.nextCursor==='string') && hasOnly(value,['kind','path','entries','nextCursor'])) {
     const complete=value.nextCursor===null
     return rendered('## Directory listing',[
       field('path',value.path||'.'),
       complete?'Complete listing: '+value.entries.length+(value.entries.length===1?' entry.':' entries.')+' Unlisted names are absent at read time.':
         'Partial listing: '+value.entries.length+(value.entries.length===1?' entry.':' entries.')+' Follow nextCursor for the rest.',
-      ...value.entries.map(entry=>'- '+(entry.kind==='file'?'File':entry.kind==='directory'?'Folder':scalar(entry.kind))+': '+scalar(entry.name)),
+      ...value.entries.map(entry=>'- '+(entry.kind==='file'?'File':entry.kind==='directory'?'Folder':scalar(entry.kind))+': '+scalar(entry.name)+(entry.kind==='file'&&Number.isSafeInteger(entry.totalLines)&&(entry.totalLines as number)>=1?' ('+entry.totalLines+' lines)':'')),
       ...(!value.entries.length?[complete?'Directory is empty.':'No entries on this page.']:[]),field('nextCursor',value.nextCursor)
     ])
   }

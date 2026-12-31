@@ -114,7 +114,7 @@ function ReasoningTierMenu({ efforts, effort, tier, onEffort, onTier, open, onOp
     onKeyDown={navigate}
     triggerProps={{role:'combobox','aria-haspopup':'dialog',variant:'ghost',size:'sm',className:styles.selector,
       onKeyDown:event=>{if(!open&&(event.key==='ArrowDown'||event.key==='ArrowUp')){event.preventDefault();onOpenChange(true)}}}}
-    triggerContent={<>{label}<ChevronDown size={12} aria-hidden="true"/></>}>
+    triggerContent={<><span className={styles.selectorLabel}>{label}</span><ChevronDown size={12} aria-hidden="true"/></>}>
     <div className={styles.settingsGroups}>
       {efforts.length>0 && <section aria-label="Reasoning options">
         <h3>Reasoning effort</h3>
@@ -297,7 +297,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
               onValueChange={effort => onModelSelection({ model: model.value, effort })} />
           )}
           {visibleCount < labels.length && (
-            <Popover label="Chat settings" {...menuState('Chat settings')} iconOnly triggerContent={<Ellipsis size={16} />} triggerProps={{ size: 'sm', variant: 'ghost' }}
+            <Popover label="Chat settings" {...menuState('Chat settings')} iconOnly triggerContent={<Ellipsis size={16} />} triggerProps={{ size: 'sm', variant: 'ghost', className: styles.overflowTrigger }}
               side="top" align="start" panelWidth={!modelsLoading && visibleCount < 2 ? 260 : 180} className={styles.settingsPopover}>
               <div className={styles.settingsGroups}>
                 {!modelsLoading && visibleCount < 2 && <section aria-label="Model options">

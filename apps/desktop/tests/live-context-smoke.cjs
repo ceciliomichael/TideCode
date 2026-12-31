@@ -57,9 +57,9 @@ app.whenReady().then(async()=>{
    if(!updated.ok)throw Error(updated.message)
    const enabled=await window.tidecodeAi.setModelEnabled(model,true,provider.id)
    if(!enabled.ok)throw Error(enabled.message)
-   const settings=JSON.parse(localStorage.getItem('tidecode.app-settings.v1')||'{}')
+   const settings=(await window.tidecodeSettings.read()).value
    Object.assign(settings,{chatModelSelection:{model:provider.id+':'+model,effort:''},contextCompaction:{enabled:false,thresholdMode:'percent',thresholdPercent:80,thresholdTokens:12000,retainTokens:5000,model:null}})
-   localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(settings))
+   { const saved = await window.tidecodeSettings.write(settings); if (!saved.ok) throw Error(saved.message) }
  },model)
  await win.webContents.reload()
  await label('Add project')

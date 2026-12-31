@@ -87,7 +87,7 @@ export function ChatModelPicker({ models, value, onValueChange, open, onOpenChan
     side={inline ? 'bottom' : 'top'} panelWidth={260} disabled={!models.length} className={styles.picker}
     triggerProps={{ role: 'combobox', 'aria-haspopup': 'listbox', variant: 'ghost', size: 'sm', className: composer.selector,
       onKeyDown: event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); onOpenChange(true) } } }}
-    triggerContent={<><span className={styles.triggerLabel}>{label}</span><ChevronDown size={12} aria-hidden="true" /></>}>
+    triggerContent={<><span className={composer.selectorLabel}>{label}</span><ChevronDown size={12} aria-hidden="true" /></>}>
     <ChatModelList models={models} value={value} onValueChange={next => {
       onValueChange(next)
       onOpenChange(false)

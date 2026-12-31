@@ -65,7 +65,7 @@ async function main(){
   const pending=async()=>{const r=await ai('followUps');assert.ok(r.ok);return r.value}
   const textSeen=text=>js(`document.querySelector('[aria-label=Conversation]')?.innerText.includes(${JSON.stringify(text)})`)
   const setMode=async mode=>{
-    await js(`localStorage.setItem('tidecode.app-settings.v1',JSON.stringify({...JSON.parse(localStorage.getItem('tidecode.app-settings.v1')||'{}'),workspaceView:'chat',followUpBehavior:${JSON.stringify(mode)},chatModelSelection:{model:${JSON.stringify(profileId+':fixture/model')},effort:''},chatApprovalMode:'Manual'}))`)
+    await js(`(async()=>{const result=await window.tidecodeSettings.write({...(await window.tidecodeSettings.read()).value,workspaceView:'chat',followUpBehavior:${JSON.stringify(mode)},chatModelSelection:{model:${JSON.stringify(profileId+':fixture/model')},effort:''},chatApprovalMode:'Manual'});if(!result.ok)throw Error(result.message)})()`)
     win.webContents.reload()
     await until(()=>js("!!document.querySelector('textarea[aria-label=Message]') && !![...document.querySelectorAll('[role=combobox][aria-label=Model]')].find(b=>b.textContent.includes('fixture/model'))"),'Model and composer restore')
   }

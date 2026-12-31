@@ -852,45 +852,34 @@ app.whenReady().then(async () => {
       return [Math.round(row.getBoundingClientRect().height), getComputedStyle(row).borderRadius]
     })()`)
   }
-  const threadIconMetrics = async () => {
+  const threadRowMetrics = async () => {
     const selector = '[data-command-id^="thread-"]'
     await waitForRowLayout(selector)
     return js(`(() => {
       const row = ${paletteRow(selector)}
-      const icon = row.querySelector('svg')
       const bounds = row.getBoundingClientRect()
-      const glyph = icon.getBoundingClientRect()
       const label = row.querySelector('[data-command-label]')
       const range = document.createRange()
       range.selectNodeContents(label)
       const line = range.getBoundingClientRect()
       const font = getComputedStyle(label)
-      const ink = icon.getBBox()
-      const matrix = icon.getScreenCTM()
       const rowCenter = bounds.top + bounds.height / 2
       const round = value => Math.round(value * 100) / 100
       return {
-        glyph: icon.getAttribute('class'),
-        iconSize: [round(glyph.width), round(glyph.height)],
+        icon: !!row.querySelector('[data-command-icon]'),
         leftPadding: getComputedStyle(row).paddingLeft,
-        iconInset: round(glyph.left - bounds.left),
-        iconGap: round(line.left - glyph.right),
-        iconColor: getComputedStyle(icon).color,
-        iconCenter: round(glyph.top + glyph.height / 2 - rowCenter),
-        inkCenter: round(matrix.f + matrix.d * (ink.y + ink.height / 2) - rowCenter),
+        textInset: round(line.left - bounds.left),
         textCenter: round(line.top + line.height / 2 - rowCenter),
         font: [font.fontFamily, font.fontWeight, font.fontSize, font.lineHeight, font.color],
       }
     })()`)
   }
-  const matchesThreadIcon = async expected => {
-    const actual = await threadIconMetrics()
-    for (const key of ['glyph', 'leftPadding', 'iconColor', 'font']) assert.deepEqual(actual[key], expected[key])
-    // A hidden production Electron window can sample fractional animation coordinates.
-    for (const key of ['iconInset', 'iconGap', 'iconCenter', 'inkCenter', 'textCenter']) {
+  const matchesThreadRow = async expected => {
+    const actual = await threadRowMetrics()
+    for (const key of ['icon', 'leftPadding', 'font']) assert.deepEqual(actual[key], expected[key])
+    for (const key of ['textInset', 'textCenter']) {
       assert.ok(Math.abs(actual[key] - expected[key]) < 0.08, `${key}: ${actual[key]} vs ${expected[key]}`)
     }
-    actual.iconSize.forEach((size, index) => assert.ok(Math.abs(size - expected.iconSize[index]) < 0.08))
   }
   const historyActionCenters = () => js(`[...document.querySelectorAll(
     'dialog[open] [data-command-id^="pin-thread-"] svg, dialog[open] [data-command-id^="archive-thread-"] svg'
@@ -918,7 +907,7 @@ app.whenReady().then(async () => {
   const selectView = async (label, value) => {
     await click('Settings')
     await clickText('button', label)
-    assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).workspaceView"), value)
+    assert.equal(await js("(async()=>(await window.tidecodeSettings.read()).value.workspaceView )()"), value)
     await clickText('button', 'Back to app')
   }
   const dialogTextHas = value => js(`document.querySelector('dialog[open]').textContent.includes(${JSON.stringify(value)})`)
@@ -1476,7 +1465,7 @@ app.whenReady().then(async () => {
         await mouse('mouseMoved',1,1)
         await until("getComputedStyle("+fastButton+").backgroundColor==="+JSON.stringify(neutral),'Fast hover clears when leaving')
         await clickText(group+' [role="option"]','Fast')
-        await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).chatServiceTier==='fast'",'Fast selection saved')
+        await until("(async()=>(await window.tidecodeSettings.read()).value.chatServiceTier==='fast' )()",'Fast selection saved')
         await win.webContents.reload()
         await until("!!document.querySelector('button[aria-label=\"Reasoning effort\"]')",'Reasoning restores on reload')
         await checkTier('Fast')
@@ -2201,7 +2190,7 @@ app.whenReady().then(async () => {
         await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Debug')).click()`)
         await until(`!!document.querySelector('[aria-label="Show internal discovery"]')`,'Debug settings available')
         await clickText('[aria-label="Show internal discovery"] button',value?'On':'Off')
-        await until(`JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowDiscovery===${value}`,'Debug toggle persists')
+        await until(`(async()=>(await window.tidecodeSettings.read()).value.debugShowDiscovery===${value} )()`,'Debug toggle persists')
         await clickText('button','Back to app')
         await until(`!!${lastActivity}.querySelector('[data-activity-kind=work] > button')`,'Return to chat')
         await js(`(()=>{const button=${lastActivity}.querySelector('[data-activity-kind=work] > button');if(button.getAttribute('aria-expanded')!=='true')button.click()})()`)
@@ -2222,7 +2211,7 @@ app.whenReady().then(async () => {
 
       await win.webContents.reload()
       await until(`document.querySelector('[aria-label=Conversation]')?.textContent.includes('The route was found.')`,'History restored with debug enabled')
-      assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowDiscovery"),true)
+      assert.equal(await js("(async()=>(await window.tidecodeSettings.read()).value.debugShowDiscovery )()"),true)
       await js(`${lastActivity}.querySelector('[data-activity-kind=work] > button').click()`)
       await until(`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]').length===2`,'Discovery visibility restores on reload')
       await debugSetting(false)
@@ -2244,7 +2233,7 @@ app.whenReady().then(async () => {
         await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Debug')).click()`)
         await until(`!!document.querySelector('[aria-label="Show failed tool calls"]')`,'Failed-call debug setting available')
         await clickText('[aria-label="Show failed tool calls"] button',value?'On':'Off')
-        await until(`JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowFailedCalls===${value}`,'Failed-call setting persists')
+        await until(`(async()=>(await window.tidecodeSettings.read()).value.debugShowFailedCalls===${value} )()`,'Failed-call setting persists')
         await clickText('button','Back to app')
         await until(`!!${lastActivity}.querySelector('[data-activity-kind=work] > button')`,'Return from Debug')
         await js(`(()=>{const b=${lastActivity}.querySelector('[data-activity-kind=work] > button');if(b.getAttribute('aria-expanded')!=='true')b.click()})()`)
@@ -2299,20 +2288,20 @@ app.whenReady().then(async () => {
       await click('Filter threads')
       await clickText('[role=menuitem]','All threads')
       await click('New chat')
-      assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'Active project supplies direct New thread with All threads filter')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'All threads offers a projectless New thread')
       await clickText('[data-command-id]','New thread')
-      await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'Direct New thread creates an empty composer in Alpha')
+      await until(`!!document.querySelector('button[aria-label="Projects (All threads)"]') && document.body.innerText.includes("Start a conversation") && !document.body.innerText.includes("Start a conversation in ") && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'Direct New thread creates a projectless draft and preserves the All threads filter')
       assert.deepEqual(errors,[])
       console.log('PASS: Code Mode real Windows UI, chronological receipts, hidden discovery with merged Thinking, readable MCP field lists, provider loop and history')
       app.exit(0);return
     }
     if (process.argv.includes('--editor-wrap-default-only')) {
-      const stored=()=>js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1'))")
+      const stored=()=>js("(async()=>(await window.tidecodeSettings.read()).value )()")
       assert.equal((await stored()).editorWordWrap,true,'Fresh launch wraps by default before any file opens')
-      // Simulate an older auto-persisted Off default. The migration runs once.
-      await js("(()=>{const s=JSON.parse(localStorage.getItem('tidecode.app-settings.v1'));s.editorWordWrap=false;delete s.editorWordWrapPreferenceVersion;localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(s))})()")
+      // The old renderer-local setting must never override the canonical fresh profile.
+      await js("localStorage.setItem('tidecode.app-settings.v1',JSON.stringify({editorWordWrap:false,editorWordWrapPreferenceVersion:1}))")
       await win.webContents.reload()
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===true",'Old default migrates to On before opening a file')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.editorWordWrap===true )()",'Legacy localStorage cannot override the fresh profile before opening a file')
       await until("!!Array.from(document.querySelectorAll('button[aria-label=\x22Settings\x22]')).find(el=>el.getClientRects().length)",'Workspace ready after migration')
       await selectView('Editor View','editor')
       writeFileSync(path.join(alpha,'wrap-fixture.ts'),'const value = "'+'wrap text '.repeat(180)+'end";')
@@ -2325,11 +2314,11 @@ app.whenReady().then(async () => {
       await until("document.querySelectorAll("+JSON.stringify(rendered)+").length>1",'First mounted code editor wraps the long logical line')
       await click('Settings')
       await clickText('[aria-label="Word wrap"] button','Off')
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===false",'Explicit Off saved')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.editorWordWrap===false )()",'Explicit Off saved')
       await clickText('button','Back to app')
       await until("document.querySelectorAll("+JSON.stringify(rendered)+").length===1",'Turning Off unwraps the open editor')
       await win.webContents.reload()
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===false",'Explicit Off persists after restart')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.editorWordWrap===false )()",'Explicit Off persists after restart')
       await until("!!Array.from(document.querySelectorAll('button[aria-label=\x22Settings\x22]')).find(el=>el.getClientRects().length)",'Workspace ready after restart')
       await until("!!document.querySelector("+JSON.stringify(row)+")",'Project after reload')
       if(!await js("!!document.querySelector("+JSON.stringify(rendered)+")"))await js("document.querySelector("+JSON.stringify(row)+").click()")
@@ -2356,7 +2345,10 @@ app.whenReady().then(async () => {
       await wait(300); assert.equal(await count(),1)
       await click('New chat')
       assert.ok(await js(`!document.querySelector('dialog[open]')`),'New chat creates a tab without the palette')
-      assert.equal(await count(),2,'Explicit new chat still creates a separate tab')
+      assert.equal(await count(),1,'New chat reuses the active unused tab')
+      await type('Message', 'Keep this unsent draft')
+      await click('New chat')
+      assert.equal(await count(),2,'An unsent draft is not reused')
       const originalChatTabTheme=await js('document.documentElement.dataset.theme')
       for(const theme of ['dark','light']) for(const zoom of [1,1.2]) {
         await js(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`)
@@ -2578,9 +2570,13 @@ app.whenReady().then(async () => {
       assert.ok(restoredWarm.same && Math.abs(restoredWarm.got-restoredWarm.expected)<1, 'Warm tabs retain actual conversation DOM and scroll: '+JSON.stringify(restoredWarm))
       await openNew()
       const third = (await tabs()).find(tab => tab.active).id
+      await type('Message', 'Temporary draft to reserve the third tab')
       await openNew()
       const fourth = (await tabs()).find(tab => tab.active).id
       assert.equal((await tabs()).length, 4)
+      await selectTab(third)
+      await type('Message', '')
+      await selectTab(fourth)
       assert.ok(await js(`${JSON.stringify([first,second,third,fourth])}.every(id=>!!document.querySelector('[data-chat-tab-content="'+id+'"]'))`), 'All four visited chat surfaces remain warm before expiry')
       assert.ok(await js('window.cachedChat.isConnected'), 'The first chat stays warm beyond the previous fixed cap')
       await js('window.advanceRetentionClock()')
@@ -2995,14 +2991,14 @@ app.whenReady().then(async () => {
       await click('Filter threads')
       await click('Projects (All threads)')
       await checkPalette('[data-command-id="add-project"]')
-      assert.ok(await js(`!!document.querySelector('[data-command-id="all"][aria-current="true"]') && !!document.querySelector('[data-command-id="archived"]')`),'Chat project picker includes All projects and Archived')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="all"][aria-current="true"]') && !!document.querySelector('[data-command-id="archived"]')`),'Chat project picker includes All threads and Archived')
       await clickText('[data-command-id]','Archived')
       await click('Projects (Archived)')
       assert.ok(await js(`!!document.querySelector('[data-command-id="archived"][aria-current="true"]')`),'Archived filter is visibly current')
-      await clickText('[data-command-id]','All projects')
+      await clickText('[data-command-id]','All threads')
       await click('New chat')
       await checkPalette('[data-command-id="choose-project"]')
-      assert.ok(await js(`!document.querySelector('[data-command-id="new-thread"]')`),'No unassigned new-thread command even without projects')
+      assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'New thread is available without projects')
       await clickText('[data-command-id]','New thread in...')
       assert.deepEqual(await projectNames(),[])
       assert.ok(await js(`!!document.querySelector('[data-command-id="add-project"]')`),'Empty project picker offers folder creation')
@@ -3014,7 +3010,7 @@ app.whenReady().then(async () => {
       assert.deepEqual(await projectNames(),['Alpha'])
       assert.ok(await js(`!document.querySelector('[data-command-id="all"],[data-command-id="archived"]')`),'Thread destination list contains real projects only')
       await clickText('[data-command-id]','Alpha')
-      await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && !document.querySelector('dialog[open]') && !!document.querySelector('textarea[aria-label="Message"]')`,'New thread has its selected project path')
+      await until(`!!document.querySelector('button[aria-label="Projects (All threads)"]') && document.body.innerText.includes('Start a conversation in Alpha') && !document.querySelector('dialog[open]') && !!document.querySelector('textarea[aria-label="Message"]')`,'New thread in project retains its path and selects All threads')
       await selectView('Editor View','editor')
       await click('Explorer')
       const railHover = []
@@ -3609,7 +3605,7 @@ app.whenReady().then(async () => {
       await clickText('dialog[open] [role=option]','Medium')
       await clickText('dialog[open] button','Save')
       await until("document.querySelector('[aria-label=\"Configure Git commit and pull request\"]').textContent.includes('ChatGPT · GPT-6.1 Sol · Medium')", 'Configuration card reflects independent model and effort')
-      const config = await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel")
+      const config = await js("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel )()")
       assert.deepEqual(config,{profileId:afterFailure.profiles[0].id,modelId:'gpt-6.1-sol',effort:'medium'})
       await nav('Models'); await nav('Configurations')
       await until("document.querySelector('[aria-label=\"Configure Git commit and pull request\"]').textContent.includes('GPT-6.1 Sol')", 'Task choice survives navigating settings')
@@ -3732,7 +3728,7 @@ app.whenReady().then(async () => {
         await type('Search models','Git fixture custom')
         await clickText('[role=option]','fixture/model')
         await clickText('dialog[open] button','Save')
-        await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel.profileId==="+JSON.stringify(customId),'Custom configuration saved')
+        await until("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel.profileId==="+JSON.stringify(customId)+" )()",'Custom configuration saved')
         await click('Back to app')
         await click('Refresh source control');await waitCommit()
         await click('Commit actions')
@@ -3832,10 +3828,10 @@ app.whenReady().then(async () => {
         app.exit(0);return
       }
       await click('Clear model')
-      assert.deepEqual(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel"),config,'Clear stays a draft until Save')
+      assert.deepEqual(await js("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel )()"),config,'Clear stays a draft until Save')
       assert.deepEqual(await js("document.querySelector('dialog[open]').getBoundingClientRect().toJSON()"),setupBounds,'Clearing model keeps dialog geometry')
       await clickText('dialog[open] button','Save')
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel === null",'Clear action saves an unconfigured model without Reset')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel === null )()",'Clear action saves an unconfigured model without Reset')
       if (process.argv.includes('--configuration-preview-only')) {
         assert.deepEqual(errors, [])
         console.log('PASS: Configuration preview with real model catalog, independent saved settings, dialog and no AI generation')
@@ -3850,7 +3846,7 @@ app.whenReady().then(async () => {
         return label('Model')==='GPT-6.2 Astra' && label('Reasoning effort')==='Extra High' && label('Approval mode')==='Approve for me';
       })()`
       await until(savedComposer,'Non-default composer choices selected')
-      await until(`(() => {const saved=JSON.parse(localStorage.getItem('tidecode.app-settings.v1'));return saved.chatModelSelection.model==='gpt-6.2-astra'&&saved.chatModelSelection.effort==='xhigh'&&saved.chatApprovalMode==='Approve for me'})()`,'Composer preferences persisted')
+      await until(`(async () => {const saved=(await window.tidecodeSettings.read()).value;return saved.chatModelSelection.model==='gpt-6.2-astra'&&saved.chatModelSelection.effort==='xhigh'&&saved.chatApprovalMode==='Approve for me'})()`,'Composer preferences persisted')
       let releaseModels
       modelRefreshHold = new Promise(resolve => { releaseModels=resolve })
       try {
@@ -4090,10 +4086,10 @@ app.whenReady().then(async () => {
       const settingsScale = await settingsGeometry()
       assert.deepEqual(settingsScale.fonts, ['17px', '14px', '13px', '14px'])
       assert.ok(settingsScale.tabHeight >= 26 && settingsScale.tabHeight <= 28 && settingsScale.languageHeight >= 32 && settingsScale.languageHeight <= 34 && settingsScale.fit, 'Settings controls use compact consistent geometry')
-      const appearanceBefore = await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1') || '{}').appearance || 'system'")
+      const appearanceBefore = await js("(async()=>(await window.tidecodeSettings.read()).value.appearance || 'system' )()")
       for (const theme of ['Dark', 'Light']) {
         await clickText('[aria-label="Settings content"] button', theme)
-        assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).appearance"), theme.toLowerCase())
+        assert.equal(await js("(async()=>(await window.tidecodeSettings.read()).value.appearance )()"), theme.toLowerCase())
         assert.deepEqual(await settingsGeometry(), settingsScale, 'Settings scale is stable across themes')
       }
       await clickText('[aria-label="Settings content"] button', appearanceBefore[0].toUpperCase() + appearanceBefore.slice(1))
@@ -4344,7 +4340,7 @@ app.whenReady().then(async () => {
       await clickText(`${region} button`, 'Listed src/examples')
       assert.deepEqual(await js(`(() => {
         const contents = document.querySelector('${lastAssistant} [aria-label="Directory contents"]')
-        return [...contents.children].map(row => [row.textContent, row.childElementCount])
+        return [...contents.children].map(row => [row.textContent.replace(/ \\(\\d+ lines\\)$/,''), row.childElementCount])
       })()`), [['actionCustomizations.tsx', 0], ['example.ts', 0]], 'Directory listing is plain text with one entry per row')
       await clickText(`${region} button`, 'Listed src/examples')
       await clickText(`${region} button`, 'Read actionCustomizations.tsx · Lines 81–84')
@@ -8206,9 +8202,8 @@ app.whenReady().then(async () => {
     for (const selector of ['[data-command-id="new-thread"]', '[data-command-id="settings"]', '[data-command-id^="thread-"]']) {
       assert.deepEqual(await rowSize(selector), [36, '10px'])
     }
-    const launcherThreadIcon = await threadIconMetrics()
-    assert.ok(launcherThreadIcon.glyph.includes('lucide-message-square-text'))
-    assert.ok(Math.abs(launcherThreadIcon.iconCenter + 0.5) < 0.08)
+    const launcherThreadRow = await threadRowMetrics()
+    assert.equal(launcherThreadRow.icon, false)
     await pressPaletteKey('ArrowDown')
     assert.equal(await activePaletteOption(), 'settings')
     await pressPaletteKey('ArrowDown')
@@ -8282,8 +8277,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(await historyTitles(), ['Beta thread'])
     assert.deepEqual(await rowSize('[data-command-id="history-view"]'), [36, '10px'])
     assert.equal((await rowSize('[data-command-id^="thread-"]'))[0], 36)
-    await matchesThreadIcon(launcherThreadIcon)
-    assert.ok(Math.abs(launcherThreadIcon.textCenter) < 1)
+    await matchesThreadRow(launcherThreadRow)
+    assert.ok(Math.abs(launcherThreadRow.textCenter) < 1)
     await assertHistoryActionCenter('selected')
     assert.equal(await activePaletteOption(), 'history-view')
     await pressPaletteKey('Enter')
@@ -8362,7 +8357,7 @@ app.whenReady().then(async () => {
         'Mouse hover should reveal and highlight the Archive action')
       await assertHistoryActionCenter('hovered')
       await assertHistoryPaint()
-      await matchesThreadIcon(launcherThreadIcon)
+      await matchesThreadRow(launcherThreadRow)
       await moveTo('[aria-label="Search chat history in Beta"]')
       await until(`${archiveOpacity} === '0'`, 'Leaving the row should hide Archive')
       await type('Search chat history in Beta', 'Beta')
@@ -8527,13 +8522,13 @@ app.whenReady().then(async () => {
     await click('Alpha thread')
     await waitForThread('Alpha thread')
     await click('New chat')
-    assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'All threads still offers New thread for the active project')
+    assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'All threads offers New thread without a project')
     assert.ok(!await js(`document.querySelector('[data-command-id="history"]')`))
     assert.equal(await js(`document.querySelector('[data-command-id="choose-project"] [data-command-label]').textContent`), 'New thread in...')
     assert.ok(await js(`!!document.querySelector('[data-command-id="add-project"]')`))
     assert.deepEqual((await launcherRecent()).sort(), ['Alpha thread', 'Beta thread', 'Unassigned thread'])
     await clickText('[data-command-id]', 'New thread')
-    await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'New thread is bound to the active Alpha project')
+    await until(`!!document.querySelector('button[aria-label="Projects (All threads)"]') && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'New thread is projectless under All threads')
     await click('New chat')
     await clickText('[data-command-id]', 'New thread in...')
     assert.deepEqual(await projectNames(), ['Alpha', 'Beta'])

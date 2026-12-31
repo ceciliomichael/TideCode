@@ -45,6 +45,7 @@
   padding-inline: 5px 7px;
   font-size: var(--ss-font-size-small);
 }
+.optionsOverflow.optionsOverflow { display: flex; align-items: center; }
 .overflowTrigger.overflowTrigger { width: 28px; height: 28px; min-height: 28px; }
 .replacementOverflow { margin-inline-start: auto; }
 .optionsOverflow[data-filters-active="true"] > button { background: var(--find-option-active, #dedede); color: var(--ss-text); }

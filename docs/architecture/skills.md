@@ -25,14 +25,14 @@ The host validates UTF-8 and YAML, rejects filesystem links/special files and bo
 
 ## Code Mode
 
-The fixed hidden preflight lists two skill functions by name and short purpose (no full contracts or installed skill contents in the prefix). Tide describes each needed function on demand:
+The fixed hidden preflight lists one skill function by name and short purpose (no full contracts or installed skill contents in the prefix). Tide describes each needed function on demand:
 
-- `tools.skill_list({query?, limit?, cursor?})`: returns matching enabled names and concise descriptions; limit defaults to five and ranges from 1 to 10, with a query/catalog-bound cursor and output budget.
-- `tools.skill_load({name, startLine?})`: loads the requested enabled skill's instructions and returns its `@skills/<name>` folder alias. Large instruction documents are explicitly paged with nextStartLine; no silent truncation.
-- `tools.read({path:"@skills/brand-design/references/colors.md"})`: uses the existing guarded file, directory and raster read path. The alias is read-only and scoped to the selected enabled skill. Directory pagination and read results preserve the alias. Importing scripts does not execute them; terminal actions still use the existing terminal and approval policy.
+- `tools.skill_list(query=..., limit=..., cursor=...)`: returns matching enabled names, concise descriptions, total instruction line counts and the exact `@skills/<name>/SKILL.md` path. Limit defaults to five and ranges from 1 to 10, with a query/catalog-bound cursor and output budget.
+- `tools.read(path="@skills/brand-design/SKILL.md")`: reads instructions using the normal file contract, including line ranges, totalLines and endLine. When endLine is less than totalLines, continue at endLine + 1. There is no separate load tool.
+- `tools.read(path="@skills/brand-design/references/colors.md")` reads supporting files and images; `tools.list` enumerates the package directory. The alias is read-only and scoped to the selected enabled skill. Directory pagination and read results preserve the alias. Importing scripts does not execute them; terminal actions still use the existing terminal and approval policy.
 
-Global callable names include the source and original relative folder, e.g. `codex--brand-design` or `claude--group%2Fbrand-design`; the model should use the exact name returned from skill_list and the alias returned by skill_load. V2-local names and aliases are unchanged. Model discovery reads only enabled skill identities, not the entire disabled catalog. A global resource read revalidates its registered root and selected folder, and returns the virtual alias rather than the absolute path.
+Global callable names include the source and original relative folder, e.g. `codex--brand-design` or `claude--group%2Fbrand-design`; the model should use the exact SKILL.md path returned by skill_list. V2-local names and aliases are unchanged. Model discovery reads only enabled skill identities, not the entire disabled catalog. A global resource read revalidates its registered root and selected folder, and returns the virtual alias rather than the absolute path.
 
-The host makes actual skill operations visible in saved chat activity, without making them new user messages. Preflight is fixed and changes to enablement do not rewrite previous provider history. Skills are instructions for the current user-approved task, not a grant of additional permissions. Disabled skills are unavailable to the skill functions; the native unrestricted terminal is not a filesystem sandbox.
+The host makes actual skill operations visible in saved chat activity, without making them new user messages. Preflight is fixed and changes to enablement do not rewrite previous provider history. Skills are instructions for the current user-approved task, not a grant of additional permissions. Historical skill-loaded receipts remain readable; new skill calls use Read. Disabled skills are unavailable to the skill aliases; the native unrestricted terminal is not a filesystem sandbox.
 
 See [Code Mode](code-mode.md) for the existing tool execution, approval and replay model.

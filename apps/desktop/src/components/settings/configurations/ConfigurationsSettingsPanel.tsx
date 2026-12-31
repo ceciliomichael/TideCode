@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, GitCommitHorizontal, Minimize2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, GitCommitHorizontal, MessageSquare, Minimize2 } from 'lucide-react'
 import { formatReasoningEffort, type AiTaskModelSelection } from '../../../shared/ai'
 import type { ContextCompactionSettings } from '../../../shared/contextCompaction'
 import { CompactNumberField } from '../shared/CompactNumberField'
@@ -17,6 +17,7 @@ import styles from './ConfigurationsSettingsPanel.module.css'
 interface TaskModelOption extends ChatModelOption {
   profileId: string
   id: string
+  enabled: boolean
 }
 
 function selectionKey(selection: AiTaskModelSelection | null) {
@@ -24,7 +25,7 @@ function selectionKey(selection: AiTaskModelSelection | null) {
 }
 
 type TaskSetupDialogProps = { models: TaskModelOption[]; onClose: () => void } & (
-  { task: 'git'; initial: AiTaskModelSelection | null; onSave: (selection: AiTaskModelSelection | null) => void } |
+  { task: 'git' | 'chat'; initial: AiTaskModelSelection | null; onSave: (selection: AiTaskModelSelection | null) => void } |
   { task: 'compaction'; initial: ContextCompactionSettings; onSave: (settings: ContextCompactionSettings) => void }
 )
 
@@ -76,7 +77,7 @@ function TaskSetupDialog(props: TaskSetupDialogProps) {
     else props.onSave(model)
   }
 
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }} title={compaction ? 'Context compaction' : 'Git commit and pull request'} size="md" className={styles.setupDialog}
+  return <Dialog open onOpenChange={open => { if (!open) onClose() }} title={compaction ? 'Context compaction' : props.task === 'chat' ? 'Default chat model' : 'Git commit and pull request'} size="md" className={styles.setupDialog}
     actions={<Button variant="primary" size="sm" disabled={!canSave} onClick={save}>Save</Button>}>
     <fieldset className={fields.fields}>
       {compaction && <>
@@ -111,7 +112,7 @@ function TaskSetupDialog(props: TaskSetupDialogProps) {
           triggerProps={{ role: 'combobox', 'aria-haspopup': 'listbox', variant: 'outline',
             className: fields.select + ' ' + fields.dialogSelect + ' ' + styles.modelTrigger,
             onKeyDown: event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setPickerOpen(true) } } }}
-          triggerContent={<><span className={styles.modelLabel}>{selected?.label ?? (value ? 'Model unavailable' : compaction ? 'Use chat model' : models.length ? 'Not configured' : 'Connect a provider')}{selected && <span className={styles.provider}> · {selected.provider}</span>}</span><ChevronDown size={14} aria-hidden="true" /></>}>
+          triggerContent={<><span className={styles.modelLabel}>{selected?.label ?? (value ? 'Model unavailable' : compaction ? 'Use chat model' : props.task === 'chat' && models.length ? 'Use last selected model' : models.length ? 'Not configured' : 'Connect a provider')}{selected && <span className={styles.provider}> · {selected.provider}</span>}</span><ChevronDown size={14} aria-hidden="true" /></>}>
           <ChatModelList models={models} value={value} onValueChange={next => {
             setValue(next)
             setEffort(models.find(model => model.value === next)?.defaultEffort ?? '')
@@ -128,22 +129,29 @@ function TaskSetupDialog(props: TaskSetupDialogProps) {
           onValueChange={setEffort} />
       </label>
       {compaction ? <p className={fields.note}>Older conversation context is summarized; recent turns and original history are preserved. If you choose a different provider for summaries, older context is sent to that provider. Changes apply to new turns.</p>
+        : props.task === 'chat' ? <p className={fields.note}>New conversations start with this model and reasoning effort. Change the model in the composer when needed. Clearing this setup uses the last selected model.</p>
         : <p className={fields.note}>Blank commits use staged changes only. Large diffs use balanced excerpts and Git statistics.</p>}
     </fieldset>
   </Dialog>
 }
 
 export function ConfigurationsSettingsPanel({ settings, onUpdate, ai }: SettingsPageProps) {
-  const [open, setOpen] = useState<'git' | 'compaction' | null>(null)
+  const [open, setOpen] = useState<'chat' | 'git' | 'compaction' | null>(null)
   const models: TaskModelOption[] = ai.state.models.flatMap(model => {
     const profileId = model.profileId ?? ai.state.activeId
     if (!profileId) return []
     return [{
-      value: JSON.stringify([profileId, model.id]), id: model.id, profileId, label: model.name,
+      value: JSON.stringify([profileId, model.id]), id: model.id, profileId, label: model.name, enabled: model.enabled,
       provider: model.providerName ?? 'ChatGPT', efforts: model.efforts,
       defaultEffort: model.defaultEffort ?? model.efforts[0] ?? '',
     }]
   })
+  const chatModels = models.filter(model => model.enabled)
+  const defaultChat = settings.defaultChatModel
+  const defaultModel = chatModels.find(model => model.value === selectionKey(defaultChat))
+  const defaultSummary = defaultModel && defaultChat
+    ? [defaultModel.provider, defaultModel.label, defaultModel.efforts.includes(defaultChat.effort) ? formatReasoningEffort(defaultChat.effort) : ''].filter(Boolean).join(' \u00b7 ')
+    : defaultChat ? 'Configured model unavailable' : 'Use last selected model'
   const saved = settings.gitTaskModel
   const selected = models.find(model => model.value === selectionKey(saved))
   const summary = selected && saved
@@ -155,6 +163,18 @@ export function ConfigurationsSettingsPanel({ settings, onUpdate, ai }: Settings
   return <SettingsPanel>
     <div className={styles.cards}>
       <SettingsSection title="Configuration">
+        <Button variant="ghost" className={styles.card} onClick={() => setOpen('chat')} aria-label="Configure default chat model">
+          <span className={identity.identity}>
+            <span className={identity.logo} aria-hidden="true"><MessageSquare /></span>
+            <span className={identity.copy}>
+              <span className={identity.title}>Default chat model</span>
+              <span className={identity.subtitle}>{defaultSummary}</span>
+            </span>
+          </span>
+          <span className={styles.action}>{defaultChat ? 'Edit setup' : 'Configure'}<ChevronRight size={14} aria-hidden="true" /></span>
+        </Button>
+      </SettingsSection>
+      <SettingsSection>
         <Button variant="ghost" className={styles.card} onClick={() => setOpen('git')} aria-label="Configure Git commit and pull request">
           <span className={identity.identity}>
             <span className={identity.logo} aria-hidden="true"><GitCommitHorizontal /></span>
@@ -179,6 +199,8 @@ export function ConfigurationsSettingsPanel({ settings, onUpdate, ai }: Settings
         </Button>
       </SettingsSection>
     </div>
+    {open === 'chat' && <TaskSetupDialog task="chat" models={chatModels} initial={defaultChat} onClose={() => setOpen(null)}
+      onSave={selection => { onUpdate({ defaultChatModel: selection }); setOpen(null) }} />}
     {open === 'git' && <TaskSetupDialog task="git" models={models} initial={saved} onClose={() => setOpen(null)}
       onSave={selection => { onUpdate({ gitTaskModel: selection }); setOpen(null) }} />}
     {open === 'compaction' && <TaskSetupDialog task="compaction" models={models} initial={compaction} onClose={() => setOpen(null)}

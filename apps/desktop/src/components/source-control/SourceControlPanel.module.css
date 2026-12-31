@@ -101,6 +101,7 @@
 .commitActions .syncButton[data-syncing="true"] { width: var(--commit-action-width); min-width: var(--commit-action-width); flex: none; }
 .commitActions .syncButton[data-syncing="true"]:disabled { opacity: 1; background: var(--ss-red-bg); color: var(--ss-red); }
 .syncCount { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.commitMenu.commitMenu { display: flex; align-items: center; }
 .commitMenu :global([role="menu"][data-ss-floating]) { min-width: 144px; --ss-menu-radius: 9px; }
 .commitMenu :global([role="menu"] > [role="presentation"]) { padding: 4px; gap: 2px; }
 .commitMenu :global([role="menuitem"]) { min-height: 28px; padding: 4px 8px; font-size: 12px; }
