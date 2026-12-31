@@ -113,7 +113,7 @@ export function NewChatDialog({
     onSelect: () => onNewChat(project.id, true),
   }))
   if (choosingProject) {
-    projectItems.push({ id: 'add-project', label: 'Add project', icon: <FolderPlus />, group: projects.length ? 'Actions' : 'No projects yet', onSelect: onAddProject })
+    projectItems.unshift({ id: 'add-project', label: 'Add project', icon: <FolderPlus />, group: 'Actions', onSelect: onAddProject })
   }
 
   const historyItems: CommandItem[] = []

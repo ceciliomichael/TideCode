@@ -81,7 +81,7 @@
   white-space: nowrap;
 }
 
-.palette :global([data-command-id="new-thread"] [data-command-label]) {
+.palette :global([role="group"][aria-label="Actions"] [data-command-label]) {
   font-weight: 400;
 }
 

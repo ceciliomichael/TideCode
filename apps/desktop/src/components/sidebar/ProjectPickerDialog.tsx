@@ -43,10 +43,10 @@ export function ProjectPickerDialog({
       onSelect: () => onSelect(filter.id),
     })))
   }
-  items.push({
+  items.unshift({
     id: 'add-project',
     label: 'Add project',
-    group: projects.length ? 'Actions' : 'No projects yet',
+    group: 'Actions',
     icon: <FolderPlus />,
     onSelect: onAddProject,
   })
