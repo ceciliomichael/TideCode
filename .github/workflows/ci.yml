@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install pnpm
+        run: npm install --global pnpm@12.23.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check types
+        run: pnpm exec tsc --noEmit
+      - name: Test backend
+        run: |
+          $tests = @(Get-ChildItem tests -File -Filter '*.test.*' | ForEach-Object FullName)
+          node --test --test-concurrency=1 $tests
+      - name: Build renderer and Electron entry points
+        run: pnpm exec vite build
