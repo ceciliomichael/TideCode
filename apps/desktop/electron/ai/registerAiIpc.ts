@@ -214,7 +214,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       const saved=await history.initialProviderPreflight(threadId,projectId,beforeTurnId as string|undefined)
       const terminalEnabled=process.platform==='win32'
       const root=saved===undefined?await workspaceRoot(projectId):null
-      const preflight=saved??initialPreflightMessages(previewListPreflight(terminalEnabled,!!skills),await instructionCache.read(threadId,root,signal))
+      const preflight=saved??initialPreflightMessages(previewListPreflight(terminalEnabled,!!skills),await instructionCache.read(threadId,root,signal),root!==null)
       signal.throwIfAborted()
       const {materializeReadImages,replayHistorySize}=await import('./codeMode/visionTransport')
       const formatted=await materializeReadImages(preflight,false,undefined,signal)
@@ -869,7 +869,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         const instructions=await instructionCache.read(start.threadId,instructionRoot,controller.signal)
         if(instructionRoot!==await workspaceRoot(start.projectId))throw new WorkspaceAccessError('The project location changed while reading workspace instructions.')
         controller.signal.throwIfAborted()
-        const preflight=await history.prepareProviderPreflight(request.id,catalog,instructions)
+        const preflight=await history.prepareProviderPreflight(request.id,catalog,instructions,instructionRoot!==null)
         request.codeModePreflight=preflight.initial
         codeModeHistory.push(...preflight.update)
         controller.signal.throwIfAborted()

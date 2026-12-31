@@ -695,7 +695,7 @@ export class ChatStore {
     if(!record.initial)throw new Error('Initial workspace context is missing.')
     return record.messages
   }
-  async prepareProviderPreflight(id:string,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]) {
+  async prepareProviderPreflight(id:string,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[],workspaceAvailable=true) {
     const db=await this.db()
     const current=db.prepare("SELECT thread_id,seq,preflight_json FROM turns WHERE run_id=? AND owner_pid=? AND status='running'").get(id,process.pid)
     if(!current||current.preflight_json)throw new Error('Workspace context checkpoint is unavailable.')
@@ -708,7 +708,7 @@ export class ChatStore {
     const lastRow=count>1?db.prepare('SELECT preflight_json FROM turns WHERE thread_id=? AND seq<? AND preflight_json IS NOT NULL ORDER BY seq DESC LIMIT 1').get(...args):undefined
     const previous=lastRow?parsePreflightCheckpoint(String(lastRow.preflight_json)):first
     if(first&&!first.initial)throw new Error('Initial workspace context is missing.')
-    const checkpoint=nextPreflightCheckpoint(previous,count,descriptions,instructions)
+    const checkpoint=nextPreflightCheckpoint(previous,count,descriptions,instructions,workspaceAvailable)
     if(checkpoint){
       const serialized=JSON.stringify(checkpoint)
       if(serialized.length>2_100_000)throw new Error('Workspace context is too large to save.')

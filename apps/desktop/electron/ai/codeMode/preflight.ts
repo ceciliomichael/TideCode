@@ -41,15 +41,17 @@ export function preflightMessages(calls:readonly PreflightCall[], generation=0):
   return [{role:'assistant',content:assistant},{role:'tool',content:tool}]
 }
 
+const noWorkspaceGuidance = 'No project is currently selected. You can still chat normally. There is no project root: relative paths, "." and "@workspace" are unavailable. Use an explicit absolute path for file operations or terminal working directories when known, or ask the user to open a project or provide a path if needed.'
 const strictWorkspaceGuidance = 'Strictly follow the current complete Read results below as workspace-specific instructions, even for small tasks. Verify your work against them.'
 function workspaceNotice(notice:string):ModelMessage {
   return {role:'user',content:'<workspace_context_update>\n'+notice+'\n</workspace_context_update>'}
 }
 
-/** Only nonempty instruction files add a separate app-authored user message.
+/** Unbound chats and nonempty instruction files add an app-authored context notice.
  * Use this exact prefix for both the first request and pre-send estimation. */
-export function initialPreflightMessages(descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]):ModelMessage[] {
+export function initialPreflightMessages(descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[],workspaceAvailable=true):ModelMessage[] {
   return [
+    ...(!workspaceAvailable?[workspaceNotice(noWorkspaceGuidance)]:[]),
     ...(instructions.length?[workspaceNotice('Root AGENTS.md instructions are available. '+strictWorkspaceGuidance)]:[]),
     ...preflightMessages([...descriptions,...instructions]),
   ]
@@ -62,12 +64,13 @@ export type PreflightCheckpoint = {
   initial:boolean
   descriptionsHash:string
   instructionsHash:string
+  workspaceAvailable?:boolean
   messages:ModelMessage[]
 }
 
 const hash = (value:unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,generation:number,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[]):PreflightCheckpoint|undefined {
+export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,generation:number,descriptions:readonly PreflightCall[],instructions:readonly PreflightCall[],workspaceAvailable=true):PreflightCheckpoint|undefined {
   // Include the full host-side contracts in the opaque checkpoint hash, not
   // the provider payload. Parameter changes can invalidate earlier Describe
   // results even when the public catalog's short purposes stay the same.
@@ -84,21 +87,23 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
     const {revision:_,...content}=result
     return {...call,result:content}
   }))
-  if(!previous)return {initial:true,descriptionsHash,instructionsHash,messages:initialPreflightMessages(descriptions,instructions)}
+  if(!previous)return {initial:true,descriptionsHash,instructionsHash,workspaceAvailable,messages:initialPreflightMessages(descriptions,instructions,workspaceAvailable)}
   const contractsChanged=descriptionsHash!==previous.descriptionsHash
   const instructionsChanged=instructionsHash!==previous.instructionsHash
-  if(!contractsChanged&&!instructionsChanged)return undefined
+  const workspaceChanged=(previous.workspaceAvailable??true)!==workspaceAvailable
+  if(!contractsChanged&&!instructionsChanged&&!workspaceChanged)return undefined
   const notice=[
+    ...(workspaceChanged?[workspaceAvailable?'A project is now selected. Project-relative paths, "." and "@workspace" are available again.':noWorkspaceGuidance]:[]),
     ...(contractsChanged?['The available TideCode function contracts have changed. Use the current tool catalog below and describe needed functions again; earlier contracts and catalog entries are superseded.']:[]),
     ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. '+strictWorkspaceGuidance+' Earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
   ].join(' ')
   const calls=[...(contractsChanged?descriptions:[]),...(instructionsChanged?instructions:[])]
-  return {initial:false,descriptionsHash,instructionsHash,messages:[workspaceNotice(notice),...preflightMessages(calls,generation)]}
+  return {initial:false,descriptionsHash,instructionsHash,workspaceAvailable,messages:[workspaceNotice(notice),...preflightMessages(calls,generation)]}
 }
 
 export function parsePreflightCheckpoint(raw:string):PreflightCheckpoint {
   const saved=JSON.parse(raw) as PreflightCheckpoint
-  if(!saved||typeof saved.initial!=='boolean'||typeof saved.descriptionsHash!=='string'||typeof saved.instructionsHash!=='string'||!Array.isArray(saved.messages))
+  if(!saved||typeof saved.initial!=='boolean'||typeof saved.descriptionsHash!=='string'||typeof saved.instructionsHash!=='string'||(saved.workspaceAvailable!==undefined&&typeof saved.workspaceAvailable!=='boolean')||!Array.isArray(saved.messages))
     throw new Error('Invalid saved workspace context.')
   return saved
 }
