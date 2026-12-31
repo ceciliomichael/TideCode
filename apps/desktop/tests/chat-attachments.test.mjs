@@ -12,6 +12,24 @@ import { chooseMention, messageWithFilePaths } from '../src/shared/composerMenti
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLVsAAAAASUVORK5CYII=','base64')
 const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')
 const create=(threadId,id,text,draft)=>({id,threadId,text,draft,projectId:'chats',title:'Fixture',profileId:'profile',model:'test'})
+test('early Stop returns a published image to the composer and permits resending',async()=>{
+  const home=await mkdtemp(path.join(tmpdir(),'tidecode-stop-attachment-'))
+  const store=new ChatStore(home),id=randomUUID()
+  try{
+    const image=await store.attachImage(id,{name:'screen.png',bytes:png})
+    const draft=chooseMention({text:'@s',mentions:[]},0,2,image.path).draft
+    const text=messageWithFilePaths(draft).trim()
+    await store.begin(create(id,'first',text,draft))
+    assert.deepEqual(await store.checkpoint('first','','',null,null,{id:'first',type:'cancelled'},'before-output'),{removed:true,threadRemoved:true})
+    assert.deepEqual(await store.listAttachments(id),[])
+    assert.deepEqual(await store.attachmentPreview(id,image.path),{mime:'image/png',bytes:Uint8Array.from(png).buffer})
+    await assert.rejects(store.readAttachment(id,image.path))
+    await store.begin(create(id,'resent',text,draft))
+    await store.checkpoint('resent','Answer','',1,null,{id:'resent',type:'completed'})
+    assert.deepEqual(await store.listAttachments(id),[image])
+    assert.deepEqual((await store.readAttachment(id,image.path)).bytes,png)
+  }finally{await store.close();await rm(home,{recursive:true,force:true})}
+})
 test('attachment draft is isolated, canonicalized without project reads, branched and permanently deleted with snapshots',async()=>{
   const home=await mkdtemp(path.join(tmpdir(),'tidecode-attachments-'))
   let store=new ChatStore(home)

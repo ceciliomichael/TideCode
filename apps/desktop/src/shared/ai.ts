@@ -93,7 +93,7 @@ export interface AiBridge {
   enqueueFollowUp(runId: string, input: {id:string;text:string;draft:import('./composerMentions').ComposerDraft;behavior:'queue'|'steer';model?:string;effort?:string;approvalMode?:ApprovalMode;serviceTier?:ServiceTier;contextCompaction?:import('./contextCompaction').ContextCompactionSettings}): Promise<AiResult<import('./chatHistory').FollowUpEntry>>
   removeFollowUp(id:string):Promise<AiResult<void>>
   moveFollowUp(id:string,beforeId:string|null):Promise<AiResult<void>>
-  cancel(id: string, withdrawEmpty?: boolean): Promise<AiResult<void>>
+  cancel(id: string, withdrawEmpty?: boolean | 'before-output'): Promise<AiResult<void>>
   previewRevert(threadId:string,turnId:string,tailId:string,draft?:import('./composerMentions').ComposerDraft):Promise<AiResult<RevertPreview>>
   saveRevertDraft(id:string,draft:import('./composerMentions').ComposerDraft):Promise<AiResult<void>>
   redoRevert(id:string):Promise<AiResult<void>>

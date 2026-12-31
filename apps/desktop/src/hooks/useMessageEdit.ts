@@ -95,7 +95,7 @@ export function useMessageEdit(active: Conversation | undefined, editor: boolean
       const tail=active.messages.at(-1)?.live
       if(tail?.status==='running'){
         // An unanswered tail without applied tool operations still returns to
-        // the main composer only for explicit Revert. Applied changes require a preview.
+        // the main composer on explicit Revert even after reasoning starts. Applied changes require a preview.
         const early=row.turnId===tail.id&&!active.messages.at(-1)?.text
         const result=await cancel(active.id,early)
         if(ticket!==epoch.current)return

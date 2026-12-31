@@ -211,6 +211,27 @@ test('explicit early Revert withdraws only the new unanswered tail even with rea
   } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
 })
 
+test('early Stop withdraws only zero-output turns, preserving prior history', async () => {
+  const home = await mkdtemp(path.join(tmpdir(),'tidecode-history-early-stop-')); const store = new ChatStore(home)
+  try {
+    await store.begin(request('empty'))
+    assert.deepEqual(await store.checkpoint('empty','','',null,null,{id:'empty',type:'cancelled'},'before-output'),{removed:true,threadRemoved:true})
+    assert.equal((await store.list()).length,0)
+    await store.begin(request('saved'))
+    await store.checkpoint('saved','Answer','',1,null,{id:'saved',type:'completed'})
+    const previous = await store.read('thread-1')
+    await store.begin(request('silent'))
+    assert.deepEqual(await store.checkpoint('silent','','',null,null,{id:'silent',type:'cancelled'},'before-output'),{removed:true,threadRemoved:false})
+    assert.deepEqual(await store.read('thread-1'),previous)
+    await store.begin(request('thinking'))
+    assert.deepEqual(await store.checkpoint('thinking','','Thinking',null,1,{id:'thinking',type:'cancelled'},'before-output'),{removed:false,threadRemoved:false})
+    await store.begin(request('receipt'))
+    await store.appendToolReceipt('receipt',{id:'read',kind:'read',label:'Read file.ts',path:'file.ts',text:'content',startLine:1,endLine:1})
+    assert.deepEqual(await store.checkpoint('receipt','','',null,null,{id:'receipt',type:'cancelled'},'before-output'),{removed:false,threadRemoved:false})
+    assert.equal((await store.read('thread-1')).at(-1).live.toolReceipts[0].id,'read')
+  } finally { await store.close(); await rm(home,{recursive:true,force:true}) }
+})
+
 test('Stop preserves an unanswered turn including reasoning and real read receipts', async () => {
   const home = await mkdtemp(path.join(tmpdir(),'tidecode-history-stop-')); const store = new ChatStore(home)
   try {

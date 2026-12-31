@@ -104,6 +104,7 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
     await mouse('mouseMoved',1,1)
   }
 
+  await until('!!'+visibleButton('Settings'),'Chat view is ready')
   await click('Settings')
   await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(item=>item.textContent.startsWith('Providers')).click()`)
   await clickText('[aria-label="Settings content"] button','Continue with ChatGPT')
@@ -111,6 +112,15 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await clickText('dialog[open] button','Got it')
   await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(item=>item.textContent.startsWith('General')).click()`)
   await click('Back to app')
+  // Stop before any assistant activity restores the unsent standalone draft.
+  const silent = 'EDIT hold silent standalone'
+  await setText(main,silent)
+  await send()
+  await click('Stop response')
+  await awaitDone()
+  await matches(main+'.value',silent,'Early Stop returns the original standalone draft')
+  assert.equal(await js(users+'.length'),0)
+  assert.equal((await savedThreads()).length,0)
   // Standalone Chat View Stop retains the first reasoning-only turn.
   await setText(main,'EDIT hold early standalone')
   await send()
@@ -121,6 +131,14 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   const standalone=(await savedThreads())[0]
   assert.equal((await read(standalone.id)).at(-1).live.status,'cancelled')
   assert.equal(await js(users+'.length'),1,'Stopped first turn remains visible')
+  // Stopping an unstarted follow-up leaves the earlier saved response intact.
+  const existing=await read(standalone.id)
+  await setText(main,'EDIT hold silent follow-up')
+  await send()
+  await click('Stop response')
+  await awaitDone()
+  await matches(main+'.value','EDIT hold silent follow-up','Early Stop restores an existing-thread draft')
+  assert.deepEqual(await read(standalone.id),existing)
   // Remove only this disposable standalone fixture so project-scoped tests
   // start with an empty project rather than inheriting its unassigned thread.
   assert.ok((await js('window.tidecodeChatHistory.update('+JSON.stringify(standalone.id)+',{archived:true})')).ok)
@@ -130,6 +148,19 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await selectView('Editor View','editor')
   await click('Projects')
   await pick(alpha)
+
+  // An empty editor tab recovers its draft and mentions on early Stop.
+  await bindBoth(main,'EDIT hold silent editor ')
+  const silentEditor=await js(main+'.value')
+  await send()
+  await click('Stop response')
+  await awaitDone()
+  await matches(main+'.value',silentEditor,'Early Stop restores the editor draft')
+  assert.deepEqual(await js(marks(main+'.parentElement')),mentionMarks)
+  assert.equal(await js(users+'.length'),0)
+  assert.equal((await savedThreads()).length,0)
+  console.log('PASS: early Stop restores standalone, existing-thread and Editor drafts including mentions; reasoning-only responses stay saved.')
+  if(process.argv.includes('--early-stop-only'))return
 
   // Editor Stop during reasoning must retain the sent message and partial work.
   const pending = 'EDIT hold early literal @main.ts '

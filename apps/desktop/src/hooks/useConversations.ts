@@ -568,13 +568,13 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       .catch(error=>setHistoryError(error instanceof Error?error.message:'Pending messages could not be reordered.'))
   }
 
-  function cancelThread(threadId: string, withdrawEmpty: boolean): Promise<EndState> {
+  function cancelThread(threadId: string, withdrawEmpty: boolean | 'before-output'): Promise<EndState> {
     const id = activeRuns.current.get(threadId), run = id && turns.current.get(id)
     if (!id || !run || !window.tidecodeAi) return Promise.resolve('missing')
     pausePending(threadId,true)
     return new Promise(resolve => {
       run.waiting.push(resolve)
-      void window.tidecodeAi!.cancel(id, withdrawEmpty&&!run.followUpId).then(result => {
+      void window.tidecodeAi!.cancel(id, run.followUpId ? false : withdrawEmpty).then(result => {
         if (!result.ok) { setHistoryError(result.message); resolve('error') }
       }).catch(() => { setHistoryError('Could not stop this response.'); resolve('error') })
     })
@@ -632,7 +632,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     send: (text: string, draft: ComposerDraft, profile: string, model: string, effort?: string, switchFromProfileId?: string, serviceTier?:ServiceTier) => !!start(text,draft,profile,model,effort,undefined,switchFromProfileId,undefined,serviceTier),
     replaceTurn: (text: string, draft: ComposerDraft, profile: string, model: string, effort: string | undefined, replace: NonNullable<ChatStartRequest['replace']>, switchFromProfileId?: string, serviceTier?:ServiceTier) =>
       start(text,draft,profile,model,effort,replace,switchFromProfileId,undefined,serviceTier) ?? Promise.resolve(false),
-    cancelActive: () => { if (activeId) void cancelThread(activeId, false) }, cancelThread, focusComposer,
+    cancelActive: () => { if (activeId) void cancelThread(activeId, 'before-output') }, cancelThread, focusComposer,
     pendingFollowUps: followUps.filter(entry=>entry.threadId===activeId),
     followUpsPaused: !!activeId&&pausedFollowUps.current.has(activeId),
     enqueueFollowUp:enqueueActive,removeFollowUp:removePending,moveFollowUp:movePending,

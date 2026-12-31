@@ -114,6 +114,8 @@ function entry(name:string):ChatAttachment {return {path:'@attachments/'+name,na
 export class ChatAttachments {
   // Draft images never touch disk until the message is accepted.
   private pending=new Map<string,Map<string,Buffer>>()
+  // A withdrawn send already published these files; keep only their draft access.
+  private recovered=new Map<string,Set<string>>()
   private queue=Promise.resolve()
   private readonly home:string
   constructor(home:string) {this.home=home}
@@ -145,17 +147,32 @@ export class ChatAttachments {
     return result.sort((a,b)=>a.name.localeCompare(b.name))
   }
   async list(threadId:string){return (await this.entries(threadId)).map(item=>entry(item.name))}
-  isPending(threadId:string,alias:string){return this.pending.get(threadId)?.has(attachmentName(alias))??false}
+  isPending(threadId:string,alias:string){
+    const name=attachmentName(alias)
+    return !!(this.pending.get(threadId)?.has(name)||this.recovered.get(threadId)?.has(name))
+  }
+  recover(threadId:string,aliases:readonly string[]){
+    if(!aliases.length)return
+    const names=this.recovered.get(threadId)??new Set<string>()
+    for(const alias of aliases)names.add(attachmentName(alias))
+    this.recovered.set(threadId,names)
+  }
+  private clearRecovered(threadId:string,names:readonly string[]){
+    const recovered=this.recovered.get(threadId)
+    for(const name of names)recovered?.delete(name)
+    if(!recovered?.size)this.recovered.delete(threadId)
+  }
   async discard(threadId:string,aliases:readonly string[]){
     validThread(threadId)
     return this.serial(async()=>{
       const draft=this.pending.get(threadId)
       for(const alias of aliases)draft?.delete(attachmentName(alias))
+      this.clearRecovered(threadId,aliases.map(attachmentName))
       if(!draft?.size)this.pending.delete(threadId)
     })
   }
   async validateReference(threadId:string,alias:string){
-    if(!this.isPending(threadId,alias))await this.validate(threadId,alias)
+    if(!this.pending.get(threadId)?.has(attachmentName(alias)))await this.validate(threadId,alias)
   }
   async preview(threadId:string,alias:string){
     const name=attachmentName(alias),bytes=this.pending.get(threadId)?.get(name)
@@ -169,7 +186,7 @@ export class ChatAttachments {
       const names=[...new Set(aliases.map(attachmentName))]
       const selected=names.filter(name=>staged?.has(name))
       for(const name of names)if(!staged?.has(name))await this.validate(threadId,'@attachments/'+name)
-      if(!selected.length)return accept()
+      if(!selected.length){const result=accept();this.clearRecovered(threadId,names);return result}
       const directory=await this.folder(threadId,true)
       const published:string[]=[]
       try{
@@ -178,6 +195,7 @@ export class ChatAttachments {
           published.push(name)
         }
         const result=accept()
+        this.clearRecovered(threadId,names)
         for(const name of selected)staged!.delete(name)
         if(!staged!.size)this.pending.delete(threadId)
         return result
@@ -304,6 +322,7 @@ export class ChatAttachments {
   async remove(threadId:string) {
     return this.serial(async()=>{
       this.pending.delete(threadId)
+      this.recovered.delete(threadId)
       for(const reads of [false,true]){
       let directory:string
       try{directory=await this.folder(threadId,false,reads)}catch(error){if(isMissing(error))continue;throw error}

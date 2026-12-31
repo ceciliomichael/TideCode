@@ -92,7 +92,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     // after the main document actually changes (including reload).
     owner.on('did-navigate',stop)
   }
-  const runs = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; threadId: string; withdrawEmpty: boolean; start:ChatStartRequest; ready?:Promise<unknown> }>()
+  const runs = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; threadId: string; withdrawEmpty: boolean | 'before-output'; start:ChatStartRequest; ready?:Promise<unknown> }>()
   const gitRuns = new Map<string, { controller: AbortController; owner: WebContents; profileId: string; projectId: string }>()
   const reviews=new Map<string,{owner:WebContents;proposalId:string;resolve:(approved:boolean)=>void}>()
   const draftGuards=new Map<string,{owner:WebContents;resolve:(safe:boolean)=>void}>()
@@ -678,7 +678,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     // and must be seen even before the user's turn has reached disk.
     const owner = event.sender, controller = new AbortController()
     if (start.switchFromProfileId !== undefined && !validId(start.switchFromProfileId)) throw new Error('Invalid provider switch.')
-    const run: { owner:WebContents;controller:AbortController;profileId:string;threadId:string;withdrawEmpty:boolean;start:ChatStartRequest;ready?:Promise<unknown> } = { owner, controller, profileId: start.profileId, threadId: start.threadId, withdrawEmpty: false,start }
+    const run: { owner:WebContents;controller:AbortController;profileId:string;threadId:string;withdrawEmpty:boolean | 'before-output';start:ChatStartRequest;ready?:Promise<unknown> } = { owner, controller, profileId: start.profileId, threadId: start.threadId, withdrawEmpty: false,start }
     runs.set(start.id, run)
     const cancel = () => controller.abort()
     owner.once('destroyed', cancel); owner.once('render-process-gone', cancel); owner.on('did-navigate',cancel)
@@ -743,6 +743,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     let contextEstimate: AiContextEstimate | undefined
     const retainedMutationLabels:string[]=[]
     let reasoningSegments:ReasoningSegment[]=[], textSegments:AssistantTextSegment[]=[], receiptCount=0
+    let dispatchedTool = false
     let text = '', reasoning = '', textAt: number | null = null, thinkingAt: number | null = null
     let timer: ReturnType<typeof setTimeout> | undefined, checkpoint = Promise.resolve(), checkpointFailed = false
     let withdrawal: { removed: boolean; threadRemoved: boolean } | undefined
@@ -750,8 +751,11 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
       if(terminal)reasoningSegments=advanceReasoning(reasoningSegments,terminal,reasoning.length,receiptCount,Date.now())
       const snapshot = { text, reasoning, reasoningSegments, textSegments, textAt, thinkingAt, contextEstimate }
       checkpoint = checkpoint.then(async () => {
+        const canWithdraw = !checkpointFailed && terminal?.type === 'cancelled' && !start.replace && !snapshot.text
+        const beforeOutput = !start.switchFromProfileId && !dispatchedTool && !snapshot.reasoning && !receiptCount
+        const withdrawalMode = canWithdraw && (run.withdrawEmpty === true || beforeOutput) ? run.withdrawEmpty : false
         const result = await history.checkpoint(request.id,snapshot.text,snapshot.reasoning,snapshot.textAt,snapshot.thinkingAt,terminal,
-          !checkpointFailed && terminal?.type === 'cancelled' && run.withdrawEmpty && !start.replace && !snapshot.text, snapshot.contextEstimate,snapshot.reasoningSegments,snapshot.textSegments)
+          withdrawalMode, snapshot.contextEstimate,snapshot.reasoningSegments,snapshot.textSegments)
         if (result.removed) withdrawal = result
       }).catch(() => { checkpointFailed = true; controller.abort() })
       return checkpoint
@@ -874,6 +878,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
         const terminal=request.terminalEnabled?{manager:terminals,scope:{owner,threadId:start.threadId,projectId:start.projectId,profileId:start.profileId,runId:start.id}}:undefined
         const registry=createWorkspaceRegistry(()=>workspaceRoot(start.projectId),receipt,{mode:start.approvalMode??'Manual',ask,apply,recycle:target=>shell.trashItem(target)},discoveryBudget,(alias,signal)=>history.readAttachment(start.threadId,alias,signal),terminal,mcp,skills)
         const dispatch:typeof registry.dispatch=async(...args)=>{
+          dispatchedTool = true
           activeDispatches++
           try{return await registry.dispatch(...args)}
           finally{activeDispatches--;flushReceipts()}
@@ -960,10 +965,10 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     return { text: canonicalText, codeModeExample: request.codeModeExample }
   })
   handle('cancel', async (event, id, withdrawEmpty) => {
-    if (withdrawEmpty !== undefined && typeof withdrawEmpty !== 'boolean') throw new Error('Invalid cancellation.')
+    if (withdrawEmpty !== undefined && typeof withdrawEmpty !== 'boolean' && withdrawEmpty !== 'before-output') throw new Error('Invalid cancellation.')
     const run = typeof id === 'string' ? runs.get(id) : undefined
     if (!run || run.owner !== event.sender || run.controller.signal.aborted) return
-    run.withdrawEmpty = withdrawEmpty === true
+    run.withdrawEmpty = withdrawEmpty === 'before-output' ? withdrawEmpty : withdrawEmpty === true
     run.controller.abort()
     await terminals.stopMatching(scope=>scope.runId===id)
   })

@@ -845,27 +845,32 @@ export class ChatStore {
     await this.attachments.remove(id)
     db.prepare('DELETE FROM attachment_deletions WHERE thread_id=?').run(id)
   }
-  async checkpoint(id: string, text: string, reasoning: string, textAt: number | null, thinkingAt: number | null, terminal?: Extract<AiRunEvent,{ type: 'completed' | 'cancelled' | 'error' }>, abandonEmpty = false, contextEstimate?: AiContextEstimate, reasoningSegments?: import('../../src/shared/reasoningTimeline').ReasoningSegment[], textSegments?: import('../../src/shared/reasoningTimeline').AssistantTextSegment[]): Promise<{removed: boolean; threadRemoved: boolean}> {
+  async checkpoint(id: string, text: string, reasoning: string, textAt: number | null, thinkingAt: number | null, terminal?: Extract<AiRunEvent,{ type: 'completed' | 'cancelled' | 'error' }>, abandonEmpty: boolean | 'before-output' = false, contextEstimate?: AiContextEstimate, reasoningSegments?: import('../../src/shared/reasoningTimeline').ReasoningSegment[], textSegments?: import('../../src/shared/reasoningTimeline').AssistantTextSegment[]): Promise<{removed: boolean; threadRemoved: boolean}> {
     const db = await this.db(); const now = Date.now()
     if (contextEstimate) db.prepare("UPDATE turns SET context_json=? WHERE run_id=? AND owner_pid=? AND status='running'").run(JSON.stringify(contextEstimate),id,process.pid)
-    // Only explicit early Revert may withdraw an unanswered new turn, never an
-    // edited replacement or a turn belonging to a different process.
-    if (abandonEmpty && terminal?.type === 'cancelled' && !text.length) {
+    // Stop withdraws only a turn without output or tool activity; explicit early
+    // Revert may also withdraw reasoning-only turns. Never withdraw replacements.
+    if (abandonEmpty && terminal?.type === 'cancelled' && !text.length && (abandonEmpty !== 'before-output' || !reasoning.length)) {
       db.exec('BEGIN IMMEDIATE')
       try {
-        const withdrawn = db.prepare("DELETE FROM turns WHERE run_id=? AND owner_pid=? AND status='running' AND replacement=0 AND assistant_text='' AND NOT EXISTS(SELECT 1 FROM chat_followups q WHERE q.thread_id=turns.thread_id) AND NOT EXISTS(SELECT 1 FROM code_mutations m WHERE m.run_id=turns.run_id AND m.state IN ('started','applied','uncertain')) AND seq=(SELECT MAX(t.seq) FROM turns t WHERE t.thread_id=turns.thread_id) RETURNING thread_id").get(id,process.pid)
+        const withdrawn = db.prepare("DELETE FROM turns WHERE run_id=? AND owner_pid=? AND status='running' AND replacement=0 AND assistant_text='' AND (?=0 OR (reasoning='' AND COALESCE(tool_receipts_json,'[]')='[]')) AND NOT EXISTS(SELECT 1 FROM chat_followups q WHERE q.thread_id=turns.thread_id) AND NOT EXISTS(SELECT 1 FROM code_mutations m WHERE m.run_id=turns.run_id AND m.state IN ('started','applied','uncertain')) AND seq=(SELECT MAX(t.seq) FROM turns t WHERE t.thread_id=turns.thread_id) RETURNING thread_id,draft_json").get(id,process.pid,+(abandonEmpty === 'before-output'))
         if (withdrawn) {
           const previous = db.prepare('SELECT started_at FROM turns WHERE thread_id=? ORDER BY seq DESC LIMIT 1').get(withdrawn.thread_id)
           if (!previous) db.prepare('DELETE FROM threads WHERE id=?').run(withdrawn.thread_id)
           else db.prepare('UPDATE threads SET updated_at=? WHERE id=?').run(previous.started_at,withdrawn.thread_id)
+          const threadId=String(withdrawn.thread_id)
+          const draft=withdrawn.draft_json?validateChatDraft(JSON.parse(String(withdrawn.draft_json))):undefined
+          const retained=this.attachmentReferences(db,threadId,false)
+          const recovered=this.attachmentAliases(draft).filter(alias=>!retained.has(alias))
           db.exec('COMMIT')
+          this.attachments.recover(threadId,recovered)
           return {removed:true,threadRemoved:!previous}
         }
         // Persist cancelled state within the same transaction after a refused withdrawal.
         // Preserve an already persisted partial answer even if a stale empty checkpoint arrives.
         const saved = db.prepare("SELECT assistant_text,reasoning,text_at,thinking_at FROM turns WHERE run_id=? AND owner_pid=? AND status='running'").get(id,process.pid)
-        if (typeof saved?.assistant_text === 'string' && saved.assistant_text.length) {
-          text = saved.assistant_text; reasoning = String(saved.reasoning); reasoningSegments=undefined; textSegments=undefined; textAt = saved.text_at === null ? null : Number(saved.text_at); thinkingAt = saved.thinking_at === null ? null : Number(saved.thinking_at)
+        if (saved && ((typeof saved.assistant_text === 'string' && saved.assistant_text.length) || (abandonEmpty === 'before-output' && typeof saved.reasoning === 'string' && saved.reasoning.length))) {
+          text = String(saved.assistant_text); reasoning = String(saved.reasoning); reasoningSegments=undefined; textSegments=undefined; textAt = saved.text_at === null ? null : Number(saved.text_at); thinkingAt = saved.thinking_at === null ? null : Number(saved.thinking_at)
         }
         this.saveCheckpoint(db,id,text,reasoning,textAt,thinkingAt,now,terminal,reasoningSegments,textSegments)
         db.exec('COMMIT')

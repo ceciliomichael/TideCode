@@ -646,8 +646,10 @@ app.whenReady().then(async () => {
         const stream = new ReadableStream({async start(controller) {
           const emit = e => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`))
           if (editingSmoke && latest.includes('EDIT hold')) {
-            events.slice(0,3).forEach(emit)
-            if (!latest.includes('EDIT hold early')) events.slice(3,-1).forEach(emit)
+            if (!latest.includes('EDIT hold silent')) {
+              events.slice(0,3).forEach(emit)
+              if (!latest.includes('EDIT hold early')) events.slice(3,-1).forEach(emit)
+            }
             // Stay open until the app aborts. Never allow this fixture to send
             // a completion between observing a phase and pressing Stop/Revert.
             const abort = () => { try { controller.error(new DOMException('Aborted','AbortError')) } catch {} }
@@ -674,14 +676,17 @@ app.whenReady().then(async () => {
       throw new Error('Unexpected external request in synthetic integration test')
     }
   }
-  const created = new Promise(resolve => app.once('browser-window-created', (_event, window) => {
-    window.hide()
-    const loaded = new Promise((done, reject) => {
-      window.webContents.once('did-finish-load', done)
-      window.webContents.once('did-fail-load', (_event, code, description) => reject(new Error(`${code}: ${description}`)))
-    })
-    resolve({ win: window, loaded })
-  }))
+  const created = new Promise(resolve => {
+    const observe = (_event, window) => {
+      window.hide()
+      window.webContents.once('did-finish-load', () => {
+        if(!window.webContents.getURL().includes('index.html'))return // Skip the tray popup.
+        app.removeListener('browser-window-created',observe)
+        resolve({win:window,loaded:Promise.resolve()})
+      })
+    }
+    app.on('browser-window-created',observe)
+  })
   await import(pathToFileURL(path.join(__dirname, '../dist-electron/main.cjs')).href)
   const { win, loaded } = await created
   win.setSize(1280, 800)
