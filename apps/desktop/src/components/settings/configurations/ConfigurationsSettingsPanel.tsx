@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, GitCommitHorizontal, MessageSquare, Minimize2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, GitCommitHorizontal, MessageCircle, Minimize2 } from 'lucide-react'
 import { formatReasoningEffort, type AiTaskModelSelection } from '../../../shared/ai'
 import type { ContextCompactionSettings } from '../../../shared/contextCompaction'
 import { CompactNumberField } from '../shared/CompactNumberField'
@@ -165,7 +165,7 @@ export function ConfigurationsSettingsPanel({ settings, onUpdate, ai }: Settings
       <SettingsSection title="Configuration">
         <Button variant="ghost" className={styles.card} onClick={() => setOpen('chat')} aria-label="Configure default chat model">
           <span className={identity.identity}>
-            <span className={identity.logo} aria-hidden="true"><MessageSquare /></span>
+            <span className={identity.logo} aria-hidden="true"><MessageCircle /></span>
             <span className={identity.copy}>
               <span className={identity.title}>Default chat model</span>
               <span className={identity.subtitle}>{defaultSummary}</span>

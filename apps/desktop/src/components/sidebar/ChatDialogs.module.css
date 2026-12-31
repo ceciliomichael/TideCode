@@ -1,6 +1,6 @@
 .palette[data-size="lg"] {
   --ss-command-results-height: auto;
-  width: min(640px, calc(100% - 32px));
+  width: min(720px, calc(100% - 32px));
   --editor-palette-row-height: 36px;
   --editor-palette-row-radius: 10px;
   --ss-command-item-gap: 8px;
@@ -30,7 +30,7 @@
 }
 
 .palette :global([data-command-results]) {
-  max-height: min(520px, calc(90dvh - 96px));
+  max-height: min(480px, calc(90dvh - 96px));
   --command-results-padding: 6px;
 }
 

@@ -1,4 +1,4 @@
-import { LoaderCircle, MessageSquareText } from 'lucide-react'
+import { LoaderCircle, MessageCircle } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { EditorTabs, type EditorTab } from '../ui/components/editor-tabs/EditorTabs'
 import { Dialog } from '../ui/components/dialog/Dialog'
@@ -41,7 +41,7 @@ export function EditorChatTabHeader({ tabs, active, actions, onSelect, onClose, 
         ...tab, tooltip: tab.label, labelClassName: styles.label,
         icon: (runningUntil ?? 0) > now
           ? <LoaderCircle size={14} className={styles.spinner} data-chat-tab-running aria-hidden="true" />
-          : <MessageSquareText size={14} />,
+          : <MessageCircle size={14} />,
       }))}
       value={active} onValueChange={onSelect} onClose={onClose}
       onDoubleClick={event => beginRename(event.target)}

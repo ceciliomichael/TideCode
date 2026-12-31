@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
+import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, MessageCircle, Search, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
 import { ALL_PROJECTS, UNASSIGNED_PROJECT, type ChatProject, type Conversation } from '../../hooks/useConversations'
 import type { AppLanguage } from '../../hooks/useAppSettings'
 import { projectLocationHint } from '../../shared/projectWorkspace'
@@ -68,6 +68,7 @@ export function NewChatDialog({
     return {
       id: 'thread-' + conversation.id,
       label: conversation.title,
+      icon: <MessageCircle />,
       current: conversation.id === activeThreadId,
       description: editorView ? undefined : projects.find(project => project.id === conversation.projectId)?.rootPath ?? 'Unassigned',
       descriptionTruncate: editorView ? undefined : 'middle',
@@ -134,6 +135,7 @@ export function NewChatDialog({
         historyItems.push({
           id: 'thread-' + thread.id,
           label: thread.title,
+          icon: <MessageCircle />,
           current: thread.id === activeThreadId,
           group,
           onSelect: () => onSelectChat(thread.id),
@@ -165,6 +167,7 @@ export function NewChatDialog({
       if (!threads.length) {
         historyItems.push({ id: 'history-empty', group, disabled: true,
           label: terms.length ? 'No matching threads' : archived ? 'No archived threads' : 'No conversations yet',
+          icon: terms.length ? <Search /> : archived ? <Archive /> : <MessageCircle />,
           onSelect: () => {} })
       }
     } else {

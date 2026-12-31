@@ -2964,7 +2964,7 @@ app.whenReady().then(async () => {
       async function checkPalette(selector) {
         assert.deepEqual(await rowSize(selector), [36, '10px'])
         await checkTransientHover(selector,'Command palette '+selector)
-        assert.ok(await js(`(() => { const panel = document.querySelector('dialog[open]'); const row = panel.querySelector(${JSON.stringify(selector)}); const search = panel.querySelector('[data-command-search] input'); return panel.getBoundingClientRect().width <= 640.5 && Math.abs(search.getBoundingClientRect().height - 40) < 1 && getComputedStyle(row).fontSize === '14px' })()`), 'Shared compact command palette geometry')
+        assert.ok(await js(`(() => { const panel = document.querySelector('dialog[open]'); const row = panel.querySelector(${JSON.stringify(selector)}); const search = panel.querySelector('[data-command-search] input'); return panel.getBoundingClientRect().width <= 720.5 && Math.abs(search.getBoundingClientRect().height - 40) < 1 && getComputedStyle(row).fontSize === '14px' })()`), 'Shared compact command palette geometry')
         assert.ok(await js(`(() => { const row=document.querySelector(${JSON.stringify(selector)}); const css=getComputedStyle(row); return css.paddingInlineStart==='14px' && css.paddingInlineEnd==='14px' })()`), 'Entire clickable row has equal larger inner padding')
       }
       await click('Filter threads')
@@ -8177,7 +8177,7 @@ app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('section[aria-label=\"AI conversation\"]').getBoundingClientRect().height > 100"))
     assert.ok(await js("document.querySelector('nav[aria-label=\"Workspace activity\"]').getBoundingClientRect().width > 30"))
     await click('Chat history')
-    assert.ok(await js(`document.querySelector('dialog[open]').getBoundingClientRect().width <= 640`))
+    assert.ok(await js(`document.querySelector('dialog[open]').getBoundingClientRect().width <= 720`))
     await closeDialog()
     win.setSize(1280, 800)
     await wait(150)
@@ -8203,7 +8203,7 @@ app.whenReady().then(async () => {
       assert.deepEqual(await rowSize(selector), [36, '10px'])
     }
     const launcherThreadRow = await threadRowMetrics()
-    assert.equal(launcherThreadRow.icon, false)
+    assert.equal(launcherThreadRow.icon, true)
     await pressPaletteKey('ArrowDown')
     assert.equal(await activePaletteOption(), 'settings')
     await pressPaletteKey('ArrowDown')

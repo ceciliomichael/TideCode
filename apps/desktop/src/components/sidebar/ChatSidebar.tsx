@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, ChevronDown, Folder, FolderPlus, ListFilter, MessageSquare, Search, Settings } from 'lucide-react'
+import { Archive, ChevronDown, Folder, FolderPlus, ListFilter, MessageCircle, Search, Settings } from 'lucide-react'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { DropdownMenu } from '../ui/components/dropdown-menu/DropdownMenu'
 import { EmptyState } from '../ui/components/empty-state/EmptyState'
@@ -49,7 +49,7 @@ export function ConversationRows({
           className={styles.empty}
           title={searching ? 'No matching threads' : archived ? 'No archived threads' : 'No conversations yet'}
           description={searching ? 'Try a different search.' : archived ? 'Archived threads appear here.' : 'Start a new chat to see it here.'}
-          icon={searching ? <Search size={16} /> : archived ? <Archive size={16} /> : <MessageSquare size={16} />}
+          icon={searching ? <Search size={16} /> : archived ? <Archive size={16} /> : <MessageCircle size={16} />}
         />
       )}
     </SidebarContent>

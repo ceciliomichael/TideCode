@@ -49,6 +49,7 @@ app.whenReady().then(async () => {
   const getThreads = () => js(async () => (await window.tidecodeChatHistory.list()).value)
   const savedState = () => {try{return JSON.parse(fs.readFileSync(path.join(home,'.tidecode','workspace-state.json'),'utf8'))}catch{return {}}}
   await until(() => js(() => document.body.innerText.includes('Start a conversation')), 'initial app')
+  await until(()=>js(()=>!!document.querySelector('[aria-label="Conversation history"] svg.lucide-message-circle')),'unified chat empty state glyph')
   await label('Add project'); await until(() => js(() => document.body.innerText.includes('Start a conversation in Alpha')), 'Alpha added')
   picked = beta; await label('Add project'); await until(() => js(() => document.body.innerText.includes('Start a conversation in Beta')), 'Beta added')
   const projects = await js(async () => (await window.tidecodeProjects.listProjects()).value)
@@ -120,8 +121,8 @@ app.whenReady().then(async () => {
   await click('button','Saved Alpha conversation'); await content('Saved Alpha conversation')
   await label('Filter threads'); await click('[role="menuitem"]','All threads'); await filter('Projects (All threads)'); await content('Saved Alpha conversation')
   await label('New chat')
-  const recentRows=await js(()=>[...document.querySelectorAll('dialog[open] [role="group"][aria-label="Recent threads"] [role="option"]')].map(el=>({icon:!!el.querySelector('[data-command-icon]'),current:el.getAttribute('aria-current')==='true',path:!!el.querySelector('[data-command-description]')})))
-  assert.ok(recentRows.length>=2&&recentRows.every(row=>!row.icon&&row.path))
+  const recentRows=await js(()=>[...document.querySelectorAll('dialog[open] [role="group"][aria-label="Recent threads"] [role="option"]')].map(el=>({icon:!!el.querySelector('[data-command-icon] svg.lucide-message-circle'),current:el.getAttribute('aria-current')==='true',path:!!el.querySelector('[data-command-description]')})))
+  assert.ok(recentRows.length>=2&&recentRows.every(row=>row.icon&&row.path))
   assert.ok(recentRows.some(row=>row.current),'Active recent thread remains highlighted')
   await click('[data-command-id]','New thread in...'); assert.deepEqual(await groupOrder(),['Actions','Projects']); await projectPicker(b.id)
   await filter('Projects (All threads)'); await until(()=>js(()=>document.body.innerText.includes('Start a conversation in Beta')),'Beta draft retains All threads')

@@ -184,16 +184,20 @@ async function run() {
       await store.checkpoint('activity-fixture-run','Visible final answer',reasoning,10,1,{id:'activity-fixture-run',type:'completed'})
     }finally{await store.close()}
   }
-  const opened = new Promise(resolve => app.once('browser-window-created', (_, win) => {
-    win.hide()
-    win.setSize(1280, 800)
-    win.webContents.setBackgroundThrottling(false)
-    const loaded = new Promise((done, reject) => {
-      win.webContents.once('did-finish-load', done)
-      win.webContents.once('did-fail-load', (_, code, reason) => reject(Error(code + ': ' + reason)))
-    })
-    resolve({ win, loaded })
-  }))
+  const opened = new Promise(resolve => {
+    const onWindow = (_, win) => {
+      win.setOpacity(0)
+      win.webContents.once('did-finish-load', () => {
+        if (!win.webContents.getURL().includes('/index.html')) return
+        app.removeListener('browser-window-created', onWindow)
+        win.hide()
+        win.setSize(1280, 800)
+        win.webContents.setBackgroundThrottling(false)
+        resolve({ win, loaded: Promise.resolve() })
+      })
+    }
+    app.on('browser-window-created', onWindow)
+  })
   await import(pathToFileURL(path.join(__dirname, '../dist-electron/main.cjs')).href)
   const { win, loaded } = await opened
   const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(...' + JSON.stringify(args) + ')')
@@ -349,8 +353,10 @@ async function run() {
     return
   }
   async function assertDescriptiveCommandLayout() {
+    const dimensions=await js(()=>{const dialog=document.querySelector('dialog[open]'),results=dialog.querySelector('[data-command-results]'),row=dialog.querySelector('[data-command-id="thread-memory-chat-0"]');return {width:parseFloat(getComputedStyle(dialog).width),expected:Math.min(720,innerWidth-32),maxHeight:parseFloat(getComputedStyle(results).maxHeight),glyph:!!row.querySelector('svg.lucide-message-circle')}})
+    assert.ok(Math.abs(dimensions.width-dimensions.expected)<1&&dimensions.maxHeight<=480&&dimensions.glyph,JSON.stringify(dimensions))
     const icon=await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),svg=row?.querySelector('svg');return {width:svg&&parseFloat(getComputedStyle(svg).width),height:svg&&parseFloat(getComputedStyle(svg).height),description:!!row?.querySelector('[data-command-description]')}})
-    assert.deepEqual(icon,{width:20,height:20,description:true})
+    assert.deepEqual(icon,{width:14,height:14,description:true})
     const twoLineLayout=await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),icon=row.querySelector('[data-command-icon]').getBoundingClientRect(),label=row.querySelector('[data-command-label]').getBoundingClientRect(),description=row.querySelector('[data-command-description]').getBoundingClientRect();return {left:Math.abs(icon.left-description.left),center:Math.abs(icon.top+icon.height/2-label.top-label.height/2),below:description.top-icon.bottom}})
     assert.ok(twoLineLayout.left<1&&twoLineLayout.center<1&&twoLineLayout.below>=-.5,JSON.stringify(twoLineLayout))
   }
@@ -386,7 +392,7 @@ async function run() {
     await click('[data-command-id="'+resizeProjectId+'"]')
     await label('Chat history')
     await until(()=>!!document.querySelector('[data-command-id="thread-memory-chat-0"]'))
-    assert.ok(await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),pin=document.querySelector('[data-command-id="pin-thread-memory-chat-0"]'),archive=document.querySelector('[data-command-id="archive-thread-memory-chat-0"]');return row.querySelector('[data-command-icon]')&&!row.querySelector('[data-command-primary]')&&pin?.querySelector('svg')&&archive?.querySelector('svg')&&pin.getBoundingClientRect().height===row.getBoundingClientRect().height&&archive.getBoundingClientRect().height===row.getBoundingClientRect().height}))
+    assert.ok(await js(()=>{const row=document.querySelector('[data-command-id="thread-memory-chat-0"]'),pin=document.querySelector('[data-command-id="pin-thread-memory-chat-0"]'),archive=document.querySelector('[data-command-id="archive-thread-memory-chat-0"]');return row.querySelector('[data-command-icon] svg.lucide-message-circle')&&!row.querySelector('[data-command-primary]')&&pin?.querySelector('svg')&&archive?.querySelector('svg')&&pin.getBoundingClientRect().height===row.getBoundingClientRect().height&&archive.getBoundingClientRect().height===row.getBoundingClientRect().height}))
     console.log('PASS: Chat recent descriptions beneath title icon, absolute paths with responsive middle truncation, single-line command alignment, and Editor history actions.')
     return
   }
