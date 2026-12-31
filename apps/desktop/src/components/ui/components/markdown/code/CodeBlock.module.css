@@ -1,0 +1,222 @@
+.block {
+  min-width: 0;
+  max-width: 100%;
+  position: relative;
+  background: var(--ss-code-surface);
+  border-radius: var(--ss-card-radius);
+  border: 1px solid var(--ss-line);
+  overflow: hidden;
+  font-family: var(--ss-font);
+}
+.header {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 12px;
+  background: var(--ss-code-surface, var(--ss-panel));
+  border-block-end: 1px solid var(--ss-line);
+  font:
+    var(--ss-weight-medium) var(--ss-font-size-control) / var(--ss-line-control)
+    var(--ss-font);
+}
+.languageIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  color: var(--ss-code-icon-light, var(--ss-muted));
+}
+.languageIcon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+:global([data-theme="dark"]) .languageIcon {
+  color: var(--ss-code-icon-dark, var(--ss-muted));
+}
+.filename {
+  composes: compact from "../../../styles/typography.module.css";
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--ss-weight-medium);
+}
+.copyOnly {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 8px;
+  display: flex;
+  z-index: 2;
+  background: var(--ss-code-surface);
+  border-radius: var(--ss-control-radius);
+}
+.actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.wrapButton.wrapButton[aria-pressed="true"],
+.wrapButton.wrapButton[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--ss-code-wrap-active, #dedede);
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ss-text);
+}
+:global([data-theme="dark"]) .block {
+  --ss-code-wrap-active: #3b3b3b;
+}
+@media (forced-colors: active) {
+  .wrapButton.wrapButton[aria-pressed="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+.viewer {
+  position: relative;
+  min-width: 0;
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-code-line-height) var(--ss-font-code, monospace);
+}
+.engine {
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+}
+.viewer:not([data-viewer-status="ready"]) > .engine {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.block[data-copy-only] .viewer {
+  padding-inline-end: calc(2 * var(--ss-control-height-sm) + 12px);
+  min-height: 36px;
+}
+.block[data-copy-only] .pre {
+  padding-inline-end: 0;
+}
+.engine :global(.monaco-editor),
+.engine :global(.monaco-editor-background),
+.engine :global(.monaco-editor .margin) {
+  background-color: var(--ss-code-surface);
+}
+.engine :global(.monaco-editor .margin) {
+  box-shadow: none;
+}
+.engine :global(.monaco-editor .line-numbers) {
+  font-variant-numeric: tabular-nums;
+}
+.engine :global(.monaco-editor .selected-text) {
+  border-radius: 0;
+}
+.engine :global(.monaco-editor-overlaymessage) {
+  display: none !important;
+}
+.addedLine {
+  background-color: var(--ss-green-bg);
+}
+.removedLine {
+  background-color: var(--ss-red-bg);
+}
+.highlightedLine {
+  background-color: var(--ss-selected);
+}
+/* Monaco splits whole-line highlights into separately composited gutter and
+   content rectangles. Their fractional-device-pixel join can show a seam.
+   Paint each highlight once underneath the transparent text canvas instead.
+   The outer engine clips the row to its actual viewport. */
+.engine :global(.monaco-editor .margin):has(:is(.addedLine, .removedLine, .highlightedLine)) {
+  contain: layout size style !important;
+  z-index: 0;
+}
+.engine:has(:is(.addedLine, .removedLine, .highlightedLine)) :global(.monaco-editor-background) {
+  background-color: transparent !important;
+}
+.engine :global(.margin .cmdr):is(.addedLine, .removedLine, .highlightedLine) {
+  width: 100vw;
+  pointer-events: none;
+}
+.engine :global(.view-overlays .cdr):is(.addedLine, .removedLine, .highlightedLine) {
+  background: none !important;
+}
+.viewerError {
+  display: block;
+  padding: 4px 12px;
+  font-size: var(--ss-font-size-control);
+  color: var(--ss-muted);
+}
+.pre {
+  margin: 0;
+  padding: var(--ss-code-padding-block) 0;
+  overflow: auto;
+  color: var(--ss-text);
+  background: var(--ss-code-surface);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-code-line-height) var(--ss-font-code, monospace);
+}
+.pre:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: color-mix(in srgb, var(--ss-code-surface), var(--ss-text) 8%);
+}
+.pre code {
+  font: inherit;
+  display: block;
+  min-width: max-content;
+  white-space: normal;
+}
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ss-code-line-gap);
+  padding-inline: var(--ss-code-padding-inline);
+  min-height: calc(1em * var(--ss-code-line-height));
+}
+.number {
+  flex: none;
+  inline-size: var(--ss-code-gutter, 2.4ch);
+  text-align: end;
+  color: var(--ss-muted);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.lineText {
+  white-space: pre;
+}
+.line[data-highlighted] {
+  background: var(--ss-selected);
+}
+.line[data-diff="added"] {
+  background: var(--ss-green-bg);
+}
+.line[data-diff="removed"] {
+  background: var(--ss-red-bg);
+}
+.token {
+  color: var(--ss-code-light, inherit);
+}
+:global([data-theme="dark"]) .token {
+  color: var(--ss-code-dark, inherit);
+}
+.block[data-wrap] .pre code {
+  min-width: 0;
+}
+.block[data-wrap] .lineText {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Large offscreen chat fences keep a single selectable text node until the
+   virtual viewer is actually needed. Its capped height remains stable. */
+.pre[data-raw-code] code {
+  white-space: pre;
+  padding-inline: var(--ss-code-padding-inline);
+}
+.block[data-wrap] .pre[data-raw-code] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

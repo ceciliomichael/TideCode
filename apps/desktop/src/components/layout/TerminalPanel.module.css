@@ -1,0 +1,71 @@
+.panel {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ss-panel);
+  border-top: 1px solid var(--ss-line);
+}
+
+.panel[hidden] { display: none; }
+.panel[data-maximized="true"] { border-top: 0; }
+.resizeGrip {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  height: 6px;
+  touch-action: none;
+  cursor: row-resize;
+}
+.resizeGrip[aria-disabled="true"] { pointer-events: none; }
+.resizeGrip:focus-visible { outline: 1px solid var(--ss-accent); outline-offset: -1px; }
+
+.header {
+  display: flex;
+  align-items: center;
+  flex: 0 0 40px;
+  min-width: 0;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  background: var(--ss-panel-2);
+  border-bottom: 1px solid var(--ss-line);
+}
+
+.title { display: flex; align-items: center; gap: 6px; font-size: var(--ss-font-size-small); }
+.header > [data-ss-tooltip-trigger] { margin-inline-start: auto; }
+.tabHeader { display: flex; flex: none; height: 40px; min-width: 0; box-sizing: border-box; border-bottom: 1px solid var(--ss-line); }
+.tabStrip { --ss-scrollbar-size: var(--ss-tab-scrollbar-size, 3px); display: flex; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
+.tab { position: relative; display: flex; flex: none; min-width: 128px; max-width: 320px; border-inline-end: 1px solid var(--ss-line); background: var(--ss-panel); user-select: none; }
+.tab[data-selected="false"]:hover { background: var(--ss-hover); }
+.tab[data-selected="true"]::before { content: ''; position: absolute; z-index: 1; inset-block-start: 0; inset-inline: 0; border-block-start: 2px solid color-mix(in srgb, var(--ss-text) 60%, transparent); pointer-events: none; }
+.tab[data-moving="true"] { opacity: .4; }
+.tab[data-drop]::after { content: ''; position: absolute; z-index: 1; inset-block: 0; width: 2px; background: var(--ss-accent); pointer-events: none; }
+.tab[data-drop="before"]::after { inset-inline-start: 0; }
+.tab[data-drop="after"]::after { inset-inline-end: 0; }
+.tabLabel.tabLabel { flex: 1 1 auto; justify-content: start; align-self: stretch; height: auto; min-width: 0; min-height: 0; padding: 0 2px 0 12px; gap: 6px; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--ss-muted); cursor: grab; }
+.tabTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ss-weight-regular); }
+.tabLabel > svg { flex: none; }
+.tabLabel.tabLabel:active { cursor: grabbing; }
+.tabLabel.tabLabel:hover, .tabLabel.tabLabel[aria-selected="true"] { background: transparent; color: var(--ss-text); }
+.closeCell { display: grid; place-items: center; flex: 0 0 36px; }
+.closeCell .tabClose.tabClose { width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; color: var(--ss-muted); }
+.closeCell .tabClose.tabClose > svg { width: 14px; height: 14px; }
+.tabActions { display: flex; flex: none; align-items: center; padding-inline: 4px 8px; gap: 2px; background: var(--ss-panel); }
+.tabAction.tabAction { width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; color: var(--ss-muted); }
+.sessionPane { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.sessionPane[hidden] { display: none; }
+.emulator { flex: 1; min-height: 0; overflow: hidden; margin: 6px 8px 4px; }
+.emulator > :global(.xterm) { height: 100%; }
+/* Fitted text rows leave a fractional gutter. Match xterm's viewport fallback to the pane. */
+.emulator :global(.xterm .xterm-viewport) { background-color: var(--ss-panel); }
+/* xterm owns scroll behavior; match its scrollbar paint to the shared theme. */
+@media (forced-colors: none) {
+  .emulator :global(.xterm .xterm-scrollable-element > .scrollbar > .slider) { background: var(--ss-scrollbar-thumb); }
+  .emulator :global(.xterm .xterm-scrollable-element > .scrollbar > .slider:hover),
+  .emulator :global(.xterm .xterm-scrollable-element > .scrollbar > .slider.active) { background: var(--ss-scrollbar-thumb-hover); }
+}
+.empty { display: grid; place-items: center; flex: 1; min-height: 0; overflow: auto; text-align: center; }
+.status { display: flex; align-items: center; justify-content: space-between; margin: 0; gap: 8px; padding: 4px 8px; color: var(--ss-muted); font-size: var(--ss-font-size-small); }

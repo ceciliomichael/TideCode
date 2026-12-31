@@ -1,0 +1,77 @@
+.header {
+  padding-bottom: 4px;
+}
+
+
+.projectRow {
+  --ss-control-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.filterMenu :global([role="menu"][data-ss-floating]) {
+  --ss-menu-radius: 10px;
+  --ss-menu-item-radius: 6px;
+  min-width: min(172px, var(--ss-floating-width, calc(100vw - 16px)));
+  font: var(--ss-weight-regular) 13px/18px var(--ss-font);
+}
+
+.filterMenu :global([role="menu"] > [role="presentation"]) {
+  padding: 4px;
+  gap: 2px;
+}
+
+.filterMenu :global([role="menu"] [role="group"]),
+.filterMenu :global([role="menu"] [role="group"] > [role="presentation"]) {
+  gap: 2px;
+}
+
+.filterMenu :global([role="menuitem"]) {
+  min-height: 28px;
+  padding: 5px 8px;
+}
+
+.filterMenu :global([role="group"] > [aria-hidden="true"]) {
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.projectSelector {
+  flex: 1;
+  min-width: 0;
+}
+
+.projectSelector button {
+  width: 100%;
+  min-height: 36px;
+  border-radius: 10px;
+  font-weight: var(--ss-weight-strong);
+  color: var(--ss-text);
+}
+
+.projectSelector button > :last-child {
+  margin-inline-start: auto;
+}
+
+.history {
+  padding-top: 4px;
+}
+
+.history > :has(> .empty) {
+  min-height: 100%;
+}
+
+.empty {
+  margin-block: auto;
+}
+
+.footer {
+  padding-bottom: 12px;
+}
+
+.footer [data-sidebar-item] {
+  color: var(--ss-text);
+}

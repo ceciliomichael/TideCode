@@ -1,0 +1,114 @@
+.image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--ss-control-radius);
+}
+.imagePreview {
+  display: inline-block;
+  max-width: 100%;
+}
+.imageButton {
+  display: block;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: zoom-in;
+  border-radius: var(--ss-control-radius);
+}
+.imageButton:focus-visible:where(:not([data-ss-input="pointer"] *)),
+.action:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: var(--ss-focus-surface);
+}
+.imageButton:focus-visible:where(:not([data-ss-input="pointer"] *)) .image {
+  opacity: 0.8;
+}
+.figure {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  min-width: 0;
+}
+.caption {
+  text-align: center;
+  font-size: 0.875em;
+  color: var(--ss-muted);
+}
+.video,
+.audio {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  border-radius: var(--ss-control-radius);
+}
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.attachment > img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  flex: none;
+}
+.fileIcon {
+  display: grid;
+  place-items: center;
+  background: var(--ss-panel-2);
+  border-radius: var(--ss-control-radius);
+  width: 36px;
+  height: 36px;
+  flex: none;
+  color: var(--ss-muted);
+}
+.fileText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-line-control) var(--ss-font);
+}
+.fileText > :is(strong, a) {
+  font-weight: var(--ss-weight-medium);
+}
+.fileText small {
+  color: var(--ss-muted);
+  font-size: var(--ss-font-size-small);
+  line-height: var(--ss-line-small);
+}
+.downloadWrap {
+  flex: none;
+}
+.download {
+  composes: button ghost sm icon from "../../button/Button.module.css";
+  text-decoration: none;
+}
+.action {
+  color: var(--ss-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Source-preserving paragraphs treat images as phrasing content. A block
+   image plus an explicit break would otherwise create an extra line box. */
+:global([data-preserve-whitespace]) p .image {
+  display: inline-block;
+  vertical-align: bottom;
+}
+:global([data-preserve-whitespace]) .imagePreview {
+  display: block;
+  width: fit-content;
+}
+:global([data-preserve-whitespace]) .figure {
+  gap: 0;
+}
+:global([data-preserve-whitespace]) .figure > .caption {
+  margin-block-start: 8px;
+}

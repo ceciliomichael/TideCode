@@ -1,0 +1,310 @@
+.panel {
+  --source-surface: var(--ss-bg);
+  --source-file-row-height: 32px;
+  --commit-divider: color-mix(in srgb, var(--ss-accent) 26%, var(--ss-line));
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--ss-text);
+  background: var(--source-surface);
+}
+:global([data-theme="dark"]) .panel { --commit-divider: rgb(255 255 255 / 26%); }
+.body { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+.changes, .history {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.changes[data-open="false"], .history[data-open="false"] { flex: none; }
+.sectionToggle, .fileHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  color: var(--ss-muted);
+  cursor: pointer;
+  text-align: start;
+  text-transform: uppercase;
+  font: 600 11px/1.2 var(--ss-font);
+  letter-spacing: .15em;
+}
+.sectionToggle, .fileHeading { flex: 1; min-width: 0; padding-inline: 16px; }
+.changesHeading {
+  display: flex;
+  flex: 0 0 var(--source-file-row-height);
+  align-items: center;
+  gap: 8px;
+  padding-inline-end: 8px;
+}
+.changesHeading > .sectionToggle { align-self: stretch; padding-inline-end: 0; }
+.chevron { flex: none; color: var(--ss-muted); }
+.chevron[data-open="false"] { rotate: -90deg; }
+.changeContent {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  border-block-start: 1px solid var(--ss-line);
+}
+.changeContent[data-attached="true"] { border-block-start: 0; }
+.changeContent[hidden], .historyList[hidden] { display: none; }
+.commit { padding: 12px 16px; border-block-end: 1px solid var(--ss-line); }
+.commit textarea {
+  resize: none;
+  border-radius: 12px;
+  border-color: var(--ss-line);
+  font-size: 13px;
+  line-height: 18px;
+}
+.commitActions { --commit-main-width: 64px; --commit-menu-width: 28px; --commit-action-width: calc(var(--commit-main-width) + var(--commit-menu-width)); display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
+.commitActions button { font-size: 12px; }
+/* Retain the primary surface; muted content distinguishes disabled actions. */
+.commitActions button:disabled {
+  opacity: 1;
+  background: var(--ss-primary);
+  color: color-mix(in srgb, var(--ss-primary-text) 55%, var(--ss-primary));
+}
+.commitActions > button,
+.commitActions .split > button,
+.commitActions .split button[aria-haspopup="menu"] { box-shadow: none; height: 28px; min-height: 28px; padding-block: 3px; padding-inline: 8px; }
+.split { display: flex; align-items: stretch; }
+.split > button:first-child { width: var(--commit-main-width); min-width: var(--commit-main-width); border-start-end-radius: 0; border-end-end-radius: 0; }
+/* Generation is cancellable; replace the useless split menu with one Stop
+   surface while preserving the combined width and the Advanced alignment. */
+.split[data-generating="true"] > button:first-child {
+  width: var(--commit-action-width);
+  min-width: var(--commit-action-width);
+  border-radius: var(--ss-control-radius);
+}
+.commitActions .split[data-generating="true"] > button:disabled {
+  opacity: 1; background: var(--ss-red-bg); color: var(--ss-red);
+}
+.split[data-generating="true"] > button:hover:not(:disabled) {
+  --button-background: color-mix(in srgb, var(--ss-red-bg), var(--ss-red) 8%);
+}
+.split > div button[aria-haspopup="menu"] {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid var(--commit-divider);
+  min-width: var(--commit-menu-width);
+  width: var(--commit-menu-width);
+  padding-inline: 0;
+}
+.commitActions button.syncButton { min-width: 116px; height: 28px; min-height: 28px; padding: 3px 8px; box-shadow: none; }
+.commitActions .syncButton[data-syncing="true"] { width: var(--commit-action-width); min-width: var(--commit-action-width); flex: none; }
+.commitActions .syncButton[data-syncing="true"]:disabled { opacity: 1; background: var(--ss-red-bg); color: var(--ss-red); }
+.syncCount { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.commitMenu :global([role="menu"][data-ss-floating]) { min-width: 144px; --ss-menu-radius: 9px; }
+.commitMenu :global([role="menu"] > [role="presentation"]) { padding: 4px; gap: 2px; }
+.commitMenu :global([role="menuitem"]) { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.files, .historyList { flex: 1; min-height: 0; overflow: auto; }
+/* A pinned heading must not fade under the top edge mask. */
+.files { --workspace-edge-top: 0px !important; scroll-padding-block-start: var(--source-file-row-height); }
+.fileHeader, .historyHeader { display: flex; align-items: center; flex: none; gap: 4px; }
+.historyHeader { box-sizing: border-box; height: var(--source-file-row-height); }
+.fileHeader {
+  --file-header-end: 12px;
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--source-surface);
+  box-sizing: border-box;
+  height: var(--source-file-row-height);
+  padding-inline-end: calc(var(--file-header-end) + 21px);
+  border-block-end: 1px solid var(--ss-line);
+}
+/* Separate the last staged file from Changes, but do not double the
+   previous header's bottom border when collapsed or the commit divider
+   when Changes is pinned to the top of the scroll viewport. */
+.files:not([data-sticky-section="unstaged"]) .fileHeader[data-section-divider="true"] {
+  border-block-start: 1px solid var(--ss-line);
+}
+/* Flatten the groups into one scroll track. The current header sits above the
+   incoming header until its start crosses the viewport edge. */
+.fileSection { display: contents; }
+.files[data-sticky-section="staged"] [data-git-file-header="staged"],
+.files[data-sticky-section="unstaged"] [data-git-file-header="unstaged"] { z-index: 2; }
+.fileChevron {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: calc(var(--file-header-end) - 4px);
+  display: grid;
+  width: 21px;
+  place-items: center;
+}
+.fileHeading { align-self: stretch; padding-inline-end: 0; }
+.textAction {
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  color: var(--ss-muted);
+  white-space: nowrap;
+  font: 500 11px/1.2 var(--ss-font);
+  cursor: pointer;
+}
+.textAction:hover { color: var(--ss-text); }
+.count {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #e1e5e2;
+  color: var(--ss-text);
+  letter-spacing: 0;
+  font: 500 10px/1 var(--ss-font);
+}
+:global([data-theme="dark"]) .count { background: #2c2c30; }
+.count[data-multiple-digits="true"] { width: auto; min-width: 16px; padding-inline: 5px; }
+.count > span { font-variant-numeric: tabular-nums; text-box: trim-both cap alphabetic; }
+.fileRow { content-visibility: auto; contain-intrinsic-block-size: var(--source-file-row-height); position: relative; display: flex; min-width: 0; height: var(--source-file-row-height); align-items: center; gap: 4px; padding-inline-start: 12px; }
+.fileRow:hover, .fileRow:focus-within, .historyRow:hover { background: var(--ss-hover); }
+.fileHint.fileHint { display: flex; flex: 1; min-width: 0; }
+.fileHint > span:first-child { flex: 1; min-width: 0; }
+.files .fileHint.fileHint > [role="tooltip"][data-ss-floating][popover],
+.actionHint.actionHint > [role="tooltip"][data-ss-floating][popover] {
+  max-width: min(520px, var(--ss-floating-width, calc(100vw - 16px)));
+}
+.discardConfirm.discardConfirm {
+  border-color: transparent;
+  box-shadow: none;
+}
+.discardConfirm.discardConfirm:hover:not(:disabled) {
+  --button-background: color-mix(in srgb, var(--ss-red-bg), var(--ss-red) 10%);
+  box-shadow: none;
+}
+.discardConfirm:focus-visible { outline: 2px solid var(--ss-focus); outline-offset: 2px; }
+.fileRow .fileSelect { padding-inline-end: 32px; }
+.fileRow:has(.fileActions) .fileSelect { padding-inline-end: 56px; }
+.fileRow:has(.fileActions > :nth-child(2)) .fileSelect { padding-inline-end: 84px; }
+.fileSelect {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  height: var(--source-file-row-height);
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+  font: 400 13px/18px var(--ss-font);
+}
+.fileSelect svg { flex: none; }
+.fileName, .folder, .subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder { color: var(--ss-muted); font-size: 11px; }
+.fileActions { position: absolute; inset-block: 0; inset-inline-end: 26px; display: flex; align-items: center; gap: 2px; opacity: 0; }
+.fileRow:hover .fileActions, .fileRow:focus-within .fileActions { opacity: 1; }
+.fileStatus { position: absolute; inset-inline-end: 12px; pointer-events: none; width: 1em; text-align: center; font-size: 10px; font-weight: 700; }
+.fileStatus[data-status="A"] { color: var(--ss-green); }
+.fileStatus[data-status="M"] { color: var(--ss-amber); }
+.fileStatus[data-status="D"] { color: var(--ss-red); }
+.fileStatus[data-status="R"] { color: var(--ss-accent); }
+.fileStatus[data-status="U"] { color: var(--ss-red); }
+.iconButton.iconButton { min-height: 26px; height: 26px; width: 26px; }
+.resize {
+  flex: 0 0 4px;
+  margin-block: -2px;
+  margin-inline-end: 8px;
+  position: relative;
+  z-index: 1;
+  cursor: row-resize;
+  touch-action: none;
+}
+.resize:focus-visible { outline: 1px solid var(--ss-accent); outline-offset: -1px; }
+.historyHeader { border-block-start: 1px solid var(--ss-line); padding-inline-end: 8px; }
+.history[data-open="true"] > .historyHeader,
+.changes[data-open="false"] + .history > .historyHeader { border-block-end: 1px solid var(--ss-line); }
+.historyHeader > button { align-self: stretch; min-width: max-content; }
+.historyActions { display: flex; min-width: 0; align-items: center; gap: 1px; }
+.historyHint.historyHint { display: flex; }
+.historyHint > span:first-child { flex: 1; min-width: 0; }
+.historyRow {
+  display: flex;
+  height: var(--source-file-row-height);
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+  width: 100%;
+  padding: 0 8px 0 0;
+  background: transparent;
+  border: 0;
+  color: var(--ss-text);
+  cursor: pointer;
+  font: 500 13px/20px var(--ss-font);
+  text-align: start;
+}
+.historyRow[data-selected="true"] { background: var(--ss-selected); }
+.historyRow > svg { flex: none; }
+.historyRow > svg:last-child { color: var(--ss-muted); }
+.subject { flex: 1; margin-inline-end: 8px; }
+.details { position: relative; }
+.details > .fileRow { padding-inline-start: 0; }
+.details .fileSelect { padding-inline-start: var(--history-file-indent); }
+.continuation { position: absolute; z-index: 1; inset-block: 0; inset-inline-start: 0; pointer-events: none; }
+.continuation svg { display: block; }
+.historyHint.historyHint > [role="tooltip"][data-ss-floating][popover] {
+  max-width: min(420px, var(--ss-floating-width, calc(100vw - 24px)));
+  padding: 0;
+  border: 1px solid var(--ss-line);
+  border-radius: 12px;
+  background: var(--ss-panel);
+  box-shadow: 0 10px 30px oklch(0.19 0 0 / 6%);
+}
+:global([data-theme="dark"]) .historyHint.historyHint > [role="tooltip"][data-ss-floating][popover] {
+  box-shadow: 0 14px 34px oklch(0 0 0 / 32%);
+}
+.commitTooltip { text-align: start; color: var(--ss-text); line-height: 16px; }
+.commitTipAuthor, .commitTipBody, .commitTipHash { padding-inline: 10px; }
+.commitTipAuthor { display: grid; padding-block: 6px; border-block-end: 1px solid color-mix(in srgb, var(--ss-line) 80%, transparent); }
+.commitTipAuthor strong { font-size: 13px; line-height: 18px; font-weight: 600; }
+.commitTipAuthor span, .commitTipHash, .commitTipStats, .commitTipBody ul { color: var(--ss-muted); }
+.commitTipBody { display: grid; gap: 5px; padding-block: 7px; }
+.commitTipSubject { font-size: 13px; line-height: 18px; font-weight: 500; }
+.commitTipBody ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 17px; }
+.commitTipBody li { display: flex; align-items: start; gap: 8px; }
+.commitTipBody li::before { content: ''; flex: 0 0 4px; height: 4px; margin-top: 4px; border-radius: 50%; background: color-mix(in srgb, var(--ss-muted) 70%, transparent); }
+.commitTipStats { margin: 0; padding-block-start: 6px; border-block-start: 1px solid color-mix(in srgb, var(--ss-line) 70%, transparent); }
+.commitTipStats span:first-of-type { color: var(--ss-green); }
+.commitTipStats span:last-of-type { color: var(--ss-red); }
+.commitTipHash { padding-block: 6px; border-block-start: 1px solid color-mix(in srgb, var(--ss-line) 80%, transparent); }
+.notice, .clean { margin: 0; padding: 6px 12px; color: var(--ss-muted); font-size: 11px; }
+.notice { border-block-start: 1px solid var(--ss-line); }
+.sectionName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editorDiff {
+  /* Full-file tabs use the workspace CodeEditor defaults, not chat Markdown's
+     larger embedded code-viewer typography. */
+  --ss-font-size-control: 13px;
+  --ss-code-line-height: 20px;
+  --ss-code-padding-block: 6px;
+  --ss-code-padding-inline: 8px;
+  --ss-code-surface: var(--ss-panel);
+  flex: 1; min-height: 0; min-width: 0; overflow: auto; background: var(--ss-panel);
+}
+.editorDiff :global([data-diff-viewer][data-layout="stacked"]) { border-block-end: 0; }
+.editorDiff :global(.monaco-editor .diff-hidden-lines:not(.diff-hidden-lines-disclosure) > :is(.top, .bottom)) {
+  display: none;
+}
+.editorDiff :global(.monaco-editor .diff-hidden-lines:not(.diff-hidden-lines-disclosure) > .center) {
+  grid-row: 2;
+}
+@container (max-width: 228px) {
+  .sectionToggle, .fileHeading { padding-inline-start: 8px; }
+  .historyHeader { padding-inline-end: 4px; }
+  .historyHeader > button { min-width: 0; gap: 4px; padding-inline-end: 0; letter-spacing: .08em; }
+  .historyActions { flex: none; gap: 0; }
+  .historyActions .iconButton.iconButton { width: 20px; }
+  .fileHeader { --file-header-end: 6px; }
+  .commit { padding-inline: 8px; }
+}

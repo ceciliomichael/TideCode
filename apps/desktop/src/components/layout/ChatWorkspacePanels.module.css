@@ -1,0 +1,15 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ss-panel-2);
+  border-inline-start: 1px solid var(--ss-line);
+}
+
+.empty { display: grid; place-items: center; flex: 1; min-height: 0; overflow: auto; padding-inline: 8px; text-align: center; }
+
+.content { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+
+.content > [aria-label="Source Control"] { --source-surface: var(--ss-panel); }

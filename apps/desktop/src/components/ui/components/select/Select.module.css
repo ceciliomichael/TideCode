@@ -1,0 +1,17 @@
+.wrap {
+  min-width: 0;
+  width: 100%;
+}
+
+.native {
+  display: none;
+}
+
+.error {
+  display: block;
+  margin-top: 6px;
+  color: var(--ss-red);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-small) / var(--ss-line-small)
+    var(--ss-font);
+}

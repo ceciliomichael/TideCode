@@ -1,0 +1,52 @@
+# SoftSurfaceUI
+
+Source-owned React and TypeScript components with CSS Modules and shared design tokens. Requires Node.js 20+, React 19 and CSS Modules support.
+
+## Install
+
+Run from the application root containing package.json.
+
+```bash
+npx softsurface-ui@latest init
+npx softsurface-ui@latest init --css src/styles/main.css
+npx softsurface-ui@latest list
+npx softsurface-ui@latest add button input card
+npx softsurface-ui@latest add --all
+npx softsurface-ui@latest --help
+```
+
+Initialize only if softsurface.json does not exist. Use either init command; specify --css only when needed, using the actual global stylesheet path. Use add with selected registry IDs, or add --all to copy the entire library. Install dependencies printed by the CLI; it does not modify package.json. Pin the CLI version for reproducible installs. The catalog below reflects this source checkout; use list to confirm IDs available in your installed CLI version.
+
+## Build from source
+
+1. Inspect softsurface.json, package.json and existing UI files. The default component directory is src/components/ui.
+2. Read the relevant installed TSX files, exported types and CSS Modules. These are the source of truth for imports, props, variants and behavior. Do not read the entire documentation first.
+3. Reuse existing components and supported composition. Use actual local import paths, not a runtime softsurface-ui package import.
+4. Ensure the copied styles/globals.css is imported once; it loads tokens.css. Use shared CSS variables and preserve accessible names, keyboard behavior and native form semantics.
+5. Consult documentation only if the local source is insufficient, such as for complex diagram or Markdown syntax.
+
+## Update and verify
+
+```bash
+npx softsurface-ui@latest diff button
+npx softsurface-ui@latest diff
+npx softsurface-ui@latest update button
+npx softsurface-ui@latest update
+```
+
+With no IDs, diff and update operate on all installed entries; they do not accept --all. Review the diff and update only when needed. Add and update accept --overwrite, but never use it without explicit permission because it can replace customized files. Run the application's relevant typecheck, tests and build.
+
+## Component list
+
+All 156 installable registry IDs (source CLI 0.2.14). Pass IDs directly to add.
+
+- **Actions:** `button`, `button-group`, `dropdown-menu`, `find-replace`, `icon-button`, `toggle`, `toggle-group`
+- **Forms:** `calendar`, `checkbox`, `code-editor`, `color-picker`, `date-picker`, `date-range-picker`, `date-time-picker`, `dropdown`, `form-field`, `input`, `number-input`, `questionnaire`, `radio-group`, `range-slider`, `select`, `slider`, `switch`, `textarea`, `time-picker`
+- **Data display:** `accordion`, `avatar`, `badge`, `card`, `empty-state`, `progress`, `resizable`, `separator`, `skeleton`, `table`
+- **Overlays:** `alert-dialog`, `command-palette`, `dialog`, `drawer`, `popover`, `tooltip`
+- **Navigation:** `breadcrumb`, `pagination`, `sidebar`, `stepper`, `tabs`
+- **Feedback:** `alert`, `spinner`, `toast`
+- **Markdown:** `code-block`, `component-preview`, `file-attachment`, `file-tree`, `keyboard-shortcut`, `markdown`, `markdown-callout`, `markdown-card`, `markdown-details`, `markdown-heading`, `markdown-image`, `markdown-list`, `markdown-math`, `markdown-steps`, `markdown-table`, `markdown-tabs`, `markdown-video`, `property-table`, `table-of-contents`
+- **Diagram:** `actor-node`, `class-node`, `database-node`, `decision-node`, `diagram`, `diagram-node`, `entity-node`, `fork-node`, `join-node`, `process-node`, `state-node`, `terminal-node`, `use-case-node`
+- **Charts:** `area-chart`, `box-plot-chart`, `bubble-chart`, `donut-chart`, `funnel-chart`, `gantt-chart`, `gauge-chart`, `heatmap-chart`, `histogram-chart`, `pie-chart`, `radar-chart`, `scatter-chart`, `treemap-chart`, `waterfall-chart`, `xy-chart`
+- **Registry entries:** `api-reference`, `card-group`, `code-copy`, `code-header`, `code-line`, `code-preview`, `data-flow-node`, `definition-description`, `definition-list`, `definition-term`, `diagram-canvas`, `diagram-edge`, `diagram-edge-label`, `diagram-gallery`, `diagram-gallery-navigation`, `diagram-group`, `diagram-markers`, `diagram-preview`, `diagram-save-dialog`, `diagram-source`, `diagram-text`, `diagram-toolbar`, `figure`, `figure-caption`, `footnote`, `footnote-reference`, `heading-anchor`, `image-preview`, `inline-code`, `inline-math`, `link-preview`, `markdown-accordion`, `markdown-audio`, `markdown-badge`, `markdown-blockquote`, `markdown-inline`, `markdown-link`, `markdown-list-item`, `markdown-paragraph`, `markdown-rule`, `markdown-table-body`, `markdown-table-cell`, `markdown-table-head`, `markdown-table-header`, `markdown-table-row`, `markdown-task-list-item`, `math-block`, `overlay-scrollbars`, `resizable-handle`, `resizable-panel`, `sidebar-brand`, `sidebar-content`, `sidebar-drawer`, `sidebar-footer`, `sidebar-group`, `sidebar-header`, `sidebar-item`, `sidebar-toggle`, `timeline`

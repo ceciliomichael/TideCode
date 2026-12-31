@@ -1,0 +1,24 @@
+.indicator {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  border-radius: var(--ss-control-radius);
+  color: var(--ss-green);
+  cursor: help;
+}
+.indicator[data-pressure="warning"] { color: var(--ss-amber); }
+.indicator[data-pressure="critical"] { color: var(--ss-red); }
+.indicator:focus-visible { outline: 1px solid var(--ss-focus); outline-offset: 2px; }
+.indicator circle { fill: none; stroke-width: 1.5; stroke-linecap: round; }
+.active { stroke: currentColor; }
+.inactive { stroke: var(--ss-line); }
+.details { display: grid; gap: 3px; width: 180px; max-width: 100%; white-space: nowrap; }
+.heading { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.heading strong { font-weight: var(--ss-weight-strong); }
+.tokens { color: var(--ss-muted); }
+.breakdown { display: grid; gap: 3px; padding-block-start: 4px; margin-block-start: 1px; border-block-start: 1px solid var(--ss-line); }
+.breakdown > span { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ss-muted); }
+.breakdown strong { color: var(--ss-text); font-weight: var(--ss-weight-medium); font-variant-numeric: tabular-nums; }
+
+.contextTooltip :global([role="tooltip"][data-ss-floating]) { translate: -13px 0; }

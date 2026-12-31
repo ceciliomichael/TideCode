@@ -1,0 +1,26 @@
+.layer {
+  position: fixed;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: calc(var(--ss-z-toast) + 1);
+}
+.layer[data-local] {
+  position: absolute;
+}
+.thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: none;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: default;
+  background: var(--ss-scrollbar-thumb);
+  border-radius: 0;
+}
+.thumb:hover,
+.thumb[data-dragging] {
+  background: var(--ss-scrollbar-thumb-hover);
+}

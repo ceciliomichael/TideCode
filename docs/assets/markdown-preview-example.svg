@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="120" viewBox="0 0 420 120">
+  <rect x="1" y="1" width="418" height="118" rx="14" fill="#202d41" stroke="#6a8baa" stroke-width="2"/>
+  <circle cx="46" cy="60" r="23" fill="#80c7af"/>
+  <path d="m35 60 8 8 15-16" fill="none" stroke="#16352e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="83" y="54" fill="#f4f7fc" font-family="sans-serif" font-size="18" font-weight="bold">Local project image</text>
+  <text x="83" y="80" fill="#bac9df" font-family="sans-serif" font-size="14">Rendered safely in the Markdown preview.</text>
+</svg>

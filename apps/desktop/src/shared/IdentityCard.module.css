@@ -1,0 +1,7 @@
+.identity { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 12px; }
+.logo { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; border: 1px solid var(--ss-line); border-radius: 8px; color: var(--ss-text); background: var(--ss-panel-2); }
+.logo svg { width: 18px; height: 18px; }
+.copy { min-width: 0; display: grid; grid-template-rows: 18px 14px; }
+.title { margin: 0; font-size: 14px; line-height: 18px; font-weight: var(--ss-weight-strong); }
+.subtitle { margin: 0; color: var(--ss-muted); font-size: 12px; line-height: 14px; }
+.title, .subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

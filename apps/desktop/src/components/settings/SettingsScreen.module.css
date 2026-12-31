@@ -1,0 +1,26 @@
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: calc(var(--workspace-panel-header-height, 40px) + 24px) 24px 32px;
+  --ss-font-size-body: 14px;
+  --ss-font-size-control: 14px;
+  --ss-control-height-sm: 26px;
+  --ss-control-height-md: 32px;
+}
+.content[data-page="models"], .content[data-page="skills"] { display: flex; flex-direction: column; overflow: hidden; }
+.navigationTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  font-size: 14px;
+  font-weight: var(--ss-weight-strong);
+}
+/* Match the Chat View selected thread border without changing row geometry. */
+:global([data-theme="light"]) .navigationItem.navigationItem[data-active="true"] {
+  box-shadow: inset 0 0 0 1px var(--workspace-active-border);
+}
+@media (max-width: 600px) {
+  .content { padding: calc(var(--workspace-panel-header-height, 40px) + 16px) 16px 24px; }
+}

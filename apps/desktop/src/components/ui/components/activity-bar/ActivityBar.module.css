@@ -1,0 +1,36 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  width: 48px;
+  min-height: 0;
+  padding: 6px 4px;
+  background: var(--ss-panel-2);
+  border-inline-end: 1px solid var(--ss-line);
+}
+.item.item {
+  position: relative;
+  width: 38px;
+  min-width: 38px;
+  max-width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  --ss-icon-size-sm: 20px;
+  color: var(--ss-muted);
+  border-radius: var(--ss-icon-button-radius, 8px);
+}
+.item.item:hover:not(:disabled) {
+  background: var(--ss-hover);
+  color: var(--ss-text);
+}
+.item.item:is([aria-pressed="true"], [aria-expanded="true"]),
+.item.item:is([aria-pressed="true"], [aria-expanded="true"]):hover:not(:disabled) {
+  color: var(--ss-accent);
+  background: var(--ss-hover);
+}
+.spacer {
+  flex: 1;
+}

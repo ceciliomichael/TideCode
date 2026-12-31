@@ -1,0 +1,68 @@
+.list {
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+.item {
+  margin-block: 0.3em;
+}
+.item > p {
+  margin-block: 0.2em;
+}
+.item > :is(ul, ol) {
+  margin-block: 0.3em;
+}
+.item > * + *,
+.taskContent > * + *,
+.definitions dd > * + * {
+  margin-block-start: 6px;
+}
+.task {
+  list-style: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  margin-block: 0.45em;
+}
+.taskControl {
+  display: flex;
+  align-items: center;
+  min-height: 1lh;
+}
+.task > .taskContent {
+  min-width: 0;
+  margin-block-start: 0;
+}
+.taskContent > p:first-child {
+  margin-block-start: 0;
+}
+.definitions {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+.definitions dt {
+  font-weight: var(--ss-weight-strong);
+}
+.definitions dd {
+  margin: 0 0 8px 1em;
+  color: var(--ss-muted);
+}
+.footnotes {
+  border-block-start: 1px solid var(--ss-line);
+  padding-block-start: 12px;
+  font-size: 0.9em;
+  color: var(--ss-muted);
+}
+:global([data-preserve-whitespace]) :is(.item, .task),
+:global([data-preserve-whitespace]) .item > *,
+:global([data-preserve-whitespace]) .taskContent > *,
+:global([data-preserve-whitespace]) .definitions dd > * {
+  margin-block: 0;
+}
+:global([data-preserve-whitespace]) .definitions {
+  gap: 0;
+}
+:global([data-preserve-whitespace]) .definitions dd {
+  margin-block: 0;
+}

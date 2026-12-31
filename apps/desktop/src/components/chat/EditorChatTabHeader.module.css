@@ -1,0 +1,23 @@
+.header {
+  composes: editorHeader from "../layout/EditorWorkspace.module.css";
+  min-width: 0;
+  box-sizing: border-box;
+  padding-inline-end: 8px;
+  background: var(--ss-panel-2);
+  /* Match file tabs: the active tab paints to the header’s actual bottom. */
+  --ss-icon-button-radius: 8px;
+}
+.strip {
+  --ss-panel: var(--ss-bg);
+}
+.strip > [data-active] { max-width: min(220px, 100%); }
+.label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.actions {
+  composes: chatSideActions from "../layout/EditorWorkspace.module.css";
+  --ss-control-height-sm: var(--editor-chat-header-control-size, 26px);
+  --ss-icon-size-sm: var(--editor-chat-header-icon-size, 18px);
+  --ss-icon-button-radius: 8px;
+}
+.spinner { animation: chat-tab-spin 1s linear infinite; }
+@keyframes chat-tab-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

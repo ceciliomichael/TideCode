@@ -1,0 +1,220 @@
+.viewport { --chat-message-font-size: var(--editor-chat-font-size, 14px); position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.jump.jump { position: absolute; z-index: 2; inset-block-end: 10px; inset-inline-start: 50%; translate: -50% 0; }
+.streamed { margin: 0; line-height: 1.5; white-space: pre-wrap; }
+.responseBody { min-width: 0; }
+.streamed[data-streaming="true"]::after { content: ""; display: inline-block; width: 2px; height: .9em; margin-inline-start: 2px; background: var(--ss-accent); }
+.scrollArea {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  overflow-anchor: none;
+}
+
+.messages { margin-inline: auto; }
+
+/* The same centered V1 brand treatment in both layouts. Scale to the
+   conversation column rather than the window so narrow editor panels wrap
+   their copy and keep the wordmark inside the available space. */
+.empty {
+  display: flex;
+  min-height: 100%;
+  min-width: 0;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+}
+
+.wordmark {
+  flex: none;
+  width: min(100%, clamp(184px, 42cqw, 308px));
+  aspect-ratio: 330 / 120;
+  background: var(--ss-accent);
+  mask: center / contain no-repeat;
+  forced-color-adjust: none;
+}
+
+@media (forced-colors: active) {
+  .wordmark { background: CanvasText; }
+}
+
+.emptyCopy {
+  width: 100%;
+  max-width: 672px;
+  min-width: 0;
+}
+
+.emptyCopy h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ss-text);
+  font-size: clamp(17px, 4.2cqw, 30px);
+  font-weight: var(--ss-weight-strong);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.emptyCopy p {
+  margin: 8px 0 0;
+  color: var(--ss-muted);
+  font-size: clamp(14px, 2.5cqw, 18px);
+  line-height: 1.5;
+}
+
+.messages {
+  width: min(calc(var(--chat-width) * 0.98 - 12px), calc((100cqw - 32px) * 0.98 - 12px));
+  --ss-md-font-size: var(--chat-message-font-size);
+  font-size: var(--chat-message-font-size);
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  /* The space before activity uses the same gap as its following blocks. */
+  --chat-block-gap: 6px;
+  --chat-assistant-width-inset: 12px;
+  --chat-assistant-content-inset: 3px;
+  --chat-bubble-gap: calc(var(--chat-block-gap) + 5px);
+  gap: var(--chat-block-gap);
+  padding: 14px 2px;
+}
+
+.userMessage {
+  --chat-message-inset: calc(var(--chat-assistant-width-inset) / 2 + var(--chat-assistant-content-inset));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.userSurface {
+  position: relative;
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--chat-surface-padding);
+  background: var(--ss-panel);
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-card-radius);
+  box-shadow: var(--chat-floating-shadow);
+  overflow-wrap: anywhere;
+}
+
+.userMessage[data-editable="true"] .userSurface { cursor: pointer; }
+.userMessage[data-editable="true"] .userSurface:hover { background: color-mix(in srgb, var(--ss-panel) 65%, var(--ss-hover)); }
+.userText { position: relative; }
+.userMentionOverlay { position: absolute; inset: 0; pointer-events: none; user-select: none; color: transparent; }
+.inlineEditor { width: 100%; min-width: 0; }
+.messages > .assistantMessage + :is(.userMessage, .inlineEditor) {
+  margin-block-start: calc(var(--chat-bubble-gap) - var(--chat-block-gap));
+}
+.assistantMessage {
+  --chat-content-indent: 6px;
+  --chat-message-inset: var(--chat-assistant-content-inset);
+  position: relative;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: var(--chat-block-gap);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(100% - var(--chat-assistant-width-inset));
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-inline: var(--chat-message-inset);
+}
+
+/* Let small inline diagrams use their natural height, and cap tall ones. */
+.assistantMessage :global([aria-label="Diagram canvas; scroll to pan"]:not(dialog *)) {
+  max-height: 360px;
+}
+
+/* Keep the final reply and its hover actions clear of the composer. */
+.messages > .assistantMessage:last-child { margin-block-end: 8px; }
+.assistantMessage > p { margin: 0; }
+.assistantMessage > [role="status"], .responseActions { user-select: none; }
+
+.userMessage p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.diffPanel {
+  margin-block: 12px;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-card-radius);
+  overflow: hidden;
+}
+
+.diffPanel > :last-child {
+  border-block-end: 0;
+}
+
+.diffState {
+  color: var(--ss-muted);
+  font-size: var(--chat-message-font-size);
+  white-space: nowrap;
+}
+
+.jump.jump {
+  --ss-control-height-sm: 28px;
+  font-size: var(--chat-message-font-size);
+  line-height: 16px;
+  padding: 4px 9px;
+  gap: 4px;
+  border: 1px solid var(--ss-line);
+  box-shadow: none;
+}
+.jump.jump:is(:hover, :focus-visible) { box-shadow: none; }
+.jump.jump svg { width: 14px; height: 14px; }
+.assistantMessage :is(h1, h2, h3) { font-size: 17px; line-height: 1.35; }
+.assistantMessage [role="note"] { font-size: var(--chat-message-font-size); }
+
+/* The footer is part of the message's normal scroll layout, not a separately
+ * positioned layer. Reserve the same space even when hidden so scrolling,
+ * expanding activity, and streaming do not move the footer over content. */
+.responseActions {
+  display: flex;
+  flex: none;
+  min-height: 24px;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.assistantMessage > .responseActions { margin-inline: -4px; }
+.userMessage > .responseActions {
+  margin-block-start: var(--chat-block-gap);
+  margin-inline: calc(var(--chat-message-inset) - 4px);
+}
+.responseTime { font-size: 12px; line-height: 16px; color: var(--ss-muted); white-space: nowrap; font-variant-numeric: tabular-nums; margin-inline-end: 4px; }
+/* All of the assistant row, including activity headers and expanded tool
+ * results, owns the same footer. Keyboard navigation exposes it as well. */
+:is(.assistantMessage, .userMessage):is(:hover, :has(:focus-visible)) > .responseActions,
+.userMessage:is(:hover, :has(:focus-visible)) + .assistantMessage > .responseActions { opacity: 1; pointer-events: auto; }
+.messageAction.messageAction {
+  --ss-control-height-sm: 24px;
+  --ss-icon-size-sm: 16px;
+  --ss-field-shadow: none;
+  width: 24px; height: 24px; min-height: 24px;
+  color: var(--ss-muted); box-shadow: none;
+}
+.messageAction.messageAction:hover { color: var(--ss-text); }
+
+/* Native rendering virtualization keeps every historical message in the DOM
+   (including text selection, focus, search, and fragment targets) while
+   Chromium skips expensive offscreen layout and painting. Recent replies
+   remain fully laid out for the live bottom anchor. Remember real heights
+   after first display; native anchoring absorbs earlier size corrections. */
+.assistantMessage[data-defer-layout="true"] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 180px;
+}
+.scrollArea[data-long-history="true"][data-chat-following="false"] {
+  overflow-anchor: auto;
+}

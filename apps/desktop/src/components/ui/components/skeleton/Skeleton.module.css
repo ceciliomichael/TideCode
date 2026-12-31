@@ -1,0 +1,26 @@
+.skeleton {
+  width: 100%;
+  height: 16px;
+  border-radius: var(--ss-small-radius, 6px);
+  background: var(--ss-selected);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.skeleton[data-shape="circle"] {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.skeleton[data-shape="text"] {
+  height: 1em;
+  border-radius: var(--ss-detail-radius, 4px);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
