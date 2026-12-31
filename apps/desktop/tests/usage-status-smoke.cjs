@@ -95,6 +95,19 @@ app.whenReady().then(async () => {
       return {labels:[usage.querySelector('span'),...footer.querySelector('[data-editor-status-language]').parentElement.children].map(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {trim:s.textBoxTrim,size:parseFloat(s.fontSize),offset:r.top+r.height/2-center}}),
         icons:[usage,bell].map(el=>{const svg=el.querySelector('svg'),r=svg.getBoundingClientRect();return {size:parseFloat(getComputedStyle(el).fontSize),width:r.width,height:r.height,offset:r.top+r.height/2-center}})}
     })
+    const seam=await js(()=>{
+      const footer=document.querySelector('footer[aria-label="Editor status"]'),r=footer.getBoundingClientRect(),divider=getComputedStyle(footer,'::before')
+      return {x:r.left+r.width/2,y:r.top,viewportHeight:innerHeight,dpr:devicePixelRatio,style:divider.borderTopStyle,color:divider.borderTopColor,width:parseFloat(divider.borderTopWidth)}
+    })
+    const image=await win.webContents.capturePage(),size=image.getSize(),bitmap=image.toBitmap()
+    const ratio=size.height/seam.viewportHeight,x=Math.round(seam.x*ratio),y=Math.round(seam.y*ratio)
+    const color=seam.color.match(/\d+/g).slice(0,3).map(Number).reverse()
+    const count=Array.from({length:10},(_,i)=>{
+      const index=(size.width*(y+i-4)+x)*4
+      return color.every((value,j)=>bitmap[index+j]===value)
+    }).filter(Boolean).length
+    assert.equal(seam.style,'solid')
+    assert.equal(count,Math.max(1,Math.round(seam.width*seam.dpr)),JSON.stringify({zoom,seam,count}))
     assert.ok(geometry.labels.every(l=>l.trim==='trim-both'&&Math.abs(l.offset)<.25&&l.size===geometry.labels[0].size)&&geometry.icons.every(i=>Math.abs(i.offset)<.25&&Math.abs(i.width-i.size)<.2&&Math.abs(i.height-i.size)<.2&&i.size===geometry.labels[0].size),JSON.stringify({zoom,geometry}))
   }
   win.webContents.setZoomFactor(1)

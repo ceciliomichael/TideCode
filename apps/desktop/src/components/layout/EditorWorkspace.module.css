@@ -23,8 +23,9 @@
   content: "";
   position: absolute;
   inset: 0 0 auto;
-  height: 1px;
-  background: var(--ss-line);
+  height: 0;
+  /* Use a native, device-pixel-snapped border rather than a filled 1px box. */
+  border-block-start: 1px solid var(--ss-line);
   pointer-events: none;
   z-index: 1;
 }
