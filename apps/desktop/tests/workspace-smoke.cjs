@@ -2345,7 +2345,10 @@ app.whenReady().then(async () => {
       await wait(300); assert.equal(await count(),1)
       await click('New chat')
       assert.ok(await js(`!document.querySelector('dialog[open]')`),'New chat creates a tab without the palette')
-      assert.equal(await count(),2,'Explicit new chat still creates a separate tab')
+      assert.equal(await count(),1,'New chat reuses the active unused tab')
+      await type('Message', 'Keep this unsent draft')
+      await click('New chat')
+      assert.equal(await count(),2,'An unsent draft is not reused')
       const originalChatTabTheme=await js('document.documentElement.dataset.theme')
       for(const theme of ['dark','light']) for(const zoom of [1,1.2]) {
         await js(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`)
@@ -2567,9 +2570,13 @@ app.whenReady().then(async () => {
       assert.ok(restoredWarm.same && Math.abs(restoredWarm.got-restoredWarm.expected)<1, 'Warm tabs retain actual conversation DOM and scroll: '+JSON.stringify(restoredWarm))
       await openNew()
       const third = (await tabs()).find(tab => tab.active).id
+      await type('Message', 'Temporary draft to reserve the third tab')
       await openNew()
       const fourth = (await tabs()).find(tab => tab.active).id
       assert.equal((await tabs()).length, 4)
+      await selectTab(third)
+      await type('Message', '')
+      await selectTab(fourth)
       assert.ok(await js(`${JSON.stringify([first,second,third,fourth])}.every(id=>!!document.querySelector('[data-chat-tab-content="'+id+'"]'))`), 'All four visited chat surfaces remain warm before expiry')
       assert.ok(await js('window.cachedChat.isConnected'), 'The first chat stays warm beyond the previous fixed cap')
       await js('window.advanceRetentionClock()')

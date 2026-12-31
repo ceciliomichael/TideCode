@@ -67,7 +67,40 @@ app.whenReady().then(async () => {
     assert.ok(start.ok, start.message)
     await until(()=>js(async id=>{const result=await window.tidecodeChatHistory.read(id);return result.ok&&result.value.some(message=>message.live?.status==='completed')},id),'saved '+project.name)
   }
+  async function verifyTabReuse(thread) {
+    const tabs = () => js(() => [...document.querySelectorAll('[aria-label="Open chats"] button[data-tab-id]')].map(el=>({id:el.dataset.tabId,active:el.getAttribute('aria-pressed')==='true'})))
+    const used = await until(async()=> (await tabs()).find(tab=>tab.active)?.id,'selected saved tab')
+    assert.equal(used,thread.id)
+    await label('New chat')
+    const blank = await until(async()=>{const active=(await tabs()).find(tab=>tab.active);return active?.id!==used&&active?.id},'new blank tab')
+    assert.notEqual(blank,used)
+    const tabCount = (await tabs()).length
+    await click('[aria-label="Open chats"] button[data-tab-id="'+used+'"]')
+    await content(thread.title)
+    await label('New chat')
+    assert.equal((await tabs()).find(tab=>tab.active).id,blank,'New chat reuses the existing unused tab')
+    await label('New chat')
+    assert.equal((await tabs()).length,tabCount,'Repeated New chat does not duplicate the unused tab')
+    await js(()=>{[...document.querySelectorAll('textarea[aria-label="Message"]')].find(el=>el.getClientRects().length).focus()})
+    await win.webContents.insertText('Retain unsent draft')
+    await click('[aria-label="Open chats"] button[data-tab-id="'+used+'"]')
+    await label('New chat')
+    assert.equal((await tabs()).length,tabCount+1,'A tab with unsent text is not reused')
+    await click('[aria-label="Open chats"] button[data-tab-id="'+blank+'"]')
+    assert.equal(await js(()=>[...document.querySelectorAll('textarea[aria-label="Message"]')].find(el=>el.getClientRects().length).value),'Retain unsent draft')
+    await click('[aria-label="Open chats"] button[data-tab-id="'+used+'"]')
+    await content(thread.title)
+  }
   win.webContents.reload(); await filter('Projects: Beta')
+  if(process.argv.includes('--editor-reuse-only')){
+    const thread=(await getThreads()).find(item=>item.title==='Saved Beta conversation')
+    await click('button',thread.title); await content(thread.title)
+    await label('Settings'); await click('button','Editor View'); await click('button','Back to app')
+    await until(()=>js(()=>document.querySelector('[aria-label="Project files"]')?.innerText.includes('beta.txt')),'Editor keeps Beta workspace')
+    await verifyTabReuse(thread)
+    console.log('PASS: unused Editor chat reuse, no duplicates, unsent draft preserved')
+    app.exit(0); return
+  }
   const controlStyle = async name => {
     const box=await until(()=>js(name=>{const el=document.querySelector('button[aria-label="'+name+'"]');const r=el?.getBoundingClientRect();return r?.width?{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}:null},name),name+' bounds')
     win.webContents.sendInputEvent({type:'mouseMove',...box});await wait(250)
@@ -105,6 +138,7 @@ app.whenReady().then(async () => {
   await until(()=>js(()=>!!document.querySelector('[aria-label="Settings content"][data-page="general"]')),'Settings always opens General')
   await click('button','Editor View'); await click('button','Back to app')
   await until(()=>js(()=>document.querySelector('[aria-label="Project files"]')?.innerText.includes('beta.txt')),'Editor keeps Beta workspace')
+  await verifyTabReuse(newThread)
   await label('Settings'); await nav('General'); await click('button','Chat View'); await click('button','Back to app')
   await filter('Projects: Alpha'); await content('New Beta from All threads')
   await label('New chat'); await projectPicker('new-thread')

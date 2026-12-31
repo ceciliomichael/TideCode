@@ -253,7 +253,14 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
 
   function newChat(targetProjectId: string) {
     if (editorView) {
-      activateEditorTab(crypto.randomUUID(), targetProjectId)
+      const targetDeck = editorTabs.decks[targetProjectId]
+      const unused = (id: string) => {
+        const draft = editorTabs.draftFor(id)
+        return !conversationsRef.current.some(thread => thread.id === id) &&
+          !activeRuns.current.has(id) && !draft.text && !draft.title && !draft.mentions.length
+      }
+      const blank = targetDeck && (unused(targetDeck.active) ? targetDeck.active : targetDeck.tabs.find(unused))
+      activateEditorTab(blank ?? crypto.randomUUID(), targetProjectId)
       setFocusComposer(value => value + 1)
       return
     }
