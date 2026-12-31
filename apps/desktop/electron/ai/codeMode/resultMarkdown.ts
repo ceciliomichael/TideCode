@@ -85,6 +85,13 @@ function format(value: unknown, depth = 0): string {
     return ['These '+value.category+' functions are now described. Use only the functions you need; do not describe them again.',
       ...value.tools.map(tool=>format(tool,depth+1))].join('\n\n')
   }
+  // Typed contracts are reference-only signatures plus a runnable JS example.
+  // The stored shape distinguishes new contracts from historical usage snippets.
+  if(value.kind==='tool-description'&&typeof value.name==='string'&&typeof value.category==='string'&&
+      typeof value.signature==='string'&&record(value.example)&&typeof value.example.code==='string'&&
+      hasOnly(value.example,['code'])&&hasOnly(value,['kind','name','category','signature','example'])){
+    return fenced(value.signature,'ts')+'\n\n'+fenced(value.example.code,'js')
+  }
   if(value.kind==='tool-description'&&value.category==='mcp'){
     if(typeof value.usage==='string')return fenced(value.usage,value.usage.split('\n').some(line=>line.startsWith('return tools.'))?'python':'js')
     // Compact older saved descriptions on outbound copies, without changing history.

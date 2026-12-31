@@ -1,3 +1,5 @@
+import { isJavaScriptCodeMode } from './codeModeLanguage.ts'
+
 // Render JSON-compatible data as Python literals, without string replacement
 // inside quoted data. This is used only for trusted, generated examples.
 export function pythonLiteral(value:unknown):string {
@@ -16,3 +18,18 @@ export function pythonToolCall(name:string,args:Record<string,unknown>):string {
   return 'return tools.'+name+'('+parameters+')'
 }
 
+
+/** Generate active-language calls only for new host-created context. Historic
+ * examples remain immutable and retain the language they originally used. */
+function javascriptLiteral(value:unknown):string {
+  if(Array.isArray(value))return '['+value.map(javascriptLiteral).join(',')+']'
+  if(value&&typeof value==='object')return '{'+Object.entries(value).filter(([,v])=>v!==undefined).map(([key,item])=>
+    (key==='__proto__'?'['+JSON.stringify(key)+']':JSON.stringify(key))+':'+javascriptLiteral(item)).join(',')+'}'
+  return (JSON.stringify(value)??'null').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029')
+}
+export function javascriptToolCall(name:string,args:Record<string,unknown>):string {
+  return 'return await tools.'+name+'('+javascriptLiteral(args)+')'
+}
+export function codeModeToolCall(name:string,args:Record<string,unknown>):string {
+  return isJavaScriptCodeMode()?javascriptToolCall(name,args):pythonToolCall(name,args)
+}

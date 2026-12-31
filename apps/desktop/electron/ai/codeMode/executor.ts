@@ -1,3 +1,4 @@
+import { isJavaScriptCodeMode } from '../../../src/shared/codeModeLanguage.ts'
 import { Worker } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import { DeferredOperation } from './approval.ts'
@@ -212,7 +213,7 @@ export async function executeCodeMode(code: unknown, dispatch: CodeModeDispatch,
   })
 }
 
-// Public provider-facing experiment: only parsed Python syntax is admitted.
+// Python syntax is parsed completely before any dispatch.
 export async function executePythonCodeMode(code:unknown,dispatch:CodeModeDispatch,signal:AbortSignal):Promise<unknown>{
   signal.throwIfAborted()
   if(typeof code!=='string'||!code.trim())return {status:'error',code:'INVALID_CODE',message:'Provide Python code, e.g. return tools.read(path=".").'}
@@ -224,4 +225,9 @@ export async function executePythonCodeMode(code:unknown,dispatch:CodeModeDispat
     return {...result,message:result.message.replace(/Invalid JavaScript\./g,'Invalid Python tool expression.').replace(/JavaScript/g,'tool').replace('return await tools.NAME','return tools.NAME(...)')}
   }
   return result
+}
+
+/** Stable developer switch; both modes use the same isolated worker and policy. */
+export function executeConfiguredCodeMode(code:unknown,dispatch:CodeModeDispatch,signal:AbortSignal):Promise<unknown>{
+  return isJavaScriptCodeMode()?executeCodeMode(code,dispatch,signal):executePythonCodeMode(code,dispatch,signal)
 }

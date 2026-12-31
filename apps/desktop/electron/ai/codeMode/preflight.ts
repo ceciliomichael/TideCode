@@ -1,10 +1,11 @@
+import { codeModeLanguage, type CodeModeLanguage } from '../../../src/shared/codeModeLanguage.ts'
 import type { ModelMessage, ToolCallPart, ToolResultPart } from 'ai'
 import { createHash } from 'node:crypto'
 import { codeModeToolName, type CodeModeInput } from '../../../src/shared/codeModePrompt.ts'
 import { workspaceContracts, terminalContracts, skillContracts } from '../../../src/shared/builtinFunctions.ts'
 import { builtinCatalogPreflight, preflightDescribeHint } from '../../../src/shared/builtinCatalog.ts'
 import type { CodeModeDispatch } from './registry.ts'
-import { executePythonCodeMode } from './executor.ts'
+import { executeConfiguredCodeMode } from './executor.ts'
 
 export type PreflightCall = ({toolName:typeof codeModeToolName;input:CodeModeInput}|{toolName:"describe";input:{name:string}}|{toolName:"find_tools";input:{category:string;limit:number}})&{result:unknown}
 
@@ -18,7 +19,7 @@ export async function listPreflight(dispatch:CodeModeDispatch,terminalEnabled:bo
   const results:PreflightCall[]=[]
   for(const call of builtinCatalogPreflight(terminalEnabled,skillsEnabled)){
     signal.throwIfAborted()
-    const result=await executePythonCodeMode(call.input.code,dispatch,signal)
+    const result=await executeConfiguredCodeMode(call.input.code,dispatch,signal)
     if(JSON.stringify(result)!==JSON.stringify(call.result))
       throw new Error('Could not list the complete TideCode '+call.result.tools[0].category+' catalog.')
     results.push({...call,result})
@@ -65,6 +66,7 @@ export type PreflightCheckpoint = {
   descriptionsHash:string
   instructionsHash:string
   workspaceAvailable?:boolean
+  language?:CodeModeLanguage
   messages:ModelMessage[]
 }
 
@@ -79,7 +81,7 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
     return result.kind==='tool-list'&&Array.isArray(result.tools)?result.tools.map(tool=>tool.category):[]
   }))
   const contracts=[...workspaceContracts,...terminalContracts,...skillContracts].filter(contract=>categories.has(contract.category))
-  const descriptionsHash=hash([descriptions,contracts])
+  const descriptionsHash=hash(codeModeLanguage==='javascript'?[descriptions,contracts,codeModeLanguage]:[descriptions,contracts])
   // Read revisions deliberately include filesystem identity and timestamps for
   // mutation safety. Only path/content/coverage matters to instruction context.
   const instructionsHash=hash(instructions.map(call=>{
@@ -87,23 +89,24 @@ export function nextPreflightCheckpoint(previous:PreflightCheckpoint|undefined,g
     const {revision:_,...content}=result
     return {...call,result:content}
   }))
-  if(!previous)return {initial:true,descriptionsHash,instructionsHash,workspaceAvailable,messages:initialPreflightMessages(descriptions,instructions,workspaceAvailable)}
-  const contractsChanged=descriptionsHash!==previous.descriptionsHash
+  if(!previous)return {initial:true,descriptionsHash,instructionsHash,workspaceAvailable,language:codeModeLanguage,messages:initialPreflightMessages(descriptions,instructions,workspaceAvailable)}
+  const languageChanged=(previous.language??'python')!==codeModeLanguage
+  const contractsChanged=descriptionsHash!==previous.descriptionsHash||languageChanged
   const instructionsChanged=instructionsHash!==previous.instructionsHash
   const workspaceChanged=(previous.workspaceAvailable??true)!==workspaceAvailable
   if(!contractsChanged&&!instructionsChanged&&!workspaceChanged)return undefined
   const notice=[
     ...(workspaceChanged?[workspaceAvailable?'A project is now selected. Project-relative paths, "." and "@workspace" are available again.':noWorkspaceGuidance]:[]),
-    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current tool catalog below and describe needed functions again; earlier contracts and catalog entries are superseded.']:[]),
+    ...(contractsChanged?['The available TideCode function contracts have changed. Use the current tool catalog below and describe needed functions again; earlier contracts and catalog entries are superseded.'+(languageChanged?' Code Mode now uses '+codeModeLanguage+' syntax; do not copy historical calls in the other language.':'')]:[]),
     ...(instructionsChanged?[instructions.length?'Root AGENTS.md instructions have changed. '+strictWorkspaceGuidance+' Earlier versions are superseded.':'Root AGENTS.md is no longer available. Earlier versions are no longer current workspace instructions.']:[])
   ].join(' ')
   const calls=[...(contractsChanged?descriptions:[]),...(instructionsChanged?instructions:[])]
-  return {initial:false,descriptionsHash,instructionsHash,workspaceAvailable,messages:[workspaceNotice(notice),...preflightMessages(calls,generation)]}
+  return {initial:false,descriptionsHash,instructionsHash,workspaceAvailable,language:codeModeLanguage,messages:[workspaceNotice(notice),...preflightMessages(calls,generation)]}
 }
 
 export function parsePreflightCheckpoint(raw:string):PreflightCheckpoint {
   const saved=JSON.parse(raw) as PreflightCheckpoint
-  if(!saved||typeof saved.initial!=='boolean'||typeof saved.descriptionsHash!=='string'||typeof saved.instructionsHash!=='string'||(saved.workspaceAvailable!==undefined&&typeof saved.workspaceAvailable!=='boolean')||!Array.isArray(saved.messages))
+  if(!saved||typeof saved.initial!=='boolean'||typeof saved.descriptionsHash!=='string'||typeof saved.instructionsHash!=='string'||(saved.language!==undefined&&saved.language!=='python'&&saved.language!=='javascript')||(saved.workspaceAvailable!==undefined&&typeof saved.workspaceAvailable!=='boolean')||!Array.isArray(saved.messages))
     throw new Error('Invalid saved workspace context.')
   return saved
 }

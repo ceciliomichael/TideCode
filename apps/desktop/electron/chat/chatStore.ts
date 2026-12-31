@@ -1,3 +1,5 @@
+import { approvalOn, approvalOff, readApprovalOption, storedApprovalOption } from '../../src/shared/codeModeApproval.ts'
+import type { CodeModeLanguage } from '../../src/shared/codeModeLanguage.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
@@ -93,10 +95,11 @@ function replayProviderHistory(db:DatabaseSync,threadId:string,profileId:string,
   const latest=db.prepare('SELECT seq,compaction_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq<?) AND compaction_json IS NOT NULL ORDER BY seq DESC LIMIT 1').get(threadId,beforeSeq,beforeSeq)
   let history:AiTextMessage[]=[]
   let previousOption=false
+  let previousLanguage:CodeModeLanguage='python'
   const rows=db.prepare('SELECT seq,user_text,assistant_text,status,provider_json,tool_receipts_json,approval_option,preflight_json FROM turns WHERE thread_id=? AND (? IS NULL OR seq>=?) AND (? IS NULL OR seq<?) ORDER BY seq').iterate(threadId,latest?.seq??null,latest?.seq??null,beforeSeq,beforeSeq) as Iterable<Pick<TurnRow,'user_text'|'assistant_text'|'status'>&{seq:number;provider_json:string|null;tool_receipts_json:string|null;approval_option:string|null;preflight_json:string|null}>
   for(const row of rows){
     signal?.throwIfAborted()
-    const option=row.approval_option==='1'
+    const {enabled:option,language}=readApprovalOption(row.approval_option)
     const trace=providerTrace(row.provider_json)
     if(latest&&row.seq===latest.seq){
       const compacted=parseCompaction(String(latest.compaction_json),trace)
@@ -105,14 +108,14 @@ function replayProviderHistory(db:DatabaseSync,threadId:string,profileId:string,
       // projection. Replay only newly saved genuine output after it.
       if(trace)appendProviderHistory(providerHistory,trace.messages.slice(compacted.stepCount),trace.profileId===profileId)
       previousOption=option
+      previousLanguage=language
     }else{
       // Only the optional confirmation capability is disclosed, once on a
       // transition. Saved user text and the stable system prefix stay intact.
-      const update=option===previousOption?'':option
-        ? '\n\n<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using _options={"requireApproval": True} on that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
-        : '\n\n<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
+      const update=option===previousOption&&(!option||language===previousLanguage)?'':'\n\n'+(option?approvalOn(language):approvalOff)
       if(row.user_text.trim())providerHistory.push({role:'user',content:row.user_text+update})
       previousOption=option
+      previousLanguage=language
       if(row.preflight_json){
         const preflight=parsePreflightCheckpoint(row.preflight_json)
         if(!preflight.initial)providerHistory.push(...preflight.messages)
@@ -436,7 +439,7 @@ export class ChatStore {
           throw new Error('The pending message changed. Review it before resuming.')
         db.prepare('DELETE FROM chat_followups WHERE id=?').run(request.followUpId)
       }
-      db.prepare("INSERT INTO turns(run_id,thread_id,user_text,model,status,owner_pid,started_at,draft_json,draft_relative_text,replacement,approval_option) VALUES(?,?,?,?,'running',?,?,?,?,?,?)").run(request.id,request.threadId,text,request.model,process.pid,now,draft ? JSON.stringify(draft) : null,draft && absoluteText !== undefined ? request.text : null,+!!replace,request.approvalMode==='Approve for me'?'1':'0')
+      db.prepare("INSERT INTO turns(run_id,thread_id,user_text,model,status,owner_pid,started_at,draft_json,draft_relative_text,replacement,approval_option) VALUES(?,?,?,?,'running',?,?,?,?,?,?)").run(request.id,request.threadId,text,request.model,process.pid,now,draft ? JSON.stringify(draft) : null,draft && absoluteText !== undefined ? request.text : null,+!!replace,storedApprovalOption(request.approvalMode==='Approve for me'))
       // The latest surviving compaction is part of its owning turn. Replacing
       // that turn automatically removes the checkpoint. Query only the active
       // suffix, never load earlier summarized provider traces or text again.

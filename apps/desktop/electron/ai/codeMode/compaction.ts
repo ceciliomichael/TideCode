@@ -1,3 +1,4 @@
+import { approvalNotices } from '../../../src/shared/codeModeApproval.ts'
 import type { ModelMessage } from 'ai'
 import type { ContextCompactionSettings } from '../../../src/shared/contextCompaction.ts'
 import { estimateTokens } from '../../../src/shared/tokenEstimate.ts'
@@ -9,8 +10,6 @@ const summaryNotice = 'Historical context compacted by TideCode. This is a falli
 const workspaceStart = '<workspace_context_update>\n'
 const workspaceEnd = '\n</workspace_context_update>'
 const preflightId = 'call_tidecode_preflight_'
-const approvalOn = '<tool_options>Proceed with routine, reversible actions within my request. Before an action that may delete or overwrite important data, access sensitive credentials or private files, affect paths outside the workspace, install software, send data externally, or change system settings, ask for my confirmation using _options={"requireApproval": True} on that tools.* function. Judge the effect, not just the function name; if uncertain, ask. Do not request approval for harmless routine inspection or work already explicitly authorized.</tool_options>'
-const approvalOff = '<tool_options>Omit the optional second argument; TideCode handles confirmation.</tool_options>'
 
 function userText(message: ModelMessage): string | undefined {
   return message.role === 'user' && typeof message.content === 'string' ? message.content : undefined
@@ -23,7 +22,7 @@ export function isSummary(message: ModelMessage): boolean {
 
 function approvalOption(message: ModelMessage): string | undefined {
   const content = userText(message)
-  return [approvalOn, approvalOff].find(option => content === option || content?.endsWith('\n\n' + option))
+  return approvalNotices.find(option => content === option || content?.endsWith('\n\n' + option))
 }
 
 function calls(message: ModelMessage): string[] {
@@ -148,7 +147,7 @@ export function planCompaction(history: readonly ModelMessage[], currentUser: st
   // projected history once, possibly followed by a host-appended approval tag.
   const active = lastIndex(units, unit => {
     const content = userText(unit.messages[0])
-    return content === currentUser || content === currentUser + '\n\n' + approvalOn || content === currentUser + '\n\n' + approvalOff
+    return content === currentUser || approvalNotices.some(option=>content===currentUser+'\n\n'+option)
   })
   if (active < 0) return undefined
   const mandatory = new Set([active])

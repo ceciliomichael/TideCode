@@ -75,7 +75,7 @@ export function ChatToolResult({ result, rejected = false, completed = false, on
       }
       if(!usage&&entry.example&&entry.parameters&&entry.result)usage=builtinExecUsage(entry.description??'',entry.parameters,entry.result,entry.example.code)
       return <li key={entry.name}>
-        {usage?<pre aria-label={entry.name + ' usage'}>{usage}</pre>:<>
+        {entry.signature&&entry.example?<><pre aria-label={entry.name + ' signature'}>{entry.signature}</pre><pre aria-label={entry.name + ' example'}>{entry.example.code}</pre></>:usage?<pre aria-label={entry.name + ' usage'}>{usage}</pre>:<>
           <code>{entry.name}</code>
           {entry.description && <p>{entry.example?entry.description:discoverySummary(entry.name,entry.description,entry.category)}</p>}
           {entry.parameters && <ul aria-label={entry.name + ' parameters'}>{Object.entries(entry.parameters).map(([name,type])=><li key={name}><code>{name}: {type}</code></li>)}</ul>}

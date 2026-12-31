@@ -1,3 +1,4 @@
+import { renderTypeScriptSignature } from './typescriptSignature.ts'
 import { builtinPurposes } from './builtinFunctions.ts'
 
 /** Compact public discovery presentation. Full MCP schemas stay in the host. */
@@ -95,4 +96,51 @@ export function builtinExecUsage(description: string, parameters: Record<string,
     comment+'Returns: '+line(result),
     code,
   ].join('\n')
+}
+
+
+/** Built-in parameter metadata stays the source of truth: optionality and
+ * literal alternatives become types; ranges/defaults remain explanatory text. */
+export function builtinTypeScriptSignature(name:string,description:string,parameters:Record<string,string|undefined>,result:string):string {
+  const properties:Schema=Object.create(null) as Schema
+  const required:string[]=[]
+  for(const [key,value] of Object.entries(parameters)){
+    if(value===undefined)continue
+    const [raw,...details]=value.split(' (')
+    const optional=raw.endsWith('?')
+    const type=optional?raw.slice(0,-1):raw
+    if(!optional)required.push(key)
+    let schema:Schema={}
+    if(['string','number','boolean'].includes(type))schema={type}
+    else if(/^"(?:[^"\\]|\\.)*"(?:\|"(?:[^"\\]|\\.)*")*$/.test(type))schema={enum:type.split('|').map(part=>JSON.parse(part))}
+    else schema={description:type}
+    if(details.length)schema.description=[schema.description,details.join(' (').replace(/\)$/,'')].filter(Boolean).join('; ')
+    properties[key]=schema
+  }
+  return renderTypeScriptSignature({name:'tools.'+name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},resultDescription:result})
+}
+export {renderTypeScriptSignature}
+
+
+/** An MCP output schema describes the server's structuredContent, not the
+ * complete TideCode tool result. Scope local refs beneath the optional member
+ * so the generated signature does not promise an unwrapped server response. */
+export function mcpTypeScriptOutput(schema:Schema|undefined):Schema|undefined {
+  if(!schema)return undefined
+  let nodes=0
+  const scope=(value:unknown,depth=0):unknown=>{
+    if(++nodes>10000||depth>32)throw new Error('MCP output schema exceeds the description limit.')
+    if(Array.isArray(value))return value.map(item=>scope(item,depth+1))
+    if(!object(value))return value
+    return Object.fromEntries(Object.entries(value).map(([name,item])=>[
+      name,name==='$ref'&&typeof item==='string'&&(item==='#'||item.startsWith('#/'))
+        ? '#/properties/structuredContent'+item.slice(1):scope(item,depth+1)
+    ]))
+  }
+  return {type:'object',properties:{
+    kind:{const:'mcp'},status:{type:'string',enum:['ok','error','denied']},
+    content:{type:'array',items:{type:'string'}},
+    structuredContent:scope(schema),
+    images:{type:'array',items:{}},limited:{type:'boolean'},message:{type:'string'},code:{type:'string'}
+  },required:['status']}
 }

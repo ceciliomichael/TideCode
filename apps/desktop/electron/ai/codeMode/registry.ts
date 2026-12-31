@@ -1,3 +1,4 @@
+import { isJavaScriptCodeMode } from '../../../src/shared/codeModeLanguage.ts'
 import { isMcpFunctionName, maxDescribeFunctionNameLength } from '../../../src/shared/mcpNames.ts'
 import { formatToolResultMarkdown } from './resultMarkdown.ts'
 import { skillContracts, readContracts, mutationContracts, terminalContracts } from '../../../src/shared/builtinFunctions.ts'
@@ -7,7 +8,7 @@ import type { AiTerminalProcesses, TerminalScope } from '../terminal/processes.t
 import { validateTerminalInput } from '../terminal/terminalScreen.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { normalizeDiscoveryQuery, rankDiscovery } from './discovery.ts'
-import { discoverySummary, mcpExecUsage } from '../../../src/shared/discoveryPresentation.ts'
+import { discoverySummary, mcpExecUsage, builtinTypeScriptSignature, renderTypeScriptSignature, mcpTypeScriptOutput } from '../../../src/shared/discoveryPresentation.ts'
 import { DeferredOperation } from './approval.ts'
 import { maxResultBytes } from './executor.ts'
 import { prepareMutation, type PreparedMutation, type MutationName } from './mutations.ts'
@@ -270,10 +271,17 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
         const entries=[...selected.values()].map(contract=>{
           // Expose only the callable Code Mode contract, never native MCP
           // schemas or names.
-          const publicContract='inputSchema' in contract
-            ? {name:contract.name,category:contract.category,usage:mcpExecUsage(contract.description,contract.inputSchema,contract.example.code)}
-            : contract
-          if('usage' in publicContract && Buffer.byteLength(publicContract.usage)>16000)fail('This MCP function has too many parameter details for Code Mode.')
+          const publicContract=isJavaScriptCodeMode()
+            ? {name:contract.name,category:contract.category,example:contract.example,signature:'inputSchema' in contract
+                ? renderTypeScriptSignature({name:'tools.'+contract.name,description:contract.description,inputSchema:contract.inputSchema,outputSchema:mcpTypeScriptOutput(contract.outputSchema),
+                  resultDescription:'MCP result wrapper with status, text content, optional structuredContent and images. Inspect status before using the result.'})
+                : builtinTypeScriptSignature(contract.name,contract.description,contract.parameters,contract.result)}
+            : 'inputSchema' in contract
+              ? {name:contract.name,category:contract.category,usage:mcpExecUsage(contract.description,contract.inputSchema,contract.example.code)}
+              : contract
+          if(('usage' in publicContract && typeof publicContract.usage==='string' && Buffer.byteLength(publicContract.usage)>16000) ||
+             ('signature' in publicContract && typeof publicContract.signature==='string' && Buffer.byteLength(publicContract.signature)>16000))
+            fail('This function has too many parameter details for Code Mode.')
           return publicContract
         })
         const described=entries.map(item=>({kind:'tool-description' as const,...item}))

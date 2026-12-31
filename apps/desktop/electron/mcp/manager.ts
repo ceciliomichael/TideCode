@@ -1,6 +1,7 @@
+import { isJavaScriptCodeMode } from '../../src/shared/codeModeLanguage.ts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { pythonToolCall } from '../../src/shared/pythonToolExamples.ts'
+import { codeModeToolCall } from '../../src/shared/pythonToolExamples.ts'
 import { mcpFunctionName, pythonMcpAccess, maxMcpFunctionNameLength } from '../../src/shared/mcpNames.ts'
 import path from 'node:path'
 import { homedir } from 'node:os'
@@ -16,7 +17,7 @@ type Session={client:Client;transport:Transport;tools:Tool[];catalog:Map<string,
 const slug=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')||'tool'
 export interface McpContract {
   name:string; category:'mcp'; description:string; server:string; tool:string
-  inputSchema:Record<string,unknown>; example:{code:string}; searchText:string
+  inputSchema:Record<string,unknown>; outputSchema?:Record<string,unknown>; example:{code:string}; searchText:string
 }
 function sampleRequired(schema:unknown,depth=0):unknown{
   if(!schema||typeof schema!=='object'||Array.isArray(schema)||depth>3)return '<value>'
@@ -39,9 +40,9 @@ function contractFor(server:McpServerConfig,tool:Tool):McpContract {
   const sample=sampleRequired(tool.inputSchema)
   const args=sample&&typeof sample==='object'&&!Array.isArray(sample)?sample as Record<string,unknown>:{}
   return {name,category:'mcp',description:(tool.description??tool.title??tool.name).slice(0,1800),server:server.name,tool:tool.name,
-    inputSchema:tool.inputSchema,
+    inputSchema:tool.inputSchema,...(tool.outputSchema?{outputSchema:tool.outputSchema}:{}),
     searchText:[tool.title??'',...Object.entries(tool.inputSchema.properties??{}).map(([key,value])=>key+' '+(value&&typeof value==='object'&&'description' in value&&typeof value.description==='string'?value.description.slice(0,160):''))].join(' ').slice(0,2000),
-    example:{code:pythonToolCall(pythonMcpAccess(server.name,tool.name),args)}}
+    example:{code:codeModeToolCall(isJavaScriptCodeMode()?name:pythonMcpAccess(server.name,tool.name),args)}}
 }
 
 export class McpManager {
@@ -307,4 +308,3 @@ export class McpManager {
     return value
   }
 }
-

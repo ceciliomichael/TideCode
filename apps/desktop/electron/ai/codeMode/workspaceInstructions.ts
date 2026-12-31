@@ -1,4 +1,4 @@
-import { pythonToolCall } from '../../../src/shared/pythonToolExamples.ts'
+import { codeModeToolCall } from '../../../src/shared/pythonToolExamples.ts'
 import type { Stats } from 'node:fs'
 import { detectProjectInstructionFiles } from '../../chat/projectExample.ts'
 import { inspectProjectTarget, WorkspaceAccessError } from '../../projects/projectFilesystem.ts'
@@ -52,7 +52,7 @@ export class WorkspaceInstructionCache {
         if(!isPage(result,name,startLine))throw new WorkspaceAccessError('Could not completely read workspace instruction file: '+name)
         if(revision!==undefined&&revision!==result.revision)throw new WorkspaceAccessError('Workspace instruction file changed during Read: '+name+'. Retry.')
         revision=result.revision
-        const input={code:pythonToolCall('read',args)}
+        const input={code:codeModeToolCall('read',args)}
         const call:PreflightCall={toolName:"exec",input,result}
         const size=Buffer.byteLength(JSON.stringify(call))
         bytes+=size;totalBytes+=size

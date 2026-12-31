@@ -34,7 +34,7 @@ export interface MutationPreview {
 }
 export interface MutationGuardRequest { id: string; projectId: string; paths: string[]; targets?: {projectId:string;paths:string[]}[]; folder: boolean; batch?: boolean }
 export interface ReadImageMetadata { kind:'image'; path:string; mediaType:string; width:number; height:number; byteLength:number }
-export interface DiscoveryReceiptEntry { name: string; usage?: string; inputSchema?: Record<string,unknown>; category?: string; parameters?: Record<string, string | undefined>; description?: string; result?: string; example?: import('./codeModePrompt').CodeModeInput }
+export interface DiscoveryReceiptEntry { name: string; usage?: string; signature?: string; inputSchema?: Record<string,unknown>; category?: string; parameters?: Record<string, string | undefined>; description?: string; result?: string; example?: import('./codeModePrompt').CodeModeInput }
 export interface TerminalToolResult { id:string; status:'starting'|'running'|'exited'|'stopped'|'failed'; exitCode:number|null; shell:string; cwd:string; shellNotice?:string; screen?:string; output:{stream:'stdout'|'stderr';text:string}[]; nextCursor:string; hasMore:boolean; truncated:boolean }
 export interface TerminalLiveStatus { status: TerminalToolResult['status'] | 'unavailable'; exitCode: number | null }
 export interface TerminalStatusEvent extends TerminalLiveStatus { threadId: string; id: string }
