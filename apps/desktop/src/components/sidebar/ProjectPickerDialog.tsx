@@ -30,9 +30,16 @@ export function ProjectPickerDialog({
       onSelect: () => onSelect(project.id),
     }
   })
+  items.unshift({
+    id: 'add-project',
+    label: 'Add project',
+    group: 'Actions',
+    icon: <FolderPlus />,
+    onSelect: onAddProject,
+  })
   if (includeThreadFilters) {
     const filters = [
-      { id: ALL_PROJECTS, label: 'All projects', icon: <Layers /> },
+      { id: ALL_PROJECTS, label: 'All threads', icon: <Layers /> },
       { id: ARCHIVED_PROJECT, label: 'Archived', icon: <Archive /> },
     ]
     items.unshift(...filters.map(filter => ({
@@ -43,13 +50,6 @@ export function ProjectPickerDialog({
       onSelect: () => onSelect(filter.id),
     })))
   }
-  items.unshift({
-    id: 'add-project',
-    label: 'Add project',
-    group: 'Actions',
-    icon: <FolderPlus />,
-    onSelect: onAddProject,
-  })
 
   return (
     <CommandPalette

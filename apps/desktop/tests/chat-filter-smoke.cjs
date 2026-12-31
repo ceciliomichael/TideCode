@@ -71,6 +71,7 @@ app.whenReady().then(async () => {
   await label('Projects: Beta')
   const groupOrder=()=>js(()=>[...document.querySelectorAll('dialog[open] [role="group"]')].map(el=>el.getAttribute('aria-label')))
   assert.deepEqual(await groupOrder(),['Actions','Your projects'])
+  assert.deepEqual(await js(()=>[...document.querySelectorAll('dialog[open] [role="group"][aria-label="Actions"] [data-command-label]')].map(el=>el.textContent)),['All threads','Archived','Add project'])
   await projectPicker(a.id); await filter('Projects: Alpha')
   await click('button','Saved Alpha conversation'); await content('Saved Alpha conversation')
   await label('Filter threads'); await click('[role="menuitem"]','All threads'); await filter('Projects (All threads)'); await content('Saved Alpha conversation')
