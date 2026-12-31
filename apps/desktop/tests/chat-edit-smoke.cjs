@@ -3,7 +3,7 @@ const path = require('node:path')
 
 // The harness supplies a production Electron window and disposable project/home.
 // All provider traffic uses its synthetic OAuth and Responses fixtures.
-module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors, holdRevert }) => {
+module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors, holdRevert, advanceFooter }) => {
   const field = label => 'Array.from(document.querySelectorAll(' + JSON.stringify('textarea[aria-label="' + label + '"]') + ')).find(e=>e.getClientRects().length)'
   const main = field('Message'), edit = field('Edit message')
   const users = 'Array.from(document.querySelectorAll(\'[aria-label="You"]\')).filter(e=>e.getClientRects().length)'
@@ -112,6 +112,39 @@ module.exports = async ({ js, win, mouse, until, wait, click, clickText, pick, s
   await clickText('dialog[open] button','Got it')
   await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(item=>item.textContent.startsWith('General')).click()`)
   await click('Back to app')
+  if(process.argv.includes('--revert-footer-smoke-only')){
+    const runFooter=async label=>{
+      await setText(main,'EDIT footer fixture '+label)
+      await send()
+      const button=revert(lastUser), area=`document.querySelector('[aria-label="Conversation"]')`
+      const geometry=()=>js(`(()=>{const area=${area},b=${button},article=b.closest('article'),row=b.parentElement,rect=b.getBoundingClientRect(),bounds=area.getBoundingClientRect();return {x:rect.x,y:rect.y,bottom:bounds.bottom-rect.bottom,overflow:area.scrollHeight-area.clientHeight,scrollTop:area.scrollTop,following:area.dataset.chatFollowing,position:getComputedStyle(row).position,gap:article.getBoundingClientRect().bottom-row.getBoundingClientRect().bottom}})()`)
+      await until(`!!${button} && !!document.querySelector('[data-live-footer=true]')`,'Live footer reserved')
+      const initial=await geometry()
+      assert.equal(initial.overflow,0,label+' initial chat fits viewport')
+      const check=async phase=>{
+        await wait(150)
+        const next=await geometry()
+        assert.ok(Math.abs(next.x-initial.x)<1&&Math.abs(next.bottom-initial.bottom)<1,label+' '+phase+' footer stays at its anchored bottom: '+JSON.stringify({initial,next}))
+        assert.equal(next.position,'static');assert.ok(Math.abs(next.gap)<1)
+        return next
+      }
+      await advanceFooter();await until(`!!${assistants}.at(-1)?.querySelector('[data-worked-steps]')`,'Reasoning rendered');await check('reasoning')
+      await advanceFooter();await until(`${assistants}.at(-1)?.textContent.includes('Short answer.')`,'Short answer rendered');await check('short text')
+      await advanceFooter();await until(`${area}.scrollHeight>${area}.clientHeight+100`,'Long answer overflows');await check('overflowing text');await until(`${assistants}.at(-1)?.textContent.includes('FOOTER STREAM END')`,'Smoothed stream finishes painting',120);const long=await check('fully painted text');assert.ok(long.scrollTop>0)
+      // Detached readers keep the ordinary in-flow footer rather than an overlay.
+      await js(`${area}.dispatchEvent(new WheelEvent('wheel',{deltaY:-400,bubbles:true}));${area}.scrollTop-=200`)
+      await until(`${area}.dataset.chatFollowing==='false' && !document.querySelector('[data-live-footer=true]')`,'Detached follow releases the reservation')
+      await wait(150);const detached=await geometry();assert.ok(detached.y>long.y+100,JSON.stringify({detached,long}))
+      await js(`${area}.scrollTop+=100`);await wait(100);const moved=await geometry();assert.ok(Math.abs((detached.y-moved.y)-(moved.scrollTop-detached.scrollTop))<1,JSON.stringify({detached,moved}))
+      await advanceFooter();await awaitDone();assert.equal(await js("!!document.querySelector('[data-live-footer=true]')"),false)
+      console.log('PASS: '+label+' Revert stable through spinner, reasoning, short and overflowing text; manual scroll remains attached to message.')
+    }
+    await runFooter('Chat View')
+    await selectView('Editor View','editor');await click('Projects');await pick(alpha)
+    await runFooter('Editor View')
+    assert.deepEqual(errors,[])
+    return
+  }
   // Stop before any assistant activity restores the unsent standalone draft.
   const silent = 'EDIT hold silent standalone'
   await setText(main,silent)

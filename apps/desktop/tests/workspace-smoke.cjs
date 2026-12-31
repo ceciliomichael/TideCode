@@ -274,6 +274,7 @@ app.whenReady().then(async () => {
   const gitRequests = []
   let gitTaskMode = 'normal', releaseGitTask
   const editingSmoke = process.argv.includes('--chat-edit-smoke-only')
+  let advanceFooterStream
   const customProviderDesignSmoke = process.argv.includes('--custom-provider-design-only')
   const customProviderIntegrationSmoke = process.argv.includes('--custom-provider-integration-only')
   const providerComposerSmoke = process.argv.includes('--provider-composer-only') || customProviderDesignSmoke || customProviderIntegrationSmoke
@@ -645,6 +646,22 @@ app.whenReady().then(async () => {
         else { events[3].item.summary.push({type:'summary_text',text:'**Checking another idea**'}); events.splice(3,0,{type:'response.reasoning_summary_part.done',item_id:'rs_test',output_index:0,summary_index:0},{type:'response.reasoning_summary_part.added',item_id:'rs_test',output_index:0,summary_index:1},{type:'response.reasoning_summary_text.delta',item_id:'rs_test',output_index:0,summary_index:1,delta:'**Checking another idea**'},{type:'response.reasoning_summary_part.done',item_id:'rs_test',output_index:0,summary_index:1}) }
         const stream = new ReadableStream({async start(controller) {
           const emit = e => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`))
+          if (editingSmoke && latest.includes('EDIT footer fixture')) {
+            const deltaIndex=events.findIndex(event=>event.type==='response.output_text.delta')
+            const short='Short answer. '
+            const long='More streamed content. '.repeat(700)+'FOOTER STREAM END'
+            const delta={...events[deltaIndex]}
+            const full=short+long
+            const phases=[
+              ()=>events.slice(0,3).forEach(emit),
+              ()=>{events.slice(3,deltaIndex).forEach(emit);emit({...delta,delta:short})},
+              ()=>emit({...delta,delta:long}),
+              ()=>{emit({...events[deltaIndex+1],item:{...events[deltaIndex+1].item,content:[{type:'output_text',text:full,annotations:[]}]}});emit(events.at(-1));controller.close()},
+            ]
+            advanceFooterStream=()=>{const next=phases.shift();if(!next)return false;next();if(!phases.length)advanceFooterStream=undefined;return true}
+            init.signal?.addEventListener('abort',()=>{advanceFooterStream=undefined;try{controller.error(new DOMException('Aborted','AbortError'))}catch{}},{once:true})
+            return
+          }
           if (editingSmoke && latest.includes('EDIT hold')) {
             if (!latest.includes('EDIT hold silent')) {
               events.slice(0,3).forEach(emit)
@@ -3049,6 +3066,7 @@ app.whenReady().then(async () => {
 
     if (editingSmoke) {
       await require('./chat-edit-smoke.cjs')({ js, win, mouse, until, wait, click, clickText, pick, selectView, alpha, errors,
+        advanceFooter:async()=>{for(let i=0;i<100;i++){if(advanceFooterStream?.())return;await wait(50)}throw new Error('Footer fixture did not start')},
         holdRevert:()=>{let release;revertPreviewHold=new Promise(resolve=>{release=resolve});return ()=>{release();revertPreviewHold=undefined}} })
       app.exit(0)
       return

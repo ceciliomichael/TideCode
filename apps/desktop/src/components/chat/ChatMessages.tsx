@@ -270,6 +270,11 @@ export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, lo
 
   const userTurns = new Map(messages.flatMap(message => message.role === 'user' && message.turnId ? [[message.turnId, message] as const] : []))
   const replyTurns = new Set(messages.flatMap(message => message.role === 'assistant' && message.live ? [message.live.id] : []))
+  const tail = messages.at(-1)
+  // While following, reserve the remaining viewport beneath a short live reply.
+  // The footer remains in its owning article, including after manual detachment.
+  const pinLiveFooter = visible && following && !hasEditComposer && !!onRevertMessage &&
+    tail?.role === 'assistant' && tail.live?.status === 'running' && userTurns.has(tail.live.id)
   // Stable delegates invoke the latest permission/edit/branch handlers,
   // without rerendering every settled row on each streamed update.
   const rowActions = useRef({ onEditMessage, onRevertMessage, onBranchMessage })
@@ -290,7 +295,7 @@ export function ChatMessages({ ref, messages, showDiscovery, showFailedCalls, lo
           </div>
         </div>
       ) : (
-        <div ref={content} className={styles.messages} role="log" aria-label={visible ? "Messages" : undefined}>
+        <div ref={content} className={styles.messages} data-live-footer={pinLiveFooter || undefined} role="log" aria-label={visible ? "Messages" : undefined}>
           {messages.map((message, index) => {
             const lastInTurn = message.role === 'assistant' && messages[index + 1]?.role !== 'assistant'
             const editing = visible && !!editComposer && message.role === 'user' && !!message.turnId && message.turnId === editingTurnId

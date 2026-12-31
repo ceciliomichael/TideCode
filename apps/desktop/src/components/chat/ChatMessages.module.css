@@ -188,6 +188,12 @@
   pointer-events: none;
 }
 .assistantMessage > .responseActions { margin-inline: -4px; }
+/* Fill only unused viewport space while following a live response. New lines
+   consume this space instead of pushing Revert down, and overflowing messages
+   still use the normal bottom-follow scroll. No overlay or absolute positioning. */
+.messages[data-live-footer="true"] { box-sizing: border-box; min-height: 100%; }
+.messages[data-live-footer="true"] > .assistantMessage:last-child { flex: 1 0 auto; }
+.messages[data-live-footer="true"] > .assistantMessage:last-child > .responseActions { margin-block-start: auto; }
 .userMessage > .responseActions {
   margin-block-start: var(--chat-block-gap);
   margin-inline: calc(var(--chat-message-inset) - 4px);
