@@ -519,7 +519,7 @@ export function SourceControlPanel({ projectId, gitTaskModel, viewState, reader,
     {commitResult && <CommitResultDialog result={commitResult} onClose={() => setCommitResult(undefined)} />}
     {syncResult?.syncDetails && <Dialog open title={syncResult.syncDetails.stopped ? 'Sync stopped' : 'Sync successful'} description={syncResult.message} className={commitStyles.resultDialog}
       data-sync-result hideClose onOpenChange={open => { if (!open) setSyncResult(undefined) }}
-      actions={<Button variant="primary" autoFocus onClick={() => setSyncResult(undefined)}>Done</Button>}>
+      actions={<Button size="sm" variant="primary" autoFocus onClick={() => setSyncResult(undefined)}>Done</Button>}>
       <dl className={commitStyles.receipt}>
         <dt>Branch</dt><dd>{syncResult.syncDetails.branch}</dd>
         <dt>Upstream</dt><dd>{syncResult.syncDetails.upstream}</dd>

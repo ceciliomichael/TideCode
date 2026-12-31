@@ -21,15 +21,15 @@
     box-shadow var(--ss-motion);
 }
 .sm {
-  padding: 5px 10px;
+  padding: var(--ss-button-padding, 5px 10px);
   min-height: var(--ss-control-height-sm);
 }
 .md {
-  padding: 8px 13px;
+  padding: var(--ss-button-padding, 8px 13px);
   min-height: var(--ss-control-height-md);
 }
 .lg {
-  padding: 10px 18px;
+  padding: var(--ss-button-padding, 10px 18px);
   min-height: var(--ss-control-height-lg);
 }
 .primary {

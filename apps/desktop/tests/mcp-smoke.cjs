@@ -84,6 +84,9 @@ app.whenReady().then(async()=>{
   }
   await byText('Add server')
   await until(()=>js('!!document.querySelector("dialog[open]")'),'add dialog')
+  const footerDensity=await js(`(()=>{const modal=document.querySelector('dialog[open]'),footer=modal.querySelector('footer'),header=modal.querySelector('header');return {header:getComputedStyle(header).paddingRight,footer:getComputedStyle(footer).paddingRight,buttons:[...footer.querySelectorAll('button')].map(b=>{const s=getComputedStyle(b);return {height:s.height,font:s.fontSize,padding:s.paddingTop+' '+s.paddingLeft}})}})()`)
+  assert.equal(footerDensity.header,footerDensity.footer)
+  assert.ok(footerDensity.buttons.length===2&&footerDensity.buttons.every(b=>b.height==='30px'&&b.font==='13px'&&b.padding==='4px 10px'),JSON.stringify(footerDensity))
   assert.ok(await js("!!document.querySelector('[aria-label=\"Server URL\"]')&&!document.querySelector('[aria-label=\"Startup command\"]')"))
   await fill('[aria-label="Server URL"]','https://example.com/mcp')
   await fill('[aria-label="Access token"]','fixture-secret')

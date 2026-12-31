@@ -1,4 +1,5 @@
 .dialog {
+  --ss-dialog-inset: 20px;
   box-sizing: border-box;
   width: min(440px, calc(100% - 32px));
   max-height: calc(100% - 32px);
@@ -32,7 +33,7 @@
   justify-content: space-between;
   align-items: start;
   gap: 16px;
-  padding: 20px;
+  padding: var(--ss-dialog-inset);
 }
 .header h2 {
   font-size: 17px;
@@ -45,15 +46,22 @@
   line-height: 1.5;
 }
 .body {
-  padding: 0 20px 20px;
+  padding: 0 var(--ss-dialog-inset) var(--ss-dialog-inset);
 }
 
 .actions {
+  /* Footer actions share one compact density regardless of caller size. */
+  --ss-font-size-control: 13px;
+  --ss-line-control: 18px;
+  --ss-control-height-sm: 30px;
+  --ss-control-height-md: 30px;
+  --ss-control-height-lg: 30px;
+  --ss-button-padding: 4px 10px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 0 20px 20px;
+  padding: 0 var(--ss-dialog-inset) var(--ss-dialog-inset);
   justify-content: flex-end;
 }
 .actions[data-align="start"] {
@@ -109,6 +117,8 @@
   overflow-wrap: anywhere;
 }
 .header > button {
+  --ss-control-height-sm: 28px;
+  --ss-icon-size-sm: 14px;
   flex: none;
 }
 .body {
@@ -116,12 +126,11 @@
   overflow-wrap: anywhere;
 }
 
-.dialog[role="alertdialog"] .header {
-  padding: 24px 24px 20px;
+.dialog[role="alertdialog"] {
+  --ss-dialog-inset: 24px;
 }
-.dialog[role="alertdialog"] .actions {
-  padding: 0 24px 24px;
-  gap: 10px;
+.dialog[role="alertdialog"] .header {
+  padding-block-end: 20px;
 }
 .dialog[role="alertdialog"] .header p {
   margin-top: 10px;

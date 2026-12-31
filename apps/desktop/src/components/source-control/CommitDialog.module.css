@@ -1,6 +1,4 @@
-.advancedDialog.advancedDialog { width: min(520px, calc(100% - 32px)); --ss-font-size-control: 13px; --ss-control-height-md: 36px; --ss-control-height-sm: 28px; }
-.advancedDialog header { padding: 16px; }
-.advancedDialog header + div { padding: 0 16px 16px; }
+.advancedDialog.advancedDialog { width: min(520px, calc(100% - 32px)); --ss-font-size-control: 13px; --ss-control-height-md: 36px; --ss-control-height-sm: 28px; --ss-dialog-inset: 16px; }
 .form { display: grid; gap: 10px; font-size: 13px; }
 .branchRow { display: grid; gap: 5px; }
 .branchRow p { margin: 5px 0 0; color: var(--ss-muted); font-size: 12px; }
@@ -44,9 +42,7 @@
   color: color-mix(in srgb, var(--ss-primary-text) 55%, var(--ss-primary));
 }
 
-.resultDialog.resultDialog { width: min(420px, calc(100% - 32px)); --ss-font-size-control: 13px; }
-.resultDialog header { padding: 16px; }
-.resultDialog header + div { padding: 0 16px 16px; }
+.resultDialog.resultDialog { width: min(420px, calc(100% - 32px)); --ss-font-size-control: 13px; --ss-dialog-inset: 16px; }
 .receipt { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
 .receipt dt { color: var(--ss-muted); }
 .receipt dd { margin: 0; text-align: end; overflow-wrap: anywhere; }

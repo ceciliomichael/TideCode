@@ -81,7 +81,7 @@ export function CommitResultDialog({ result, onClose }: { result: GitActionResul
     : details?.pushStatus === 'pushed' ? 'Commit and push successful' : 'Commit successful'
   return <Dialog open title={title} description={result.message} className={styles.resultDialog}
     data-commit-result hideClose onOpenChange={open => { if (!open) onClose() }}
-    actions={<Button variant="primary" autoFocus onClick={onClose}>Done</Button>}>
+    actions={<Button size="sm" variant="primary" autoFocus onClick={onClose}>Done</Button>}>
     {details && <>
       <dl className={styles.receipt}>
         <dt>Branch</dt><dd>{details.branch}</dd>
