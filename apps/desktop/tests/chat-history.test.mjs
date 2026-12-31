@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, rm, realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -304,7 +304,7 @@ test('mutation journal persists historical diff, branch copies it, and early Rev
 })
 
 test('abrupt mutation interruption reconciles disk bytes and never replays a saved operation', async () => {
-  const home=await mkdtemp(path.join(tmpdir(),'tidecode-mutation-recovery-'))
+  const home=await mkdtemp(path.join(await realpath(tmpdir()),'tidecode-mutation-recovery-'))
   const project=path.join(home,'project');await mkdir(project)
   const file=path.join(project,'file.txt');await writeFile(file,'before')
   const hash=value=>createHash('sha256').update(value).digest('hex')

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { registerHooks } from 'node:module'
@@ -43,7 +43,7 @@ test('Every built-in example compiles, and auto-approval options retain separate
     assert.equal(result.name,contract.name)
   }
   assert.equal(calls,12)
-  const root=await mkdtemp(path.join(tmpdir(),'tidecode-python-'))
+  const root=await mkdtemp(path.join(await realpath(tmpdir()),'tidecode-python-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   let asked=0,applied=0
   const policy={mode:'Approve for me',ask:async()=>{asked++;return false},recycle:async()=>assert.fail(),apply:async()=>{applied++;return {status:'applied'}}}
@@ -55,7 +55,7 @@ test('Every built-in example compiles, and auto-approval options retain separate
 })
 
 test('Default provider loop receives Python preflight, describes and writes multiline content through same registry',async t=>{
-  const root=await mkdtemp(path.join(tmpdir(),'tidecode-python-loop-'))
+  const root=await mkdtemp(path.join(await realpath(tmpdir()),'tidecode-python-loop-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const receipts=[]
   const policy={mode:'Full access',ask:async()=>assert.fail(),recycle:async()=>assert.fail(),apply:async(prepared,s)=>{const result=await prepared.apply(s);return {status:result.changed?'applied':'unchanged',revision:result.revision}}}
@@ -87,7 +87,7 @@ test('Default provider loop receives Python preflight, describes and writes mult
 
 
 test('Python List and Read have disjoint scope; Delete is discoverable and handles folders',async t=>{
-  const root=await mkdtemp(path.join(tmpdir(),'tidecode-python-list-'))
+  const root=await mkdtemp(path.join(await realpath(tmpdir()),'tidecode-python-list-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const {mkdir,writeFile,rename}=await import('node:fs/promises')
   await mkdir(path.join(root,'nested'))

@@ -16,7 +16,7 @@ registerHooks({ resolve(specifier, context, next) {
 const { gitSnapshot, performGitAction } = await import('../electron/projects/projectGit.ts')
 
 test('Sync Changes only integrates fast-forwards or publishes reviewed commits, preserves work, and stops before the next step', async t => {
-  const temp = await mkdtemp(path.join(tmpdir(), 'tidecode-git-sync-'))
+  const temp = await mkdtemp(path.join(await realpath(tmpdir()), 'tidecode-git-sync-'))
   const canonicalTemp = await realpath(temp)
   const savedHome = [process.env.HOME, process.env.USERPROFILE, process.env.XDG_CONFIG_HOME]
   const home = path.join(temp, 'home'), remote = path.join(temp, 'remote.git'), local = path.join(temp, 'local'), other = path.join(temp, 'other')
