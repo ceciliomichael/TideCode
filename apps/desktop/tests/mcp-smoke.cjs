@@ -8,7 +8,8 @@ const {setTimeout:wait}=require('node:timers/promises')
 const root=mkdtempSync(path.join(tmpdir(),'tidecode-mcp-smoke-'))
 const home=path.join(root,'home'),profile=path.join(root,'profile')
 mkdirSync(home);mkdirSync(profile)
-app.setPath('home',home);app.setPath('userData',profile)
+app.setPath('home',home);app.setPath('userData',profile);app.setName('TideCode MCP Fixture')
+app.on('browser-window-created',(_,win)=>win.setOpacity(0))
 delete process.env.VITE_DEV_SERVER_URL
 app.once('quit',()=>{
   try{
@@ -22,7 +23,7 @@ async function until(fn,label){
 }
 app.whenReady().then(async()=>{
   await import(pathToFileURL(path.join(__dirname,'../dist-electron/main.cjs')).href)
-  const win=await until(()=>BrowserWindow.getAllWindows()[0],'desktop window')
+  const win=await until(()=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html')),'desktop window')
   const js=source=>win.webContents.executeJavaScript(source,true)
   const byText=(text,selector='button')=>js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(el=>el.textContent.trim()===${JSON.stringify(text)})?.click()`)
   const fill=(selector,value)=>js(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set;setter.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`)
@@ -31,8 +32,14 @@ app.whenReady().then(async()=>{
   await until(()=>js("Array.from(document.querySelectorAll('[data-editor-layout=false] main')).some(el=>getComputedStyle(el).getPropertyValue('--chat-width').trim()==='640px'&&el.querySelector('footer')?.getBoundingClientRect().width===640)"),'Chat View 640px composer')
   await js("document.querySelector('button[aria-label=Settings]').click()")
   await until(()=>js('!!document.querySelector(\'[aria-label="Settings navigation"]\')'),'settings navigation')
+  const emptyGeometry=label=>js(`(()=>{const card=document.querySelector('[aria-label="'+${JSON.stringify(label)}+'"]'),header=card?.querySelector('h3'),body=card?.querySelector('p');if(!card||!header||!body)return null;const b=card.getBoundingClientRect(),h=header.getBoundingClientRect(),d=body.getBoundingClientRect();return {height:b.height,center:(h.top+d.bottom)/2-(b.top+b.height/2),bottom:b.bottom}})()`)
+  await js("[...document.querySelectorAll('[aria-label=\"Settings navigation\"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Skills')).click()")
+  await until(()=>js('document.body.innerText.includes("No skills yet")'),'Skills empty state baseline')
+  const skillsEmpty=await emptyGeometry('Skill catalog')
   await js("[...document.querySelectorAll('[aria-label=\"Settings navigation\"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('MCP')).click()")
   await until(()=>js('document.body.innerText.includes("No MCP servers")'),'MCP empty state')
+  const mcpEmpty=await emptyGeometry('MCP catalog')
+  assert.ok(Math.abs(mcpEmpty.center)<2&&Math.abs(mcpEmpty.bottom-skillsEmpty.bottom)<2&&Math.abs(mcpEmpty.height-skillsEmpty.height)<2,JSON.stringify({skillsEmpty,mcpEmpty}))
   assert.ok(!await js("Array.from(document.querySelectorAll('main h2')).some(el=>el.textContent==='MCP servers')"),'No redundant page title')
   const method=async label=>{
     await js("document.querySelector('button[aria-label=\"Setup method\"]').click()")
@@ -127,6 +134,7 @@ app.whenReady().then(async()=>{
   await until(()=>js('document.querySelectorAll("[data-mcp-server]").length===1&&document.querySelector("[data-mcp-server]").innerText.includes("Imported")'),'server name search')
   await fill('[aria-label="Search servers"]','no-server-matches')
   await until(()=>js('document.body.innerText.includes("No matching servers")'),'server search empty state')
+  assert.ok(Math.abs((await emptyGeometry('MCP catalog')).center)<2,'Filtered empty state centered')
   await fill('[aria-label="Search servers"]','')
   await until(()=>js('document.querySelectorAll("[data-mcp-server]").length===2'),'server search reset')
 

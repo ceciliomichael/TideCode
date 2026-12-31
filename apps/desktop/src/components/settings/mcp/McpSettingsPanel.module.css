@@ -1,6 +1,6 @@
 /* Same search geometry and compact cards as Models and Providers. */
 .page { display:flex; flex-direction:column; gap:10px; min-width:0; }
-.toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.toolbar { display:flex; flex:none; align-items:center; justify-content:space-between; gap:12px; }
 .toolbar > :first-child { flex:1; min-width:0; max-width:420px; }
 .toolbar > :last-child { flex-shrink:0; min-height:36px; border-radius:10px; }
 .server.server { padding:0; overflow:hidden; box-shadow:none; }
@@ -24,6 +24,4 @@
 .chip.chip[aria-pressed="false"]:hover:not(:disabled) { --button-background:var(--ss-hover); color:var(--ss-text); }
 .muted { color:var(--ss-muted); font-size:12px; font-weight:400; margin:0; line-height:1.5; }
 .error { color:var(--ss-red); font-size:12px; line-height:1.5; margin:0; padding:8px 16px; overflow-wrap:anywhere; }
-.emptyState { display:grid; justify-items:center; gap:6px; text-align:center; padding:32px 16px; }
-.emptyState h3 { margin:0; font-size:14px; font-weight:var(--ss-weight-medium); }
-.emptyState p { margin:0; color:var(--ss-muted); font-size:13px; }
+.emptyState { min-height:100%; box-sizing:border-box; align-content:center; }
