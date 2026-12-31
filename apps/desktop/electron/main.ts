@@ -7,10 +7,11 @@ import { ChatStore } from './chat/chatStore'
 import { registerChatIpc } from './chat/registerChatIpc'
 import { AiTerminalProcesses } from './ai/terminal/processes'
 import { registerAiIpc } from './ai/registerAiIpc'
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from 'electron'
 import path from 'node:path'
 import { mkdirSync } from 'node:fs'
-import { developmentProfile } from './projects/profileMode'
+import { applicationName, developmentProfile } from './projects/profileMode'
+import { refreshDevelopmentSnapshot } from './projects/developmentSnapshot'
 import { pathToFileURL } from 'node:url'
 import { registerProjectIpc } from './projects/registerProjectIpc'
 import { registerAppSettingsIpc } from './projects/registerAppSettingsIpc'
@@ -20,7 +21,7 @@ import { createApplicationTray, getTideCodeAppIcon } from './window/applicationT
 const mainDirectory = __dirname
 const rendererPath = path.join(mainDirectory, '../dist/index.html')
 const devServerUrl = developmentProfile ? process.env['VITE_DEV_SERVER_URL'] : undefined
-const applicationName = developmentProfile ? 'TideCode Dev' : 'TideCode'
+
 
 // Separate Chromium data and the Windows single-instance lock before app readiness.
 if (developmentProfile) {
@@ -178,7 +179,17 @@ function startApplication() {
     tray = null
   })
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    if (developmentProfile) {
+      try {
+        await refreshDevelopmentSnapshot(app.getPath('home'))
+      } catch (error) {
+        console.error('Development snapshot failed:', error instanceof Error ? error.message : 'Unknown error')
+        dialog.showErrorBox('TideCode Dev', 'Could not refresh the development profile from release. Your released data has not been changed. Close other development instances and retry.')
+        app.quit()
+        return
+      }
+    }
     const { flushWorkspaceState, closeTerminals, rootForProject, listProjectRoots } = registerProjectIpc(devServerUrl || pathToFileURL(rendererPath).href)
     const flushAppSettings = registerAppSettingsIpc(devServerUrl || pathToFileURL(rendererPath).href)
     const history = new ChatStore(app.getPath('home'), rootForProject)
@@ -208,7 +219,7 @@ function startApplication() {
 
 // The hidden Windows tray instance remains the application. A second launch
 // focuses it instead of opening another state store or Chromium profile.
-if (process.platform !== 'win32' || app.requestSingleInstanceLock()) {
+if ((!developmentProfile && process.platform !== 'win32') || app.requestSingleInstanceLock()) {
   startApplication()
 } else {
   app.quit()

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { generateKeyPair, exportJWK, SignJWT } from 'jose'
 import { authorize, authorizationUrl, refresh, planEnabled } from '../electron/ai/providers/chatgpt/oauth.ts'
 import { parseModels, reconcileModels } from '../electron/ai/providers/chatgpt/models.ts'
@@ -52,6 +53,13 @@ test('official dynamic registration uses scoped OAuth, PKCE and the local callba
     const replacement = await refresh({...profile,id:'test',label:'test'})
     assert.ok(refreshSeen); assert.equal(replacement.refresh,'renewed-refresh'); assert.ok(planEnabled(replacement))
   } finally { globalThis.fetch = originalFetch }
+})
+test('fresh development dynamic registration identifies TideCode Dev; existing registrations are unchanged', () => {
+  const oauth = new URL('../electron/ai/providers/chatgpt/oauth.ts', import.meta.url).href
+  const script = 'process.defaultApp=true; process.env.VITE_DEV_SERVER_URL="http://localhost:5173/"; const {authorizationUrl}=await import(' + JSON.stringify(oauth) + '); const args=["host",undefined,"http://127.0.0.1:9999/auth/callback","state","nonce","verifier"]; console.log(new URL(authorizationUrl(...args)).searchParams.get("agent_name_hint")); args[1]="oaiapp_existing"; console.log(new URL(authorizationUrl(...args)).searchParams.has("agent_name_hint"));'
+  const result = execFileSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8', windowsHide: true })
+  assert.deepEqual(result.trim().split(/\r?\n/), ['TideCode Dev', 'false'])
+  assert.equal(new URL(authorizationUrl('host', undefined, 'http://127.0.0.1/callback', 'state', 'nonce', 'verifier')).searchParams.get('agent_name_hint'), 'TideCode')
 })
 test('TideCode metadata does not manufacture account availability', () => {
   assert.equal(Object.keys(openAiModelCatalog).length, 9)

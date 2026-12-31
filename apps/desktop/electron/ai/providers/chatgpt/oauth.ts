@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import type { Profile, Tokens } from './credentials'
+import { applicationName } from '../../../projects/profileMode.ts'
 
 const issuer = 'https://auth.openai.com'
 const resource = 'https://api.openai.com/v1'
@@ -16,7 +17,7 @@ export function authorizationUrl(hostId: string, clientId: string | undefined, r
   const params = new URLSearchParams({ client_id: clientId ?? 'dynamic_agent_client', ext_agent_host_id: hostId,
     response_type: 'code', redirect_uri: redirectUri, scope, resource, state, nonce, code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url') })
-  if (!clientId) params.set('agent_name_hint', 'TideCode')
+  if (!clientId) params.set('agent_name_hint', applicationName)
   else if (previous?.tokens?.idToken) params.set('id_token_hint', previous.tokens.idToken)
   if (previous?.tokens && !planEnabled(previous.tokens)) params.set('prompt', 'consent')
   return `${issuer}/api/accounts/authorize?${params}`
@@ -52,7 +53,7 @@ export async function authorize(hostId: string, previous: Profile | undefined, o
     if (url.searchParams.has('error') || !code || !clientId || !clientIdValid(clientId) || (previous?.clientId && previous.clientId !== clientId)) {
       res.statusCode = 400; res.end('Authorization did not complete. Return to TideCode.'); fail(new Error('ChatGPT sign-in was declined or returned an invalid callback.')); return
     }
-    res.end('Authorization received. Return to TideCode.'); finish({ code, clientId })
+    res.end('Authorization received. Return to ' + applicationName + '.'); finish({ code, clientId })
   })
   const abort = () => fail(new Error('ChatGPT sign-in was cancelled.'))
   const timer = setTimeout(() => fail(new Error('ChatGPT sign-in timed out.')), 5 * 60_000)

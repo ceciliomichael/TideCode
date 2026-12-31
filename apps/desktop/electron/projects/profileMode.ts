@@ -4,3 +4,5 @@ export function isDevelopmentLaunch(defaultApp: boolean | undefined, devServerUr
 }
 
 export const developmentProfile = isDevelopmentLaunch(process.defaultApp, process.env.VITE_DEV_SERVER_URL)
+
+export const applicationName = developmentProfile ? 'TideCode Dev' : 'TideCode'

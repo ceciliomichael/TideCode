@@ -46,7 +46,8 @@ async function mainHarness(platform = 'win32', trayAvailable = true, instanceLoc
   let resolveStop
   const mocks = {
     electron: { app, BrowserWindow: Window, ipcMain: { handle() {} }, nativeTheme, shell: {} },
-    './projects/profileMode': { developmentProfile: false },
+    './projects/profileMode': { developmentProfile: false, applicationName: 'TideCode' },
+    './projects/developmentSnapshot': { refreshDevelopmentSnapshot: async () => { throw Error('Release must not refresh development data') } },
     './window/applicationTray': {
       getTideCodeAppIcon: () => 'mock-icon',
       createApplicationTray(_directory, options) {

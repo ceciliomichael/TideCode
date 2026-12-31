@@ -17,8 +17,12 @@ function invalidProfileLocation() {
 }
 
 export async function profileDirectory(home: string, create: boolean) {
-  const root = await checkedDirectory(path.join(await realpath(home), '.tidecode'), create)
+  const root = await releaseProfileDirectory(home, create)
   return developmentProfile ? checkedDirectory(path.join(root, 'dev'), create) : root
+}
+
+export async function releaseProfileDirectory(home: string, create: boolean) {
+  return checkedDirectory(path.join(await realpath(home), '.tidecode'), create)
 }
 
 async function checkedDirectory(directory: string, create: boolean) {
