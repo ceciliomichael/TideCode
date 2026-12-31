@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, MessageSquareText, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
+import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
 import { ALL_PROJECTS, UNASSIGNED_PROJECT, type ChatProject, type Conversation } from '../../hooks/useConversations'
 import type { AppLanguage } from '../../hooks/useAppSettings'
 import { projectLocationHint } from '../../shared/projectWorkspace'
@@ -72,7 +72,6 @@ export function NewChatDialog({
       description: editorView ? undefined : projects.find(project => project.id === conversation.projectId)?.rootPath ?? 'Unassigned',
       descriptionTruncate: editorView ? undefined : 'middle',
       trailingContent: editorView ? undefined : formatUpdatedAt(conversation.updatedAt),
-      icon: <MessageSquareText />,
       group,
       onSelect: () => onSelectChat(conversation.id),
     }
@@ -136,7 +135,6 @@ export function NewChatDialog({
           id: 'thread-' + thread.id,
           label: thread.title,
           current: thread.id === activeThreadId,
-          icon: <MessageSquareText />,
           group,
           onSelect: () => onSelectChat(thread.id),
         })

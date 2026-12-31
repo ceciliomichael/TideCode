@@ -852,45 +852,34 @@ app.whenReady().then(async () => {
       return [Math.round(row.getBoundingClientRect().height), getComputedStyle(row).borderRadius]
     })()`)
   }
-  const threadIconMetrics = async () => {
+  const threadRowMetrics = async () => {
     const selector = '[data-command-id^="thread-"]'
     await waitForRowLayout(selector)
     return js(`(() => {
       const row = ${paletteRow(selector)}
-      const icon = row.querySelector('svg')
       const bounds = row.getBoundingClientRect()
-      const glyph = icon.getBoundingClientRect()
       const label = row.querySelector('[data-command-label]')
       const range = document.createRange()
       range.selectNodeContents(label)
       const line = range.getBoundingClientRect()
       const font = getComputedStyle(label)
-      const ink = icon.getBBox()
-      const matrix = icon.getScreenCTM()
       const rowCenter = bounds.top + bounds.height / 2
       const round = value => Math.round(value * 100) / 100
       return {
-        glyph: icon.getAttribute('class'),
-        iconSize: [round(glyph.width), round(glyph.height)],
+        icon: !!row.querySelector('[data-command-icon]'),
         leftPadding: getComputedStyle(row).paddingLeft,
-        iconInset: round(glyph.left - bounds.left),
-        iconGap: round(line.left - glyph.right),
-        iconColor: getComputedStyle(icon).color,
-        iconCenter: round(glyph.top + glyph.height / 2 - rowCenter),
-        inkCenter: round(matrix.f + matrix.d * (ink.y + ink.height / 2) - rowCenter),
+        textInset: round(line.left - bounds.left),
         textCenter: round(line.top + line.height / 2 - rowCenter),
         font: [font.fontFamily, font.fontWeight, font.fontSize, font.lineHeight, font.color],
       }
     })()`)
   }
-  const matchesThreadIcon = async expected => {
-    const actual = await threadIconMetrics()
-    for (const key of ['glyph', 'leftPadding', 'iconColor', 'font']) assert.deepEqual(actual[key], expected[key])
-    // A hidden production Electron window can sample fractional animation coordinates.
-    for (const key of ['iconInset', 'iconGap', 'iconCenter', 'inkCenter', 'textCenter']) {
+  const matchesThreadRow = async expected => {
+    const actual = await threadRowMetrics()
+    for (const key of ['icon', 'leftPadding', 'font']) assert.deepEqual(actual[key], expected[key])
+    for (const key of ['textInset', 'textCenter']) {
       assert.ok(Math.abs(actual[key] - expected[key]) < 0.08, `${key}: ${actual[key]} vs ${expected[key]}`)
     }
-    actual.iconSize.forEach((size, index) => assert.ok(Math.abs(size - expected.iconSize[index]) < 0.08))
   }
   const historyActionCenters = () => js(`[...document.querySelectorAll(
     'dialog[open] [data-command-id^="pin-thread-"] svg, dialog[open] [data-command-id^="archive-thread-"] svg'
@@ -8206,9 +8195,8 @@ app.whenReady().then(async () => {
     for (const selector of ['[data-command-id="new-thread"]', '[data-command-id="settings"]', '[data-command-id^="thread-"]']) {
       assert.deepEqual(await rowSize(selector), [36, '10px'])
     }
-    const launcherThreadIcon = await threadIconMetrics()
-    assert.ok(launcherThreadIcon.glyph.includes('lucide-message-square-text'))
-    assert.ok(Math.abs(launcherThreadIcon.iconCenter + 0.5) < 0.08)
+    const launcherThreadRow = await threadRowMetrics()
+    assert.equal(launcherThreadRow.icon, false)
     await pressPaletteKey('ArrowDown')
     assert.equal(await activePaletteOption(), 'settings')
     await pressPaletteKey('ArrowDown')
@@ -8282,8 +8270,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(await historyTitles(), ['Beta thread'])
     assert.deepEqual(await rowSize('[data-command-id="history-view"]'), [36, '10px'])
     assert.equal((await rowSize('[data-command-id^="thread-"]'))[0], 36)
-    await matchesThreadIcon(launcherThreadIcon)
-    assert.ok(Math.abs(launcherThreadIcon.textCenter) < 1)
+    await matchesThreadRow(launcherThreadRow)
+    assert.ok(Math.abs(launcherThreadRow.textCenter) < 1)
     await assertHistoryActionCenter('selected')
     assert.equal(await activePaletteOption(), 'history-view')
     await pressPaletteKey('Enter')
@@ -8362,7 +8350,7 @@ app.whenReady().then(async () => {
         'Mouse hover should reveal and highlight the Archive action')
       await assertHistoryActionCenter('hovered')
       await assertHistoryPaint()
-      await matchesThreadIcon(launcherThreadIcon)
+      await matchesThreadRow(launcherThreadRow)
       await moveTo('[aria-label="Search chat history in Beta"]')
       await until(`${archiveOpacity} === '0'`, 'Leaving the row should hide Archive')
       await type('Search chat history in Beta', 'Beta')

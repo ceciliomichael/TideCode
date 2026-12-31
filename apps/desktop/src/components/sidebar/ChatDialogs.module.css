@@ -111,12 +111,6 @@
   align-self: center;
 }
 
-/* The glyph's painted ink sits below its SVG center; share the optical lift across Editor recent rows. */
-.palette.editorLauncher :global([data-command-id^="thread-"] > [aria-hidden="true"]:first-child > svg),
-.palette.historyPalette :global([data-command-id^="thread-"]:has(+ :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"])) > [aria-hidden="true"]:first-child > svg) {
-  translate: 0 -0.5px;
-}
-
 /* History keeps separate, keyboard-selectable options in one visual thread row. */
 .palette.historyPalette :global([role="group"]:has(> :is([data-command-id^="pin-thread-"],[data-command-id^="restore-thread-"]))) {
   --history-pin-width: 26px;
