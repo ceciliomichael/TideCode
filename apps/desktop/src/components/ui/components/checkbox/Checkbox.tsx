@@ -32,9 +32,9 @@ export function Checkbox({
             fill="none"
             focusable="false"
           >
-            {/* Balance the longer diagonal and lower bend around the visual center. */}
+            {/* Optical offset tuned for the rendered checkmark. */}
             <path
-              d="M3 6.5 L6 9.5 L11 3.5"
+              d="M3.5 7.5 L6.5 10.5 L11.5 4.5"
               stroke="currentColor"
               strokeWidth="var(--ss-stroke-width, 1.5px)"
               strokeLinecap="round"
