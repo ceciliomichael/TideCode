@@ -32,8 +32,9 @@ export function Checkbox({
             fill="none"
             focusable="false"
           >
+            {/* Balance the longer diagonal and lower bend around the visual center. */}
             <path
-              d="M3 7 L6 10 L11 4"
+              d="M3 6.5 L6 9.5 L11 3.5"
               stroke="currentColor"
               strokeWidth="var(--ss-stroke-width, 1.5px)"
               strokeLinecap="round"

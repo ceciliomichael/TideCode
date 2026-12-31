@@ -67,6 +67,21 @@ app.whenReady().then(async () => {
   })
   win.webContents.reload()
   await expectModel('alternate-model')
+  await label('Settings'); await nav('Models')
+  await until(()=>js(()=>document.querySelectorAll('[data-model-row] input[type=checkbox]').length===2),'model checkboxes')
+  for(const zoom of [1,1.25,1.5]){
+    win.webContents.setZoomFactor(zoom); await wait(150)
+    const geometry=await js(()=>[...document.querySelectorAll('[data-model-row]')].map(row=>{
+      const input=row.querySelector('input[type=checkbox]'),surface=input.nextElementSibling,check=surface.querySelector('svg'),path=check.querySelector('path')
+      const mid=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2}
+      const length=path.getTotalLength(),inkCenter=Array.from({length:101},(_,i)=>path.getPointAtLength(length*i/100).y).reduce((sum,y)=>sum+y,0)/101
+      return {boxOffset:mid(surface)-mid(row),checkOffset:mid(check)-mid(surface),inkCenter}
+    }))
+    assert.ok(geometry.every(g=>Math.abs(g.boxOffset)<.05&&Math.abs(g.checkOffset)<.05&&Math.abs(g.inkCenter-7)<.1),JSON.stringify({zoom,geometry}))
+  }
+  win.webContents.setZoomFactor(1)
+  await click('button','Back to app')
+  if(process.argv.includes('--checkbox-only')){console.log('PASS: model checkbox row and optical checkmark centers at 100%, 125%, and 150%');app.exit(0);return}
   await label('Settings'); await nav('Configurations'); await label('Configure default chat model')
   await click('dialog[open] [role="combobox"][aria-label="Model"]'); await chooseModel('default-model').catch(async error=>{console.error(await js(()=>[...document.querySelectorAll('[role=option],[role=combobox]')].filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.innerText})).slice(0,15)));throw error})
   await wait(200) // Let the dialog's opening transition finish.

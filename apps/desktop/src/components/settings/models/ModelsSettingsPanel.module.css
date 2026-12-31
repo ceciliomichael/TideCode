@@ -8,7 +8,8 @@
 .columns { position: sticky; top: 0; z-index: 1; background: var(--ss-panel); min-height: 30px; color: var(--ss-muted); font-size: 12px; border-bottom: 1px solid var(--ss-line); }
 .columns > :last-child { text-align: center; white-space: nowrap; }
 .row { min-height: 48px; padding-block: 7px; transition: background-color var(--ss-motion); }
-.row + .row { border-top: 1px solid var(--ss-line); }
+/* Draw the separator without shifting the center of the next row. */
+.row + .row { box-shadow: inset 0 1px var(--ss-line); }
 .row:hover, .row:focus-within { background: var(--ss-panel-2); }
 .identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .logo { flex: 0 0 32px; display: grid; place-items: center; width: 32px; height: 32px; color: var(--ss-text); }
