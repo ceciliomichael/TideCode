@@ -2,7 +2,7 @@ import { mkdir, lstat, realpath, rename, unlink, writeFile, rm, opendir } from '
 import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntry } from '../projects/projectFilesystem.ts'
+import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntry, normalizeProjectLineEndings } from '../projects/projectFilesystem.ts'
 import { profileSubdirectory } from '../projects/profileStorage.ts'
 import { discoverGlobalSkillFolders, globalSkillReference, globalSkillRoot, globalSkillSources } from './globalSkills.ts'
 import { globalSkillSourceLabels } from '../../src/shared/skills.ts'
@@ -105,7 +105,8 @@ export class SkillsStore {
     const file=await inspectProjectTarget(root,[...parts,'SKILL.md'])
     if(!file.info.isFile()||file.info.nlink>1)throw new Error('SKILL.md must be a regular, independent file.')
     const {bytes}=await readProjectBytes(root,name+'/SKILL.md',maxDocumentBytes)
-    return {...parseDocument(decode(bytes),expected),folder:checked.target}
+    const text=decode(bytes)
+    return {...parseDocument(text,expected),folder:checked.target,totalLines:normalizeProjectLineEndings(text).split('\n').length}
   }
   private async readById(id:string){
     const reference=globalSkillReference(id)
@@ -154,7 +155,7 @@ export class SkillsStore {
     return {skills,problems}
   }
   async detail(name:string):Promise<SkillDraft>{
-    const {metadata:_,folder:__,...detail}=await this.readById(validId(name))
+    const {metadata:_,folder:__,totalLines:___,...detail}=await this.readById(validId(name))
     return detail
   }
   async folder(name?:string,enabledOnly=false){
@@ -264,24 +265,24 @@ export class SkillsStore {
     // The agent needs only selected skills. Never rescan or parse disabled
     // external packages for every skill_list call; Settings owns discovery.
     const selected=await this.enabled(await this.root())
-    const skills:SkillsState['skills']=[]
+    const skills:(SkillsState['skills'][number]&{totalLines:number})[]=[]
     for(const id of selected){
       signal.throwIfAborted()
       try{
         const detail=await this.readById(id)
         const reference=globalSkillReference(id)
-        skills.push({id:reference?id:undefined,name:detail.name,description:detail.description,enabled:true,source:reference?.source})
+        skills.push({id:reference?id:undefined,name:detail.name,description:detail.description,enabled:true,source:reference?.source,totalLines:detail.totalLines})
       }catch{signal.throwIfAborted()}
     }
     signal.throwIfAborted()
     const match=(words:string[],term:string)=>words.some(word=>word===term||(term.length>=4&&(word===term+'s'||term===word+'s'||word.startsWith(term))))
-    const results=skills.filter(skill=>skill.enabled).map(({id,name,description,source})=>{
+    const results=skills.filter(skill=>skill.enabled).map(({id,name,description,source,totalLines})=>{
       const key=id??name
       const names=tokenize(name+' '+(source?globalSkillSourceLabels[source]:''))
       const details=tokenize(description)
       const score=(key===query.trim()||name===query.trim().toLowerCase()?100:0)+terms.reduce((sum,term)=>sum+(match(names,term)?5:match(details,term)?1:0),0)
-      return {name:key,description:source?name+' ('+globalSkillSourceLabels[source]+'): '+description:description,score}
-    }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description})=>({name,description,path:'@skills/'+name+'/SKILL.md'}))
+      return {name:key,description:source?name+' ('+globalSkillSourceLabels[source]+'): '+description:description,totalLines,score}
+    }).filter(skill=>!terms.length||skill.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)).map(({name,description,totalLines})=>({name,description,path:'@skills/'+name+'/SKILL.md',totalLines}))
     const key=digest(JSON.stringify([query,results])).slice(0,20)
     let offset=0
     if(cursor!==undefined){

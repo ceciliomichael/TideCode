@@ -23,6 +23,7 @@ import { excludedSearchDirectory } from '../../projects/searchExclusions.ts'
 import { projectReference, location, absoluteToolPath, protectedMutationPath, protectControlRead, publicPath } from './locations.ts'
 export { projectReference } from './locations.ts'
 import { ImageRead, visionMediaType, maxImageBytes } from './imageRead.ts'
+import { withLineCounts } from './listLineCounts.ts'
 
 export interface WorkspaceMutationPolicy {
   mode: ApprovalMode
@@ -135,7 +136,7 @@ async function listDirectory(root: string, relative: string, args: Record<string
   const page = await readProjectDirectory(root, relative, cursor(args.cursor, key))
   signal.throwIfAborted()
   // Bound both count and bytes, retaining the opaque continuation cursor.
-  const entries = boundedRows(page.entries, limit)
+  const entries = boundedRows(await withLineCounts(root,relative,boundedRows(page.entries,limit),signal,!!aliasDisplay),limit)
   return { kind: 'directory' as const, path: (aliasDisplay??publicPath(root,relative,external)), entries, nextCursor: page.limited || entries.length < page.entries.length ? nextCursor(key, entries.at(-1)) : null }
 }
 
@@ -584,7 +585,7 @@ export function createWorkspaceRegistry(rootForProject: () => Promise<string|nul
       const scopedArgs={...args,path:relative}
       if (name === 'list') {
         const result = await listDirectory(root,relative,scopedArgs,signal,external,skillLocation?.display)
-        await onReceipt?.({id:randomUUID(),label:'Listed '+(result.path||'.'),kind:'list',path:result.path,entries:result.entries.map(entry=>entry.name),limited:!!result.nextCursor})
+        await onReceipt?.({id:randomUUID(),label:'Listed '+(result.path||'.'),kind:'list',path:result.path,entries:result.entries.map(entry=>entry.name),lineCounts:Object.fromEntries(result.entries.filter(entry=>entry.totalLines!==undefined).map(entry=>[entry.name,entry.totalLines!])),limited:!!result.nextCursor})
         return result
       }
       if (name === 'read') {

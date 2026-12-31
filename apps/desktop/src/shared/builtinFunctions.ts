@@ -14,7 +14,7 @@ export const readContracts = [
     category: 'workspace',
     summary: 'Read text or images.',
     description: 'Read a text or image file by path. Text uses line ranges; images and attachment aliases require only path.',
-    parameters: { path: 'string', startLine: 'number? (text)', lineCount: 'number? (text)' },
+    parameters: { path: 'string', startLine: 'number? (text, default 1)', lineCount: 'number? (text, default 80, max 500; result budget may shorten the page)' },
     result: 'kind: file (text,startLine,endLine,totalLines,revision,limited), image (pixels + metadata), or missing leaf: NOT_FOUND',
     example: {code: 'return tools.read(path="src/index.ts")'},
   }),
@@ -24,7 +24,7 @@ export const readContracts = [
     summary: 'List files and folders.',
     description: 'List the direct children of a directory. Omit path for the project root. Follow nextCursor to continue a paginated listing.',
     parameters: { path: 'string? (default .)', limit: 'number? (100, max 256)', cursor: 'string? (previous nextCursor)' },
-    result: 'kind: directory, path, entries:[{name,kind}],nextCursor (null when complete)',
+    result: 'kind: directory, path, entries:[{name,kind,totalLines? (text files only)}],nextCursor (null when complete)',
     example: {code: 'return tools.list(path=".")'},
   }),
   builtin({
@@ -115,7 +115,7 @@ export const skillContracts = [
     summary: 'Find enabled skills.',
     description:'Find enabled skills by name or task. Omit query to browse. Read the returned SKILL.md path with tools.read, then read any supporting files in that skill folder.',
     parameters:{query:'string?',limit:'number? (5, max 10)',cursor:'string?'},
-    result:'skills(name,description,path),nextCursor',
+    result:'skills(name,description,path,totalLines),nextCursor',
     example:{code:'return tools.skill_list(query="design")'},
   }),
 ] as const

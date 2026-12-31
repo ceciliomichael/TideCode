@@ -95,6 +95,8 @@ test('actual Code Mode dispatch preflight, discovery and paged Read aliases with
   assert.match(oldCatalog,/Historical skill/)
   assert.doesNotMatch(oldCatalog,/undefined/)
   const loaded=await executePythonCodeMode('return tools.read(path='+JSON.stringify(discovered.skills[0].path)+')',dispatch,signal())
+  assert.equal(discovered.skills[0].totalLines,loaded.totalLines)
+  assert.match(output,/SKILL[.]md\" \(\d+ lines\)/)
   assert.match(loaded.text,/Read references/);assert.match(loaded.text,/description:/)
   // The standard read contract uses file line ranges, not a skill-specific pager.
   const initial=await dispatch('read',{path:discovered.skills[0].path,lineCount:2},signal())
@@ -152,6 +154,7 @@ test('global user skills use original folders and independent source-qualified e
     assert.equal((await revived.detail(id)).name,'brand-design')
     const listed=catalog.skills.find(skill=>skill.name===id)
     assert.equal(listed.path,'@skills/'+id+'/SKILL.md')
+    assert.equal(listed.totalLines,original.replace(/\r\n?/g,'\n').split('\n').length)
     const loaded=await revived.resolveAlias(listed.path)
     assert.equal(loaded.root,folder);assert.equal(loaded.relative,'SKILL.md')
     assert.equal((await revived.resolveAlias('@skills/'+id+'/references/design.md')).root,folder)

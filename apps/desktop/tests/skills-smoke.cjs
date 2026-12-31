@@ -36,7 +36,7 @@ global.fetch=async(input,init)=>{
     return exec('find-skill','return tools.skill_list(query="brand")')
   }
   if(count===2){
-    assert.match(json,/@skills\/codex--brand-design\/SKILL.md/);assert.doesNotMatch(json,/GLOBAL_INSTRUCTION|GLOBAL_PALETTE/)
+    assert.match(json,/@skills\/codex--brand-design\/SKILL.md/);assert.match(json,/\(\d+ lines\)/);assert.doesNotMatch(json,/GLOBAL_INSTRUCTION|GLOBAL_PALETTE/)
     return exec('read-skill','return tools.read(path="@skills/codex--brand-design/SKILL.md")')
   }
   if(count===3){
@@ -130,7 +130,7 @@ app.whenReady().then(async()=>{
  assert.equal(requests.length,4)
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Send message"]')),'turn completed')
  const receipts=await js(async()=>{const list=await window.tidecodeChatHistory.list();const data=await window.tidecodeChatHistory.read(list.value[0].id);return data.value.flatMap(m=>m.live?.toolReceipts??[])})
- assert.ok(receipts.some(r=>r.kind==='skill-list'));assert.ok(receipts.some(r=>r.kind==='read'&&r.path==='@skills/codex--brand-design/SKILL.md'));assert.ok(receipts.some(r=>r.kind==='read'&&r.path==='@skills/codex--brand-design/references/colors.md'))
+ assert.ok(receipts.some(r=>r.kind==='skill-list'&&r.skills.some(s=>s.name==='codex--brand-design'&&s.totalLines>4)));assert.ok(receipts.some(r=>r.kind==='read'&&r.path==='@skills/codex--brand-design/SKILL.md'));assert.ok(receipts.some(r=>r.kind==='read'&&r.path==='@skills/codex--brand-design/references/colors.md'))
  console.log('PASS: Skills UI, add/edit, whole folder import, search, enable, global sources, read-only view, native folder path, and full custom-provider Code Mode loop.')
  app.exit(0)
 }).catch(error=>{console.error(error);app.exit(1)})
