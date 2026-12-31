@@ -1,0 +1,20 @@
+.picker { min-width: 0; max-width: 160px; }
+.picker button[role="combobox"] { max-width: 160px; min-width: 0; }
+.triggerLabel { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker button[role="combobox"] svg { flex-shrink: 0; }
+.picker :has(> .list) { display: flex; flex: 1 1 auto; padding: 0; overflow: hidden; }
+.list { display: flex; flex-direction: column; width: 100%; min-height: 0; min-width: 0; }
+.search { flex: none; min-width: 0; padding: 4px; }
+.search input { width: 100%; }
+.list .results[role="listbox"] { width: 100%; box-sizing: border-box; flex: 1 1 auto; min-height: 0; min-width: 0; max-height: 180px; overflow-y: auto; overflow-x: hidden; padding: 0 4px 4px; display: flex; flex-direction: column; gap: 2px; }
+.list .results .row[role="option"] { display: flex; flex-shrink: 0; min-height: 38px; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 8px; border-radius: 7px; cursor: pointer; }
+.results[data-navigation="keyboard"] .row[data-active="true"]:not([aria-selected="true"]),
+.results[data-navigation="pointer"] .row:hover:not([aria-selected="true"]) { background: var(--ss-hover); }
+.row[aria-selected="true"] { background: var(--ss-selected); }
+.identity { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.identity > span, .identity > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity > span { font-family: var(--ss-font); font-size: var(--editor-chat-font-size, 14px); line-height: 16px; font-weight: var(--ss-weight-option, var(--ss-weight-regular)); color: var(--ss-text); }
+.row[aria-selected="true"] .identity > span { font-weight: var(--ss-weight-strong); }
+.identity > small { font-size: 12px; line-height: 14px; font-weight: var(--ss-weight-regular); color: var(--ss-muted); }
+.row > svg { flex: none; }
+.empty { padding: 8px; font-size: 13px; color: var(--ss-muted); }

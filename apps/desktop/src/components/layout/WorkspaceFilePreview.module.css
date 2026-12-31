@@ -1,0 +1,66 @@
+.frame {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ss-panel);
+}
+.markdown {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px clamp(16px, 4vw, 48px);
+}
+.markdown > * {
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+.imageUnavailable, .blockedLink, .previewNotice { color: var(--ss-muted); }
+.imageUnavailable { display: inline-block; max-width: 100%; }
+.previewNotice { font-size: 13px; margin-block: 12px 0; }
+
+.markdown a { text-decoration: none; }
+.markdown a:hover, .markdown a:focus-visible { text-decoration: underline; }
+
+/* Use the same compact prose/controls CSS as chat; headings retain a
+ * slight document hierarchy, rather than default oversized Markdown. */
+.markdown {
+  --compact-markdown-font-size: var(--editor-chat-font-size, 14px);
+  --ss-md-font-size: var(--compact-markdown-font-size);
+  font-size: var(--compact-markdown-font-size);
+}
+.markdown h1 { font-size: 17px; line-height: 1.35; }
+.markdown h2 { font-size: 16px; line-height: 1.35; }
+.markdown h3 { font-size: 15px; line-height: 1.35; }
+.markdown :is(h4, h5, h6) { font-size: 14px; line-height: 1.35; }
+.markdown :global([aria-label="Diagram canvas; scroll to pan"]:not(dialog *)) { max-height: 360px; }
+
+.metadata {
+  margin-block-end: 16px;
+  color: var(--ss-muted);
+}
+.metadata table { table-layout: fixed; }
+.metadata :is(thead, tbody) th:first-child {
+  width: 24%;
+  white-space: pre-wrap;
+}
+.metadata th, .metadata td {
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.metadata table td {
+  color: var(--ss-text);
+  white-space: pre-wrap;
+}
+/* Property names are semantic row headers, not another column heading. */
+.metadata table tbody th {
+  background: transparent;
+  color: var(--ss-text);
+  font-weight: var(--ss-weight-regular);
+  text-transform: none;
+}
+.metadata table tbody tr:last-child th { border-bottom: 0; }

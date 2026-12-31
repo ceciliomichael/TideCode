@@ -1,0 +1,66 @@
+.preview.preview {
+  overflow: hidden;
+  background: var(--ss-panel);
+}
+@media (forced-colors: none) {
+  .preview .viewport:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+    outline: 1px solid var(--ss-focus);
+    outline-offset: -1px;
+  }
+  .preview .viewport:focus-visible::after {
+    content: none;
+  }
+}
+.controls {
+  --ss-icon-button-radius: max(0px, calc(var(--ss-card-radius) - 4px));
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 50%;
+  inset-block-end: 16px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  overflow-x: auto;
+  color: var(--ss-text);
+  background: var(--ss-panel);
+  box-shadow: var(--ss-floating-shadow);
+  border-radius: var(--ss-card-radius);
+}
+.controls > div { flex: none; flex-wrap: nowrap; }
+.controls :global([data-diagram-gallery-navigation]) {
+  position: static;
+  transform: none;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+@media (forced-colors: active) {
+  .controls { border: 1px solid CanvasText; }
+}
+.asset {
+  display: block;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+.message {
+  margin: 0;
+  position: absolute;
+  inset: 50% 20px auto;
+  text-align: center;
+  color: var(--ss-muted);
+}
+.notice {
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block-end: 0;
+  margin: 4px;
+  font-size: var(--ss-font-size-small);
+  color: var(--ss-muted);
+  pointer-events: none;
+}

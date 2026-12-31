@@ -1,0 +1,48 @@
+.outline.outline.outline,
+.ghost.ghost.ghost {
+  background: transparent;
+  box-shadow: none;
+}
+.outline.outline.outline {
+  border-color: var(--ss-line);
+}
+.ghost.ghost.ghost {
+  border-color: transparent;
+}
+.outline.outline.outline:hover:not(:disabled),
+.ghost.ghost.ghost:hover:not(:disabled) {
+  background: var(--ss-hover);
+  box-shadow: none;
+}
+.outline.outline.outline[aria-expanded="true"],
+.ghost.ghost.ghost[aria-expanded="true"] {
+  background: var(--ss-field-focus);
+  box-shadow: none;
+  outline: none;
+}
+.outline.outline.outline:focus-visible:where(:not([data-ss-input="pointer"] *)),
+.ghost.ghost.ghost:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  outline: none;
+  background: var(--ss-focus-surface);
+}
+.outline.outline.outline:is(input, textarea):focus,
+.ghost.ghost.ghost:is(input, textarea):focus {
+  outline: none;
+  background: var(--ss-field-focus);
+}
+.outline.outline.outline[aria-invalid="true"],
+.ghost.ghost.ghost[aria-invalid="true"] {
+  border-color: var(--ss-red);
+}
+@media (forced-colors: active) {
+  .outline.outline.outline,
+  .ghost.ghost.ghost {
+    border-color: ButtonText;
+  }
+  .outline.outline.outline:focus,
+  .ghost.ghost.ghost:focus,
+  .outline.outline.outline:is(input, textarea):focus,
+  .ghost.ghost.ghost:is(input, textarea):focus {
+    outline: 2px solid Highlight;
+  }
+}

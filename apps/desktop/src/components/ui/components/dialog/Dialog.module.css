@@ -1,0 +1,128 @@
+.dialog {
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--ss-card-radius);
+  background: var(--ss-panel);
+  color: var(--ss-text);
+  box-shadow: var(--ss-floating-shadow);
+  font-family: var(--ss-font);
+}
+.dialog::backdrop {
+  background: var(--ss-overlay);
+}
+.dialog[data-size="sm"] {
+  width: min(340px, calc(100% - 32px));
+}
+.dialog[data-size="lg"] {
+  width: min(640px, calc(100% - 32px));
+}
+.dialog[data-size="xl"] {
+  width: min(880px, calc(100% - 32px));
+}
+.dialog[data-size="full"] {
+  width: calc(100% - 32px);
+  height: calc(100% - 32px);
+}
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 16px;
+  padding: 20px;
+}
+.header h2 {
+  font-size: 17px;
+  margin: 0;
+}
+.header p {
+  font-size: 13px;
+  color: var(--ss-muted);
+  margin: 6px 0 0;
+  line-height: 1.5;
+}
+.body {
+  padding: 0 20px 20px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 20px 20px;
+  justify-content: flex-end;
+}
+.actions[data-align="start"] {
+  justify-content: flex-start;
+}
+.actions[data-align="center"] {
+  justify-content: center;
+}
+.dialog {
+  --ss-dialog-offset: translateY(6px) scale(0.985);
+  opacity: 0;
+  transform: var(--ss-dialog-offset);
+  transition:
+    opacity var(--ss-motion) ease,
+    transform var(--ss-motion) ease,
+    display var(--ss-motion) allow-discrete,
+    overlay var(--ss-motion) allow-discrete;
+}
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  transform: none;
+}
+.scroll {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  flex: 1 1 auto;
+}
+.dialog::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--ss-motion) ease,
+    display var(--ss-motion) allow-discrete,
+    overlay var(--ss-motion) allow-discrete;
+}
+.dialog[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  .dialog[open] {
+    opacity: 0;
+    transform: var(--ss-dialog-offset);
+  }
+  .dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.header > button {
+  flex: none;
+}
+.body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dialog[role="alertdialog"] .header {
+  padding: 24px 24px 20px;
+}
+.dialog[role="alertdialog"] .actions {
+  padding: 0 24px 24px;
+  gap: 10px;
+}
+.dialog[role="alertdialog"] .header p {
+  margin-top: 10px;
+}

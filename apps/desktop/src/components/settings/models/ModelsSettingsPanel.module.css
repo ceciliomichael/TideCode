@@ -1,0 +1,27 @@
+.panel { flex: 1; min-height: 0; }
+.catalog { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 10px; }
+.toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; }
+.toolbar > :first-child { flex: 1; min-width: 0; max-width: 420px; }
+.count { color: var(--ss-muted); font-size: 13px; white-space: nowrap; padding-inline-end: 12px; }
+.list.list { flex: 1; min-height: 0; padding: 0; overflow: hidden auto; overscroll-behavior: contain; box-shadow: none; }
+.columns, .row { display: grid; grid-template-columns: minmax(0, 1fr) 30px 76px; align-items: center; gap: 8px; padding-inline: 12px; }
+.columns { position: sticky; top: 0; z-index: 1; background: var(--ss-panel); min-height: 30px; color: var(--ss-muted); font-size: 12px; border-bottom: 1px solid var(--ss-line); }
+.columns > :last-child { text-align: center; white-space: nowrap; }
+.row { min-height: 48px; padding-block: 7px; transition: background-color var(--ss-motion); }
+.row + .row { border-top: 1px solid var(--ss-line); }
+.row:hover, .row:focus-within { background: var(--ss-panel-2); }
+.identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.logo { flex: 0 0 32px; display: grid; place-items: center; width: 32px; height: 32px; color: var(--ss-text); }
+.logo svg { width: 18px; height: 18px; }
+.copy { min-width: 0; }
+.copy h3, .copy p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy h3 { font-size: 14px; line-height: 18px; font-weight: var(--ss-weight-medium); }
+.copy p { font-size: 12px; line-height: 14px; color: var(--ss-muted); }
+.picker { display: flex; justify-content: center; }
+.picker label { width: 32px; height: 32px; justify-content: center; gap: 0; }
+.emptyState { display: grid; justify-items: center; gap: 6px; text-align: center; padding: 32px 16px; }
+.emptyState h3 { margin: 0; font-size: 14px; font-weight: var(--ss-weight-medium); }
+.emptyState p, .error { margin: 0; color: var(--ss-muted); font-size: 13px; }
+.row:not([data-disabled]) { cursor: pointer; }
+
+.configure { display: flex; align-items: center; justify-content: center; }

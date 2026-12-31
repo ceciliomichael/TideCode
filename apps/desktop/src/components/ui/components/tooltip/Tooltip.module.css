@@ -1,0 +1,90 @@
+.wrap {
+  position: relative;
+  display: inline-flex;
+}
+.anchor {
+  display: inline-flex;
+}
+.attached {
+  display: contents;
+}
+.anchor:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: var(--ss-focus-surface);
+}
+.tip {
+  composes: layer from "../../styles/floating.module.css";
+  composes: surface from "./TooltipSurface.module.css";
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--ss-z-tooltip);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.wrap[data-open="true"] .tip {
+  visibility: visible;
+  opacity: 1;
+}
+.wrap[data-open="false"] .tip {
+  display: none;
+}
+.wrap .tip[data-ss-floating][popover] {
+  transform: none;
+  animation: none;
+  transition: none;
+  pointer-events: none;
+  max-width: min(240px, var(--ss-floating-width, calc(100vw - 16px)));
+}
+
+.tip:not([data-ss-floating])[data-side="bottom"] {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+.tip:not([data-ss-floating])[data-side="left"] {
+  right: calc(100% + 8px);
+  left: auto;
+  bottom: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.tip:not([data-ss-floating])[data-side="right"] {
+  left: calc(100% + 8px);
+  bottom: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.tip:not([data-ss-floating]):is(
+    [data-side="top"],
+    [data-side="bottom"]
+  )[data-align="start"] {
+  left: auto;
+  inset-inline-start: 0;
+  transform: none;
+}
+.tip:not([data-ss-floating]):is(
+    [data-side="top"],
+    [data-side="bottom"]
+  )[data-align="end"] {
+  left: auto;
+  inset-inline-end: 0;
+  transform: none;
+}
+.tip:not([data-ss-floating]):is(
+    [data-side="left"],
+    [data-side="right"]
+  )[data-align="start"] {
+  top: 0;
+  transform: none;
+}
+.tip:not([data-ss-floating]):is(
+    [data-side="left"],
+    [data-side="right"]
+  )[data-align="end"] {
+  top: auto;
+  bottom: 0;
+  transform: none;
+}

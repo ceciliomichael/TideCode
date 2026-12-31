@@ -1,0 +1,63 @@
+.root {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+.panel {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.handle {
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ss-panel-2);
+  border-inline: 1px solid var(--ss-line);
+  outline-offset: -2px;
+  min-width: 0;
+  min-height: 0;
+}
+.handle[data-orientation="vertical"] {
+  cursor: row-resize;
+  border-inline: 0;
+  border-block: 1px solid var(--ss-line);
+}
+.grip {
+  width: var(--ss-resizebar-grip-thickness);
+  height: var(--ss-resizebar-grip-length);
+  max-height: 100%;
+  background: var(--ss-muted);
+  opacity: 0.5;
+  border-radius: var(--ss-detail-radius);
+  pointer-events: none;
+}
+.handle[data-orientation="vertical"] .grip {
+  width: var(--ss-resizebar-grip-length);
+  height: var(--ss-resizebar-grip-thickness);
+  max-width: 100%;
+}
+.handle:hover:not([aria-disabled="true"]),
+.handle:focus-visible:where(:not([data-ss-input="pointer"] *)),
+.handle[data-dragging] {
+  background: var(--ss-selected);
+}
+.handle[aria-disabled="true"] {
+  cursor: default;
+}
+.panel[hidden],
+.handle[hidden] {
+  display: none;
+}
+@media (forced-colors: active) {
+  .handle {
+    border-color: ButtonText;
+  }
+  .grip {
+    background: ButtonText;
+    opacity: 1;
+  }
+}

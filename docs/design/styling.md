@@ -1,0 +1,20 @@
+---
+name: DESIGN
+description: Record useful, durable knowledge about the product and its design, including user workflows, interface conventions, and meaningful design decisions. Distinguish the implemented experience from confirmed decisions or intended direction. Update this document whenever there is useful information to preserve, whether or not implementation work has occurred.
+---
+
+## Styling convention
+
+The default styling approach is plain CSS with shared values in `index.css` and component styles in CSS Modules.
+
+- **`index.css`:** Define shared design values such as colors, spacing, fonts, and border radii as CSS custom properties, usually on `:root`. Keep resets, base fonts, and page defaults here. Load this file once at the app entry point or root layout.
+- **CSS Modules (`*.module.css`):** Define each component's layout, appearance, responsive styles, and interaction states here. Use shared values from TideCode's `src/index.css` and the SSUI global stylesheet it imports (`src/components/ui/styles/globals.css`) through `var(--variable-name)`. Modules access these variables through the CSS cascade without importing either stylesheet again.
+
+Keep values local when they belong to only one component. Create global variables for values that are reused or should stay consistent across the app, rather than turning every CSS value into a global variable.
+
+Control borders and shadow rings stay consistent during interaction. The canonical SoftSurfaceUI components now preserve resting hover shadows and keep outlined and ghost fields shadow-free when expanded. Its anchored floating layers direct their shadows away from the trigger and selected dropdown options retain their selection color. TideCode uses official consumer tokens for density, weights, primary colors, menu radius and native input alignment rather than local library patches. Keep background-based hover and keyboard focus feedback, and forced-colors accessibility outlines. Shared SSUI styles prevent accidental text selection on interactive controls while preserving selection in editable fields, Markdown, code and readable content.
+
+For unreleased SoftSurfaceUI changes, regenerate the registry in `D:\templates\softsurface` with `pnpm registry`, then run its local CLI from `apps/desktop` to review `diff` and synchronize `update`. This keeps the installed source and hashes in `softsurface.json` aligned without publishing to npm. Do not update from an older published registry while relying on unreleased local APIs.
+
+
+Command palettes use the shared SoftSurfaceUI result layout: descriptive rows place their icon beside the title and start the second line at the icon inset; right-side metadata remains aligned, and single-line actions retain their compact geometry.

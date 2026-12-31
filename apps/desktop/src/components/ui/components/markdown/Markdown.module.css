@@ -1,0 +1,72 @@
+.markdown {
+  --ss-md-gap: 16px;
+  display: flow-root;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--ss-font);
+  font-size: var(--ss-md-font-size, 14px);
+  line-height: 1.65;
+  color: var(--ss-text);
+  overflow-wrap: anywhere;
+}
+.markdown[data-size="sm"] {
+  font-size: 13px;
+}
+.markdown[data-size="lg"] {
+  font-size: 16px;
+}
+.markdown[data-variant="compact"] {
+  --ss-md-gap: 10px;
+  line-height: 1.5;
+}
+.markdown > * + *,
+.flow > * + * {
+  margin-block-start: var(--ss-md-gap, 16px);
+}
+.flow {
+  min-width: 0;
+}
+.markdown > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-block-start: calc(var(--ss-md-gap) * 1.5);
+}
+.markdown > :where(p, ul, ol, blockquote, pre, figure, dl) {
+  margin-block-end: 0;
+}
+/* In editor mode the source tree owns all document-flow gaps. The
+   components' internal control padding and layout remain unchanged. */
+.markdown[data-preserve-whitespace] {
+  --ss-md-gap: 0px;
+}
+.markdown[data-preserve-whitespace] > *,
+.markdown[data-preserve-whitespace] .flow > * {
+  margin-block: 0;
+}
+.markdown[data-preserve-whitespace]
+  > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-block-start: 0;
+}
+.markdown[data-preserve-whitespace] :global([data-md-blank-lines]) {
+  display: block;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+.markdown :where(table) {
+  max-width: 100%;
+}
+.markdown
+  :where(a[href]):focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background-color: var(--ss-focus-surface);
+}
+.markdown :global(.sr-only) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

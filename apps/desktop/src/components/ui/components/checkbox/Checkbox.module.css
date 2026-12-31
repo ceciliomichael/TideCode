@@ -1,0 +1,125 @@
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ss-text);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-line-control) var(--ss-font);
+  cursor: pointer;
+}
+.control {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+}
+.control input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.surface {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--ss-checkbox-radius, 5px);
+  background: var(--ss-input);
+  border: var(--ss-checkbox-border, 0);
+  box-shadow: var(--ss-checkbox-shadow, var(--ss-field-shadow));
+  pointer-events: none;
+  transition:
+    background-color var(--ss-motion) ease,
+    box-shadow var(--ss-motion) ease;
+}
+.check {
+  display: block;
+  width: 13px;
+  height: 13px;
+  color: var(--ss-bg);
+  opacity: 0;
+  transform: scale(0.75);
+  transform-origin: center;
+  transition:
+    opacity var(--ss-motion) ease,
+    transform var(--ss-motion) ease;
+}
+.control input:checked + .surface {
+  background: var(--ss-text);
+}
+.control input:checked + .surface .check {
+  opacity: 1;
+  transform: scale(1);
+}
+.label:hover .control input:not(:disabled) + .surface {
+  background: var(--ss-hover);
+  box-shadow: var(--ss-checkbox-shadow, var(--ss-field-hover-shadow));
+}
+.label:hover .control input:checked:not(:disabled) + .surface {
+  background: var(--ss-muted);
+}
+.control
+  input:focus-visible:where(:not([data-ss-input="pointer"] *))
+  + .surface {
+  background: var(--ss-focus-surface);
+}
+.control
+  input:checked:focus-visible:where(:not([data-ss-input="pointer"] *))
+  + .surface {
+  background: var(--ss-muted);
+}
+.label:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (forced-colors: active) {
+  .control input {
+    opacity: 1;
+    appearance: auto;
+  }
+  .surface {
+    visibility: hidden;
+  }
+}
+
+.label {
+  min-width: 0;
+  max-width: 100%;
+}
+.text {
+  composes: compact from "../../styles/typography.module.css";
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Balance cap-height centering against the ink below the baseline. */
+@supports (text-box: trim-both cap alphabetic) and (padding: 1cap) {
+  .text {
+    --ss-checkbox-label-padding: calc(0.5em + max(0px, (1lh - 1cap) / 2));
+    padding-block: calc(var(--ss-checkbox-label-padding) - 0.04em)
+      calc(var(--ss-checkbox-label-padding) + 0.04em);
+  }
+}
+.text:empty {
+  display: none;
+}
+.label[data-variant="card"] {
+  padding: 12px;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-control-radius);
+  background: var(--ss-panel);
+}
+.label[data-variant="card"]:has(input:checked) {
+  background: var(--ss-selected);
+  border-color: var(--ss-focus);
+}
+.label[data-variant="card"]:hover:not(:has(input:disabled)) {
+  box-shadow: var(--ss-checkbox-shadow, var(--ss-hover-shadow));
+}

@@ -1,0 +1,107 @@
+.root {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-line-control) var(--ss-font);
+  color: var(--ss-text);
+}
+.item {
+  background: var(--ss-panel);
+  border-radius: var(--ss-group-radius, 10px);
+  box-shadow: var(--ss-panel-shadow);
+}
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 13px;
+  font: inherit;
+  font-weight: 550;
+  text-align: start;
+  border-radius: var(--ss-group-radius, 10px);
+}
+.trigger:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: var(--ss-focus-surface);
+}
+.chevron {
+  transition: transform var(--ss-motion) ease;
+}
+.item[data-open="true"] .chevron {
+  transform: rotate(180deg);
+}
+.content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--ss-motion) ease,
+    opacity var(--ss-motion) ease;
+}
+.item[data-open="true"] .content {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.clip {
+  min-height: 0;
+  overflow: hidden;
+}
+.body {
+  padding: 0 13px 13px;
+  color: var(--ss-muted);
+  line-height: 1.6;
+}
+
+.item,
+.trigger {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.title {
+  composes: compact from "../../styles/typography.module.css";
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chevron {
+  display: block;
+  flex: none;
+}
+.body {
+  overflow-wrap: anywhere;
+}
+.root[data-variant="separated"] .item {
+  box-shadow: none;
+  border: 1px solid var(--ss-line);
+}
+.root[data-variant="flush"] {
+  gap: 0;
+}
+.root[data-variant="flush"] .item {
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  border-bottom: 1px solid var(--ss-line);
+}
+.root[data-indicator-position="start"] .chevron {
+  order: -1;
+}
+.icon {
+  display: inline-flex;
+  width: 1em;
+  height: 1em;
+  flex: none;
+}
+.icon > svg {
+  width: 100%;
+  height: 100%;
+}

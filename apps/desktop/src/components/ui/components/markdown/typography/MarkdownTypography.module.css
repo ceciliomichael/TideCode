@@ -1,0 +1,100 @@
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  line-height: 1.25;
+  font-weight: var(--ss-weight-strong);
+  color: var(--ss-text);
+  overflow-wrap: anywhere;
+  scroll-margin-block: 16px;
+}
+.headingText {
+  min-width: 0;
+}
+.heading[data-level="1"] {
+  font-size: 2em;
+  letter-spacing: -0.035em;
+}
+.heading[data-level="2"] {
+  font-size: 1.55em;
+  letter-spacing: -0.025em;
+}
+.heading[data-level="3"] {
+  font-size: 1.25em;
+}
+.heading[data-level="4"] {
+  font-size: 1.1em;
+}
+.heading[data-level="5"],
+.heading[data-level="6"] {
+  font-size: 1em;
+}
+.heading[data-level="6"] {
+  color: var(--ss-muted);
+}
+.anchor {
+  display: inline-flex;
+  vertical-align: middle;
+  color: var(--ss-muted);
+  opacity: 0.65;
+}
+.heading .anchor {
+  font: inherit;
+  inline-size: 24px;
+  block-size: 24px;
+  min-block-size: 0;
+  margin-block: min(0px, calc((1lh - 24px) / 2));
+}
+.heading .anchor > svg {
+  width: 16px;
+  height: 16px;
+}
+.anchor:hover {
+  opacity: 1;
+}
+.anchor:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: var(--ss-focus-surface);
+}
+.paragraph {
+  margin: 0;
+  line-height: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.inlineCode {
+  font-family: var(--ss-font-code, monospace);
+  font-size: 0.9em;
+  padding: 0.1em 0.35em;
+  border-radius: var(--ss-detail-radius, 4px);
+  background: var(--ss-panel-2);
+  box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+.link {
+  color: var(--ss-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  overflow-wrap: anywhere;
+}
+.link:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: var(--ss-focus-surface);
+}
+.inline[data-kind="mark"] {
+  background: var(--ss-amber-bg);
+  color: var(--ss-text);
+  border-radius: var(--ss-inline-radius, 3px);
+  padding-inline: 0.12em;
+}
+.inline[data-kind="kbd"] {
+  display: inline-block;
+  border-radius: var(--ss-detail-radius, 4px);
+  padding: 0.1em 0.4em;
+  background: var(--ss-panel);
+  box-shadow: var(--ss-field-shadow);
+  font: 0.85em var(--ss-font-code, monospace);
+}
+.inline[data-kind="abbr"] {
+  text-decoration: underline dotted;
+  text-underline-offset: 0.15em;
+}

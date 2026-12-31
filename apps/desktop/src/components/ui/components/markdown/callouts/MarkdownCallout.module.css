@@ -1,0 +1,21 @@
+.quote {
+  margin: 0;
+  padding: 4px 0 4px 14px;
+  border-inline-start: 3px solid var(--ss-line);
+  color: var(--ss-muted);
+}
+.quote > * + *,
+.callout p + p {
+  margin-block-start: 8px;
+}
+.callout {
+  --ss-md-gap: 8px;
+  --ss-field-shadow: none;
+}
+:global([data-preserve-whitespace]) .quote {
+  padding-block: 0;
+}
+:global([data-preserve-whitespace]) .quote > *,
+:global([data-preserve-whitespace]) .callout p + p {
+  margin-block: 0;
+}

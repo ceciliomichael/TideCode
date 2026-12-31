@@ -1,0 +1,127 @@
+@import "./tokens.css";
+
+/* Shared baseline. Customize theme variables here. */
+:where(*, *::before, *::after) {
+  box-sizing: border-box;
+}
+:where(body) {
+  margin: 0;
+  background: var(--ss-bg);
+  color: var(--ss-text);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-body) / var(--ss-line-body)
+    var(--ss-font);
+}
+:where(button, input, select, textarea) {
+  font: inherit;
+}
+/* UI actions are not document text. Keep editing and reading selectable. */
+:where(
+    button,
+    summary,
+    label,
+    nav a,
+    [data-sidebar-item],
+    [role="button"],
+    [role="tab"],
+    [role="option"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="treeitem"],
+    [role="radio"],
+    [role="checkbox"],
+    [role="switch"],
+    [role="slider"],
+    [role="separator"][tabindex]
+  ) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* Only keyboard navigation enables ordinary focus feedback. Browsers can
+   otherwise match :focus-visible after a pointer interaction and any key. */
+:where(:focus) {
+  outline: none;
+}
+:where(
+    button:focus-visible,
+    select:focus-visible,
+    summary:focus-visible,
+    [role="button"]:focus-visible,
+    a[href]:focus-visible
+  ):where(:not([data-ss-input="pointer"] *)) {
+  background-color: var(--ss-focus-surface);
+}
+::selection {
+  background: var(--ss-selected);
+}
+
+/* Native scrollbars, themed without replacing scrolling behavior. */
+:where(*) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ss-scrollbar-thumb) transparent;
+}
+@supports selector(::-webkit-scrollbar) {
+  :where(*) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  /* Opt in only after the overlay manager mounts. The native fallback is
+   retained for touch, high contrast, and apps without the manager. */
+  @media (hover: hover) and (pointer: fine) and (forced-colors: none) {
+    :where(
+        html[data-ss-overlay-scrollbars],
+        html[data-ss-overlay-scrollbars] *
+      ):not(select) {
+      scrollbar-width: none;
+      scrollbar-gutter: auto;
+    }
+    :where(
+        html[data-ss-overlay-scrollbars],
+        html[data-ss-overlay-scrollbars] *
+      ):not(select)::-webkit-scrollbar {
+      width: 0;
+      height: 0;
+    }
+  }
+  :where(*)::-webkit-scrollbar {
+    width: var(--ss-scrollbar-size);
+    height: var(--ss-scrollbar-size);
+  }
+  :where(*)::-webkit-scrollbar-track,
+  :where(*)::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  :where(*)::-webkit-scrollbar-thumb {
+    background: var(--ss-scrollbar-thumb);
+    border-radius: 0;
+  }
+  :where(*)::-webkit-scrollbar-thumb:hover {
+    background: var(--ss-scrollbar-thumb-hover);
+  }
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: -2px !important;
+  }
+  :where(*) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  :where(*)::-webkit-scrollbar {
+    width: auto;
+    height: auto;
+  }
+  :where(*)::-webkit-scrollbar-thumb,
+  :where(*)::-webkit-scrollbar-thumb:hover,
+  :where(*)::-webkit-scrollbar-track,
+  :where(*)::-webkit-scrollbar-corner {
+    background: revert;
+    border-radius: revert;
+  }
+}

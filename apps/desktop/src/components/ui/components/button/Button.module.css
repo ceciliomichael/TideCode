@@ -1,0 +1,216 @@
+.button {
+  --button-shadow: 0 0 0 0 transparent;
+  --button-background: transparent;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--ss-control-radius);
+  font:
+    var(--ss-button-weight, var(--ss-weight-medium)) var(--ss-font-size-control)
+    / var(--ss-line-control) var(--ss-font);
+  color: var(--ss-text);
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--ss-button-shadow, var(--button-shadow));
+  background: var(--button-background);
+  transition:
+    background var(--ss-motion),
+    box-shadow var(--ss-motion);
+}
+.sm {
+  padding: 5px 10px;
+  min-height: var(--ss-control-height-sm);
+}
+.md {
+  padding: 8px 13px;
+  min-height: var(--ss-control-height-md);
+}
+.lg {
+  padding: 10px 18px;
+  min-height: var(--ss-control-height-lg);
+}
+.primary {
+  --button-background: var(--ss-primary, var(--ss-text));
+  color: var(--ss-primary-text, var(--ss-bg));
+  --button-shadow: var(--ss-field-shadow);
+}
+.primary:hover:not(:disabled) {
+  --button-background: var(--ss-primary-hover, var(--ss-muted));
+}
+.secondary {
+  --button-background: var(--ss-panel);
+  --button-shadow: var(--ss-field-shadow);
+}
+.secondary:hover:not(:disabled) {
+  --button-background: var(--ss-hover);
+  --button-shadow: var(--ss-hover-shadow);
+}
+.ghost {
+  color: var(--ss-muted);
+}
+.ghost:hover:not(:disabled) {
+  --button-background: var(--ss-hover);
+  color: var(--ss-text);
+}
+.outline {
+  border-color: var(--ss-line);
+}
+.outline:hover:not(:disabled) {
+  --button-background: var(--ss-hover);
+}
+.link {
+  color: var(--ss-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.link:hover:not(:disabled) {
+  color: var(--ss-muted);
+}
+.destructive {
+  --button-background: var(--ss-red-bg);
+  color: var(--ss-red);
+  --button-shadow: var(--ss-field-shadow);
+}
+.destructive:hover:not(:disabled) {
+  --button-shadow: var(--ss-hover-shadow);
+}
+.button:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: color-mix(in srgb, var(--button-background), currentColor 10%);
+}
+.button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.icon {
+  border-radius: var(--ss-icon-button-radius, 8px);
+  aspect-ratio: 1;
+  padding: 0;
+  flex: none;
+}
+.icon.circle {
+  border-radius: 50%;
+}
+
+.button {
+  min-width: 0;
+  max-width: 100%;
+}
+.label {
+  composes: compact from "../../styles/typography.module.css";
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.button > svg {
+  flex-shrink: 0;
+}
+.icon.sm {
+  width: var(--ss-control-height-sm);
+  height: var(--ss-control-height-sm);
+}
+.icon.md {
+  width: var(--ss-control-height-md);
+  height: var(--ss-control-height-md);
+}
+.icon.lg {
+  width: var(--ss-control-height-lg);
+  height: var(--ss-control-height-lg);
+}
+.icon > svg {
+  display: block;
+  width: var(--ss-icon-size-md);
+  height: var(--ss-icon-size-md);
+}
+.icon.sm > svg {
+  width: var(--ss-icon-size-sm);
+  height: var(--ss-icon-size-sm);
+}
+.icon.lg > svg {
+  width: var(--ss-icon-size-lg);
+  height: var(--ss-icon-size-lg);
+}
+
+.slot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+}
+.slot > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.start {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.end {
+  justify-content: flex-end;
+  text-align: end;
+}
+
+.managed {
+  white-space: normal;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  gap: 3px;
+  text-align: inherit;
+}
+
+.start.descriptive .content {
+  flex: 1 1 auto;
+}
+
+.primaryLabel,
+.description {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wrap .primaryLabel,
+.wrap .description {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.descriptive .primaryLabel {
+  font-weight: var(--ss-weight-strong);
+}
+
+.description {
+  color: var(--ss-muted);
+  font-size: var(--ss-font-size-small);
+  line-height: var(--ss-line-small);
+  font-weight: var(--ss-weight-regular);
+}
+
+.primary .description {
+  color: color-mix(in srgb, currentColor 90%, transparent);
+}
+
+.link.descriptive {
+  text-decoration: none;
+}
+
+.link.descriptive .primaryLabel {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

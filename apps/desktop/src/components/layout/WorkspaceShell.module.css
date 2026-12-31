@@ -1,0 +1,209 @@
+@property --workspace-sidebar-preview-width { syntax: "*"; inherits: false; }
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--workspace-shell);
+  color: var(--ss-text);
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  height: env(titlebar-area-height, 36px);
+  min-height: 30px;
+  flex-shrink: 0;
+  padding-inline: 12px;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+.wordmark {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 120px;
+  height: 32px;
+  color: var(--ss-accent);
+  background: currentColor;
+  -webkit-mask-size: contain;
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-size: contain;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+  --workspace-panel-header-height: 40px;
+  --workspace-toolbar-control-height: 32px;
+  --workspace-sidebar-max: max(var(--minimum-sidebar-width), min(calc(var(--sidebar-max-base, var(--minimum-sidebar-width)) + 12vw), calc(100vw - 360px)));
+  --workspace-sidebar-width: clamp(var(--minimum-sidebar-width), var(--workspace-sidebar-preview-width, var(--preferred-sidebar-width)), var(--workspace-sidebar-max));
+}
+
+.body[data-sidebar-transitioning="false"] {
+  --workspace-motion: 0ms;
+  --workspace-header-transition: none;
+}
+
+.body[data-sidebar-transitioning="false"] :is(.split, .sidebarPanel, .workspace, .sidebar, .newChat) {
+  transition: none;
+}
+
+.split {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  grid-template-columns: minmax(0, 0px) 0px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  transition: grid-template-columns var(--workspace-motion);
+}
+
+.body[data-sidebar-open="true"] .split {
+  grid-template-columns: minmax(0, var(--workspace-sidebar-width)) 0px minmax(0, 1fr);
+}
+
+.split:has([data-dragging="true"]) {
+  transition: none;
+}
+
+.sidebarPanel {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--workspace-motion);
+}
+
+.body[data-sidebar-open="true"] .sidebarPanel {
+  opacity: 1;
+}
+
+.sidebar.sidebar {
+  height: 100%;
+  max-width: none;
+  --sidebar-animation: var(--workspace-motion);
+  --ss-font-size-body: 14px;
+  --ss-font-size-control: 14px;
+  --ss-font-size-small: 12px;
+  --ss-line-control: 18px;
+  --ss-line-small: 16px;
+  --ss-control-height-sm: 26px;
+  --ss-control-height-md: 32px;
+  --ss-hover: var(--workspace-hover);
+}
+
+.body:has([data-dragging="true"]) .sidebar.sidebar {
+  --sidebar-animation: 0ms;
+}
+
+.sidebarPanel .sidebar {
+  padding-top: 48px;
+}
+
+.resizeHandle.resizeHandle {
+  position: relative;
+  z-index: var(--ss-z-sticky);
+  width: 12px;
+  /* Keep the grab area to the right of the divider, off neighboring scrollbars. */
+  justify-self: start;
+  background: transparent;
+  border: 0;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  min-width: 0;
+  min-height: 0;
+  outline-offset: -2px;
+}
+
+.resizeHandle.resizeHandle[aria-disabled="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.resizeHandle.resizeHandle:hover:not([aria-disabled="true"]),
+.resizeHandle.resizeHandle[data-dragging="true"] {
+  background: transparent;
+}
+
+.workspace.workspace {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ss-panel);
+  border: 1px solid var(--ss-line);
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  overflow: hidden;
+  transition: border-radius var(--workspace-motion), box-shadow var(--workspace-motion);
+}
+
+.body[data-sidebar-open="true"] .workspace {
+  border-radius: 28px 0 0 28px;
+  box-shadow: -1px 1px 4px #0000000a;
+}
+
+.body[data-sidebar-open="false"] .workspace {
+  border-left: 0;
+}
+
+.controls {
+  --ss-hover: var(--workspace-hover);
+  --ss-control-radius: 10px;
+  --ss-control-height-md: var(--workspace-toolbar-control-height);
+  --ss-icon-size-md: 16px;
+  --ss-icon-button-radius: 10px;
+  position: absolute;
+  z-index: var(--ss-z-sticky);
+  /* Workspace has a 1px top border; the header content excludes its 1px bottom divider. */
+  top: calc((var(--workspace-panel-header-height) - var(--workspace-toolbar-control-height)) / 2 + 0.5px);
+  left: var(--toolbar-inset);
+  display: flex;
+  align-items: center;
+}
+
+.newChat {
+  position: absolute;
+  left: calc(var(--ss-control-height-md) + 4px);
+  transition: left var(--workspace-motion);
+}
+
+.body[data-sidebar-open="true"] .newChat {
+  left: calc(var(--workspace-sidebar-width) - 2 * var(--toolbar-inset) - var(--ss-control-height-md));
+}
+
+.body:has([data-dragging="true"]) .newChat {
+  transition: none;
+}
+
+.body[data-editor-layout="true"] .controls { display: none; }
+.body[data-editor-layout="true"] .workspace { border: 0; border-radius: 0; box-shadow: none; }
+.body[data-editor-layout="true"] { --workspace-motion: 0ms; --workspace-header-transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .shell,
+  .shell * {
+    transition-duration: 0s !important;
+  }
+}
+
+/* Keep a generous click target but paint the same compact hover surface on all Chat header actions. */
+.body[data-editor-layout="false"] [data-compact-hover] button { position: relative; isolation: isolate; }
+.body[data-editor-layout="false"] [data-compact-hover] button:hover:not(:disabled) { background: transparent; box-shadow: none; }
+.body[data-editor-layout="false"] [data-compact-hover] button::before {
+  content: ""; position: absolute; inset: 2px; border-radius: 8px; pointer-events: none; z-index: -1;
+}
+.body[data-editor-layout="false"] [data-compact-hover] button:hover:not(:disabled)::before { background: var(--ss-hover); }
+
+.body[data-editor-layout="false"] [data-compact-hover] button:is([aria-label="Terminal"], [aria-label="Open side panel"], [aria-label="Collapse side panel"])::before { inset: 0; }

@@ -1,0 +1,61 @@
+.fields { margin: 0; padding: 0; border: 0; min-width: 0; --ss-font-size-control: 14px; --ss-line-control: 18px; --ss-menu-radius: 10px; --ss-menu-item-radius: 7px; display: flex; flex-direction: column; gap: 12px; }
+.fields label { display: flex; flex-direction: column; align-items: stretch; gap: 5px; color: var(--ss-text); font-size: 13px; font-weight: var(--ss-weight-medium); }
+.fields label > input, .fields label > textarea { width: 100%; }
+/* Use the actual outlined Settings dropdown, not the search-input fill. */
+.select { border-radius: 10px; padding-inline: 10px; }
+.dialogSelect.dialogSelect { --ss-control-height-md: 36px; --ss-dropdown-chevron-size: 14px; height: 36px; gap: 8px; padding-inline: 12px; }
+.optional { color: var(--ss-muted); font-weight: 400; }
+.note { margin: 0; color: var(--ss-muted); font-size: 12px; line-height: 1.5; }
+.select ~ :global([role="listbox"]) { --ss-menu-radius: 10px; --ss-menu-item-radius: 7px; }
+.select ~ :global([role="listbox"]) > :global([role="presentation"]) {
+  gap: 2px;
+  padding: 4px;
+}
+.select ~ :global([role="listbox"]) :global([role="option"]) {
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 4px 10px;
+  line-height: 18px;
+  font-size: 13px;
+}
+.reasoning { display: grid; gap: 12px; }
+.mapping { min-width: 0; }
+.mapping .mappingToggle.mappingToggle {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 3px;
+  padding-inline: 5px 7px;
+  font-size: var(--ss-font-size-small);
+}
+.mappingFields[hidden] { display: none; }
+.mappingFields { display: grid; gap: 10px; margin-top: 6px; }
+.twoColumns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.error { margin: 0; font-size: 12px; color: var(--ss-red); }
+
+.numberField { display: grid; gap: 5px; min-width: 0; }
+.numberControl {
+  --compact-field-height: 36px;
+  --number-block-inset: 7px;
+  --number-inline-inset: 13px;
+  --number-stepper-width: calc((var(--compact-field-height) - 2 * var(--number-block-inset)) * 8 / 11);
+  position: relative; display: block; min-width: 0;
+}
+.numberControl input[role="spinbutton"] {
+  /* Keep the normal shared Input text inset; only reserve room at the end. */
+  padding-inline-end: calc(var(--number-inline-inset) + var(--number-stepper-width) + 7px);
+}
+.numberStepper {
+  position: absolute; inset-inline-end: var(--number-inline-inset); inset-block: var(--number-block-inset);
+  display: grid; grid-template-rows: repeat(2, minmax(0, 1fr));
+  width: var(--number-stepper-width); border-radius: 5px; background: var(--ss-panel);
+  overflow: hidden;
+}
+.numberStepper button {
+  display: grid; place-items: center; min-height: 0; padding: 0; border: 0;
+  border-radius: 0; background: transparent; color: var(--ss-muted); cursor: pointer;
+}
+.numberStepper button:first-child { border-radius: 5px 5px 0 0; }
+.numberStepper button:last-child { border-radius: 0 0 5px 5px; }
+.numberStepper button:hover:not(:disabled), .numberStepper button:focus-visible { color: var(--ss-text); background: var(--ss-hover); }
+.numberStepper button:focus-visible { outline: 1px solid var(--ss-focus); outline-offset: -1px; }
+.numberStepper button:disabled { cursor: not-allowed; opacity: .45; }

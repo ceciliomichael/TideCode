@@ -1,0 +1,48 @@
+.toggle[aria-pressed="true"] {
+  --button-background: var(--ss-selected);
+  color: var(--ss-text);
+  --button-shadow: var(--ss-field-shadow);
+}
+.toggle[aria-pressed="true"]:hover:not(:disabled) {
+  --button-background: color-mix(
+    in srgb,
+    var(--ss-selected),
+    var(--ss-text) 9%
+  );
+  --button-shadow: var(--ss-field-hover-shadow);
+}
+.toggle[aria-pressed="false"]:hover:not(:disabled) {
+  --button-background: color-mix(
+    in srgb,
+    var(--ss-panel-2),
+    var(--ss-text) 10%
+  );
+  color: var(--ss-text);
+}
+.toggle[data-toggle-variant="solid"][aria-pressed="true"] {
+  --button-background: var(--ss-text);
+  color: var(--ss-bg);
+}
+.toggle[data-toggle-variant="solid"][aria-pressed="true"]:hover:not(:disabled) {
+  --button-background: var(--ss-muted);
+}
+.toggle[data-icon-position="end"],
+.toggle[data-icon-position="bottom"] {
+  flex-direction: row-reverse;
+}
+.toggle[data-icon-position="top"] {
+  flex-direction: column;
+}
+.toggle[data-icon-position="bottom"] {
+  flex-direction: column-reverse;
+}
+@media (forced-colors: active) {
+  .toggle[aria-pressed="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .toggle:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

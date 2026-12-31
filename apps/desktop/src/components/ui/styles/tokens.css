@@ -1,0 +1,143 @@
+:root {
+  color-scheme: light;
+  --ss-bg: #f7f7f7;
+  --ss-panel: #fff;
+  --ss-panel-2: #f3f3f3;
+  --ss-input: #fafafa;
+  --ss-switch-off-track: #d4d4d4;
+  --ss-switch-off-thumb: #fff;
+  --ss-switch-on-track: var(--ss-text);
+  --ss-switch-on-thumb: var(--ss-bg);
+  --ss-switch-on-hover: var(--ss-muted);
+  --ss-field-focus: #fff;
+  --ss-field-hover-shadow: var(--ss-field-shadow);
+  --ss-text: #171717;
+  --ss-muted: #525252;
+  --ss-line: #dedede;
+  --ss-accent: #2458b7;
+  --ss-chart-color-1: #527dad;
+  --ss-chart-color-2: #4f947b;
+  --ss-chart-color-3: #b48746;
+  --ss-chart-color-4: #9b79b6;
+  --ss-chart-color-5: #c26868;
+  --ss-chart-color-6: #5d9ba5;
+  --ss-chart-color-7: #8e9954;
+  --ss-chart-color-8: #a87592;
+  --ss-hover: #f2f2f2;
+  --ss-selected: #e9e9e9;
+  --ss-focus: #555;
+  --ss-focus-surface: color-mix(in srgb, var(--ss-panel), var(--ss-text) 10%);
+  --ss-red: #b42335;
+  --ss-red-bg: #fdecee;
+  --ss-red-solid: #b42335;
+  --ss-green-solid: #167042;
+  --ss-amber-solid: #8a5900;
+  --ss-green: #167042;
+  --ss-green-bg: #e9f7ed;
+  --ss-amber: #8a5900;
+  --ss-amber-bg: #fff4d9;
+  --ss-overlay: #0006;
+  --ss-card-radius: 14px;
+  --ss-control-radius: 8px;
+  --ss-icon-button-radius: 8px;
+  --ss-group-radius: 10px;
+  --ss-menu-radius: 12px;
+  --ss-small-radius: 6px;
+  --ss-detail-radius: 4px;
+  --ss-inline-radius: 3px;
+  --ss-checkbox-radius: 5px;
+  --ss-drawer-radius: 0px;
+  --ss-progress-radius: 99px;
+  --ss-segment-radius: 2px;
+  --ss-track-radius: 999px;
+  --ss-stroke-width: 1.5px;
+  --ss-motion: 150ms;
+  --ss-resizebar-size: 8px;
+  --ss-resizebar-grip-thickness: 2px;
+  --ss-resizebar-grip-length: 32px;
+  --ss-scrollbar-size: 4px;
+  --ss-tab-scrollbar-size: 3px;
+  --ss-scrollbar-thumb: #888;
+  --ss-scrollbar-thumb-hover: #666;
+  --ss-control-height-sm: 30px;
+  --ss-control-height-md: 36px;
+  --ss-control-height-lg: 44px;
+  --ss-icon-size-sm: 18px;
+  --ss-icon-size-md: 18px;
+  --ss-icon-size-lg: 22px;
+  --ss-font-size-control: 13px;
+  --ss-line-control: 16px;
+  --ss-font-size-small: 11px;
+  --ss-line-small: 14px;
+  --ss-font-size-body: 14px;
+  --ss-line-body: 1.5;
+  --ss-weight-regular: 400;
+  --ss-weight-medium: 550;
+  --ss-weight-strong: 600;
+  --ss-z-sticky: 10;
+  --ss-z-floating: 20;
+  --ss-z-tooltip: 30;
+  --ss-z-toast: 40;
+  --ss-panel-shadow:
+    0 0 0 1px #00000014, 0 1px 3px #00000012, 0 4px 8px #00000006;
+  --ss-field-shadow:
+    0 0 0 1px #00000018, inset 0 1px 2px #00000008, 0 1px 2px #00000006;
+  --ss-hover-shadow: var(--ss-field-shadow);
+  --ss-anchored-shadow-color: rgb(0 0 0 / 0.2);
+  --ss-floating-shadow:
+    0 0 0 1px #00000015, 0 8px 24px #00000018, 0 20px 48px #0000000d;
+  --ss-font:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ss-font-code:
+    ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --ss-code-surface: var(--ss-panel);
+  --ss-code-padding-inline: 14px;
+  --ss-code-padding-block: 6px;
+  --ss-code-line-gap: 12px;
+  --ss-code-line-height: 1.55;
+  --ss-md-font-size: var(--ss-font-size-body);
+}
+[data-theme="dark"] {
+  --ss-code-surface: var(--ss-panel-2);
+  color-scheme: dark;
+  --ss-scrollbar-thumb: #707070;
+  --ss-scrollbar-thumb-hover: #999;
+  --ss-bg: #090909;
+  --ss-panel: #111;
+  --ss-panel-2: #181818;
+  --ss-input: #0b0b0b;
+  --ss-switch-off-track: #404040;
+  --ss-switch-off-thumb: #d4d4d4;
+  --ss-switch-on-track: var(--ss-text);
+  --ss-switch-on-thumb: var(--ss-bg);
+  --ss-switch-on-hover: var(--ss-muted);
+  --ss-field-focus: #191919;
+  --ss-field-hover-shadow: var(--ss-field-shadow);
+  --ss-text: #ededed;
+  --ss-muted: #a3a3a3;
+  --ss-line: #292929;
+  --ss-accent: #7daaff;
+  --ss-hover: #1c1c1c;
+  --ss-selected: #242424;
+  --ss-focus: #a3a3a3;
+  --ss-focus-surface: color-mix(in srgb, var(--ss-panel), var(--ss-text) 10%);
+  --ss-red: #f87171;
+  --ss-red-bg: #291414;
+  --ss-green: #4ade80;
+  --ss-green-bg: #102419;
+  --ss-amber: #fbbf24;
+  --ss-amber-bg: #29200e;
+  --ss-overlay: #000b;
+  --ss-panel-shadow: 0 0 0 1px #ffffff0e, 0 2px 4px #0006, 0 8px 20px #0003;
+  --ss-field-shadow:
+    0 0 0 1px #ffffff16, inset 0 1px 3px #0005, 0 1px 2px #0004;
+  --ss-hover-shadow: var(--ss-field-shadow);
+  --ss-anchored-shadow-color: rgb(0 0 0 / 0.48);
+  --ss-floating-shadow:
+    0 0 0 1px #ffffff15, 0 8px 24px #0009, 0 20px 48px #0006;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ss-motion: 0ms;
+  }
+}

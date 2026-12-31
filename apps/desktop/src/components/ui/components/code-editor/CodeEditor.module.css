@@ -1,0 +1,123 @@
+.root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-card-radius);
+  background: var(--editor-background, var(--ss-code-surface));
+  color: var(--ss-text);
+  overflow: hidden;
+}
+.root[data-expanded="true"] {
+  position: fixed;
+  inset: 12px;
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto !important;
+  z-index: calc(var(--ss-z-toast) + 1);
+  box-shadow: var(--ss-floating-shadow);
+}
+.root[data-disabled="true"] {
+  opacity: 0.55;
+}
+.body {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.engine {
+  position: absolute;
+  inset: 0;
+}
+.engine :global(.monaco-editor),
+.engine :global(.monaco-editor-background),
+.engine :global(.monaco-editor .margin) {
+  background-color: var(--editor-background, var(--ss-code-surface));
+}
+.engine :global(.monaco-editor .margin) {
+  box-shadow: none;
+}
+.engine :global(.monaco-editor .line-numbers) {
+  font-variant-numeric: tabular-nums;
+}
+.engine :global(.monaco-editor .selected-text) {
+  background-color: var(--editor-inactive-selection, #e8eef7);
+  border-radius: 0;
+}
+.engine :global(.monaco-editor.focused .selected-text) {
+  background-color: var(--editor-selection, #dce8f8);
+}
+:global([data-theme="dark"]) .engine :global(.monaco-editor .selected-text) {
+  background-color: var(--editor-inactive-selection, #222d3a);
+}
+:global([data-theme="dark"])
+  .engine
+  :global(.monaco-editor.focused .selected-text) {
+  background-color: var(--editor-selection, #26384c);
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.toolbar:empty {
+  display: none;
+}
+.root[data-read-only="true"] .engine :global(.monaco-editor-overlaymessage) {
+  /* Monaco retains its native screen-reader announcement; the visible
+     message is our own cursor-positioned content widget. */
+  display: none !important;
+}
+.feedback {
+  composes: surface from "../tooltip/TooltipSurface.module.css";
+  margin-block: 3px;
+  max-width: min(240px, 100%);
+  pointer-events: none;
+}
+.engine :global(.monaco-editor .find-widget) {
+  display: none !important;
+}
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ss-muted);
+  font-size: var(--ss-font-size-control);
+}
+.search {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  width: calc(100% - 16px);
+  max-width: 520px;
+  z-index: var(--ss-z-floating);
+}
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--ss-line);
+  color: var(--ss-muted);
+  font-size: var(--ss-font-size-small);
+  line-height: var(--ss-line-small);
+}
+.status span:first-child {
+  margin-inline-end: auto;
+}
+@media (forced-colors: active) {
+  .engine :global(.monaco-editor .selected-text) {
+    background: Highlight;
+  }
+}

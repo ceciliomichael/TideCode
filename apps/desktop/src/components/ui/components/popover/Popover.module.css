@@ -1,0 +1,87 @@
+.root {
+  position: relative;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+}
+.panel {
+  composes: layer from "../../styles/floating.module.css";
+  animation: surface-in var(--ss-motion) ease both;
+  position: absolute;
+  width: min(var(--ss-popover-width, 260px), calc(100vw - 48px));
+  max-height: min(400px, calc(100vh - 32px));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  padding: 0;
+  background: var(--ss-panel);
+  color: var(--ss-text);
+  border-radius: var(--ss-menu-radius, 12px);
+  box-shadow: var(--ss-floating-shadow);
+  z-index: var(--ss-z-floating);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) / var(--ss-line-body)
+    var(--ss-font);
+  outline: none;
+  --popover-x: 0px;
+  --popover-y: 0px;
+  --popover-enter-x: 0px;
+  --popover-enter-y: -4px;
+  transform: translate(var(--popover-x), var(--popover-y));
+}
+.scroll {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.panel[data-side="bottom"] {
+  top: calc(100% + 8px);
+}
+.panel[data-side="top"] {
+  bottom: calc(100% + 8px);
+  --popover-enter-y: 4px;
+}
+.panel:is([data-side="top"], [data-side="bottom"])[data-align="start"] {
+  inset-inline-start: 0;
+}
+.panel:is([data-side="top"], [data-side="bottom"])[data-align="end"] {
+  inset-inline-end: 0;
+}
+.panel:is([data-side="top"], [data-side="bottom"])[data-align="center"] {
+  left: 50%;
+  --popover-x: -50%;
+}
+.panel[data-side="left"] {
+  right: calc(100% + 8px);
+  --popover-enter-x: 4px;
+  --popover-enter-y: 0px;
+}
+.panel[data-side="right"] {
+  left: calc(100% + 8px);
+  --popover-enter-x: -4px;
+  --popover-enter-y: 0px;
+}
+.panel:is([data-side="left"], [data-side="right"])[data-align="start"] {
+  top: 0;
+}
+.panel:is([data-side="left"], [data-side="right"])[data-align="end"] {
+  bottom: 0;
+}
+.panel:is([data-side="left"], [data-side="right"])[data-align="center"] {
+  top: 50%;
+  --popover-y: -50%;
+}
+@keyframes surface-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--popover-x), var(--popover-y))
+      translate(var(--popover-enter-x), var(--popover-enter-y));
+  }
+  to {
+    opacity: 1;
+    transform: translate(var(--popover-x), var(--popover-y));
+  }
+}

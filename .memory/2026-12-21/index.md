@@ -1,0 +1,17 @@
+# 2026-12-21 — Real Git, viewers and optimization
+
+- `892feed`, `78402d5`: editor/diagram finish, including session-only expanded diagram tabs in Editor and the existing dialog in Chat View.
+- `eacfa27`: project Search with literal/regex, whole word, preserved case, and guarded Replace Current / reviewed Replace All. Results come from saved project files with no persistent index. Refuse stale on-disk versions and unsaved editor drafts.
+- `4ababe1`: initial Source Control preview and viewer polish. Markdown opens a separate eye-icon tab with Ctrl+Shift+V, without inline Source/Preview buttons. SVG/raster paging stays in the current directory, has zoom/pan and fit, and retains the painted image during swaps. Keep preview tab name and breadcrumb in sync. Use keyboard focus styling, not a gray dot below the breadcrumb.
+- `8b74810`, `73bd679`: real Git for Changes, History, staging, discard, commits and explicit remote actions. Branch lives in the bottom status bar. Editor file rows open full-file inline diff tabs; unchanged regions fold by default and can be revealed individually or together. Chat View retains a dialog. No AI commit generation. Fixes included edge fades, the stray diff gutter scrollbar and responsive split controls.
+- `ad00c9c`, `bf3e9c9`: feature-preserving performance work and Windows smoke-test updates. User excluded Chat performance work. Explorer runs syntax warm-up for detected filenames at project open and as new types appear, before the file is opened; no recursive discovery or all-grammar warm-up. Close unused TypeScript workers after an idle grace period; diagnostics return on reopen. Search reads bounded batches, Explorer pages large folders with viewport-only rows, Git shares status between clients, and terminal output only goes to its owning pane.
+- Startup: restore Explorer expansion, not Source Control as the selected sidebar. Preserve visited panels during a session; stop hidden effects. Source Control preloads one shared Git snapshot, then refreshes quietly. Cached text tabs paint without an intermediate blank editor; footer language labels stay stable for same-language switches, and unsupported previews leave status fields empty. Text preview accepts up to 16 MiB; above 2 MiB it is plain read-only, without changing Search/Git/write limits.
+
+## Measured and verified
+
+- Three fresh Windows runs against the same 2,100-file / up-to-14-tab fixture. Original → first optimized → latest audit: literal Search **2.54 → 0.91 → 1.03 s**; regex **3.24 → 0.98 → 1.13 s**; 14 TypeScript tabs **586 → 568 → 559 MiB**; first TypeScript paint **149 → 141 → 156 ms**. Cached tab switches stayed near 19 ms. Don’t call first-file latency or whole-app CPU improved.
+- Git trace on unchanged repo: branch-only 2→1 process, full snapshot 10→5; panel plus footer refresh 12→4. Explorer reached all 2,100 entries instead of stopping at 512. Terminal reduces observer/packet work but retains one live shell per tab; RSS and idle CPU were not reliably lower.
+- Focused Windows tests and the full workspace smoke passed by `bf3e9c9`. Fixed stale expectations rather than skipping them; native typing in hidden windows may still need a focused rerun. Strict TypeScript had four existing unused-declaration errors in installed SSUI.
+- Working model choice: Astra **6.2 Extra High** succeeded, not 6.3. Keep tests in disposable projects. Never push without explicit approval.
+
+[Timeline](../index.md) · [Desktop architecture](../../docs/architecture/desktop.md)

@@ -1,0 +1,78 @@
+.row {
+  --sidebar-tile: 34px;
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  transition: background var(--ss-motion), border-color var(--ss-motion), box-shadow var(--ss-motion);
+}
+.row:hover, .row:focus-within {
+  background: var(--ss-hover);
+}
+.row[data-active="true"] {
+  background: var(--ss-selected);
+  border-color: var(--workspace-active-border);
+  box-shadow: var(--chat-floating-shadow);
+}
+.row .thread[data-sidebar-item] {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  min-height: 34px;
+  align-self: stretch;
+  background: transparent;
+  box-shadow: none;
+}
+.row .thread > span {
+  width: 100%;
+}
+.timestamp {
+  flex: none;
+  padding-inline: 4px 8px;
+  color: var(--workspace-subtle);
+  font-size: var(--ss-font-size-small);
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+.running {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding-inline: 4px 8px;
+  color: var(--ss-text);
+}
+.spinner { composes: spinner from '../chat/EditorChatTabHeader.module.css'; }
+.actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-right: 3px;
+}
+.actions button {
+  transition: background var(--ss-motion), color var(--ss-motion), transform var(--ss-motion);
+}
+.actions button:hover {
+  transform: scale(1.08);
+  --ss-hover: var(--ss-panel);
+}
+@media (hover: hover) and (pointer: fine) {
+  .row:not(:hover):not(:focus-within):not([data-pinned="true"]) .actions {
+    display: none;
+  }
+  .row[data-pinned="true"]:not(:hover):not(:focus-within) .archive {
+    display: none;
+  }
+  .row:hover .timestamp, .row:focus-within .timestamp {
+    display: none;
+  }
+}
+/* The thread button is focusable, so keyboard focus reveals its sibling actions. */
+@media (hover: none), (pointer: coarse) {
+  .timestamp { display: none; }
+}
+.actions { padding-inline: 3px; gap: 2px; }
+.actions button:hover { background: transparent !important; transform: none; color: var(--ss-text); }
+.actions button:hover svg { transform: scale(1.08); }

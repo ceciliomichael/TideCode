@@ -1,0 +1,29 @@
+/* Same search geometry and compact cards as Models and Providers. */
+.page { display:flex; flex-direction:column; gap:10px; min-width:0; }
+.toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.toolbar > :first-child { flex:1; min-width:0; max-width:420px; }
+.toolbar > :last-child { flex-shrink:0; min-height:36px; border-radius:10px; }
+.server.server { padding:0; overflow:hidden; box-shadow:none; }
+.header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px 16px; padding:12px 16px 6px; }
+.identity { flex-basis:180px; }
+.actions { --ss-control-height-sm:30px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; max-width:100%; }
+.connection.connection { min-inline-size:90px; height:30px; min-height:30px; padding-block:0; }
+.footer { --ss-control-height-sm:30px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 8px; padding:0 12px 8px; }
+.toolControls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
+.utilities { display:flex; align-items:center; gap:4px; margin-left:auto; }
+.utilities button { flex:none; height:30px; min-height:30px; padding-block:0; }
+.utilities button:hover:not(:disabled), .disclosure.disclosure:hover:not(:disabled) { background:var(--ss-hover); color:var(--ss-text); }
+.toolSection { border-top:1px solid var(--ss-line); }
+.disclosure.disclosure { flex:0 0 auto; justify-content:flex-start; min-width:0; width:fit-content; height:30px; min-height:30px; padding-block:0; border-radius:8px; }
+.enabledCount { color:var(--ss-muted); font-size:12px; white-space:nowrap; padding-inline-end:4px; }
+.details { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:12px 16px 14px; min-width:0; }
+.search.search { width:min(240px,100%); }
+.chips { display:flex; flex-wrap:wrap; gap:6px; min-width:0; width:100%; }
+.chip.chip { min-width:0; max-width:100%; min-height:28px; padding:4px 8px; gap:5px; border-radius:8px; font-size:12px; line-height:18px; }
+.chip.chip[aria-pressed="false"] { color:var(--ss-muted); }
+.chip.chip[aria-pressed="false"]:hover:not(:disabled) { --button-background:var(--ss-hover); color:var(--ss-text); }
+.muted { color:var(--ss-muted); font-size:12px; font-weight:400; margin:0; line-height:1.5; }
+.error { color:var(--ss-red); font-size:12px; line-height:1.5; margin:0; padding:8px 16px; overflow-wrap:anywhere; }
+.emptyState { display:grid; justify-items:center; gap:6px; text-align:center; padding:32px 16px; }
+.emptyState h3 { margin:0; font-size:14px; font-weight:var(--ss-weight-medium); }
+.emptyState p { margin:0; color:var(--ss-muted); font-size:13px; }

@@ -1,0 +1,15 @@
+.surface {
+  box-sizing: border-box;
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+  padding: 7px 10px;
+  border-radius: var(--ss-control-radius, 8px);
+  background: var(--ss-panel);
+  color: var(--ss-text);
+  box-shadow: var(--ss-floating-shadow);
+  font: var(--ss-weight-regular) 12px / var(--ss-line-body) var(--ss-font);
+}

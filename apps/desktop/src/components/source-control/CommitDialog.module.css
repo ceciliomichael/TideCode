@@ -1,0 +1,59 @@
+.advancedDialog.advancedDialog { width: min(520px, calc(100% - 32px)); --ss-font-size-control: 13px; --ss-control-height-md: 36px; --ss-control-height-sm: 28px; }
+.advancedDialog header { padding: 16px; }
+.advancedDialog header + div { padding: 0 16px 16px; }
+.form { display: grid; gap: 10px; font-size: 13px; }
+.branchRow { display: grid; gap: 5px; }
+.branchRow p { margin: 5px 0 0; color: var(--ss-muted); font-size: 12px; }
+.branchRow label, .summary strong, .messageRow label, .steps legend { font-weight: 500; }
+.summary { display: flex; justify-content: space-between; gap: 8px; padding-block: 4px; }
+.summary > span { display: flex; gap: 8px; }
+.added { color: var(--ss-green); }
+.removed { color: var(--ss-red); }
+.messageRow { display: grid; gap: 5px; padding-block: 8px; border-block: 1px solid var(--ss-line); }
+.messageRow textarea { resize: none; }
+.commitField {
+  --ss-hover: var(--workspace-sidebar-raised);
+}
+.commitField, .options { border-radius: 0.75rem; }
+.commitField.commitField.commitField:not(:focus), .options {
+  background: var(--workspace-sidebar-raised);
+}
+.steps { min-width: 0; margin: 0; padding: 0; border: 0; }
+.steps legend { margin-block-end: 5px; padding: 0; }
+.options { overflow: hidden; border: 1px solid var(--ss-line); }
+.option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding-inline: 10px;
+  cursor: pointer;
+}
+.option + .option { border-block-start: 1px solid var(--ss-line); }
+.option > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.option:hover { background: var(--ss-hover); }
+.option:has(:checked) { background: var(--ss-selected); }
+.option:has(:focus-visible) { outline: 1px solid var(--ss-focus); outline-offset: -2px; }
+.notice { margin: 0; min-height: 16px; font-size: 12px; line-height: 16px; color: var(--ss-muted); }
+.submit.submit { width: 100%; height: 32px; min-height: 32px; padding: 4px 10px; line-height: 18px; box-shadow: none; }
+
+.submit.submit:disabled {
+  opacity: 1;
+  background: var(--ss-primary);
+  color: color-mix(in srgb, var(--ss-primary-text) 55%, var(--ss-primary));
+}
+
+.resultDialog.resultDialog { width: min(420px, calc(100% - 32px)); --ss-font-size-control: 13px; }
+.resultDialog header { padding: 16px; }
+.resultDialog header + div { padding: 0 16px 16px; }
+.receipt { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
+.receipt dt { color: var(--ss-muted); }
+.receipt dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
+.receiptId { font-family: var(--ss-mono, monospace); user-select: text; }
+.receiptWarning { color: var(--ss-amber); }
+.receiptMessage { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--ss-line); border-radius: 10px; background: var(--ss-panel-2); font-size: 13px; }
+.receiptMessage strong { display: block; font-weight: 500; margin-bottom: 6px; }
+.receiptMessage pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: text; }
+
+.submit.submit[data-git-stop]:disabled { opacity: 1; background: var(--ss-red-bg); color: var(--ss-red); }
