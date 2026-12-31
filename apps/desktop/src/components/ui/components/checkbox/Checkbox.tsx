@@ -34,7 +34,7 @@ export function Checkbox({
           >
             {/* Optical offset tuned for the rendered checkmark. */}
             <path
-              d="M3.5 7.25 L6.5 10.25 L11.5 4.25"
+              d="M3.5 7 L6.5 10 L11.5 4"
               stroke="currentColor"
               strokeWidth="var(--ss-stroke-width, 1.5px)"
               strokeLinecap="round"
