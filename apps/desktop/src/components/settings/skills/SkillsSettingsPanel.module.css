@@ -2,7 +2,6 @@
 .toolbarActions > span:first-child { padding-inline-end: 2px; }
 .columns { grid-template-columns: minmax(0,1fr) 62px 76px; }
 .rowActions { display: flex; justify-content: center; align-items: center; gap: 2px; }
-.emptyState { min-height: 100%; box-sizing: border-box; align-content: center; }
 .error { margin: 0; color: var(--ss-red); font-size: 13px; }
 .problems { flex: none; font-size: 12px; color: var(--ss-muted); max-height: 120px; overflow: auto; }
 .problems ul { padding-inline-start: 20px; }

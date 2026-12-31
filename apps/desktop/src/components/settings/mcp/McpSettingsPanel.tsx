@@ -110,7 +110,8 @@ export function McpSettingsPanel(){
   }
   const needle=search.trim().toLowerCase()
   const filtered=state?.servers.filter(server=>[server.name,server.endpoint,server.type==='stdio'?'local server':'remote server',server.status].join(' ').toLowerCase().includes(needle))??[]
-  const empty=!!state&&!filtered.length
+  const empty=!filtered.length
+  const pending=!state&&!error
   return <SettingsPanel className={empty?catalog.panel:undefined}>
     <div className={empty?catalog.catalog:styles.page}>
       <div className={styles.toolbar}>
@@ -118,10 +119,9 @@ export function McpSettingsPanel(){
         <Button variant="outline" size="sm" leadingIcon={<Plus size={14} aria-hidden="true"/>} onClick={()=>{setError('');setDialog({mode:'add'})}}>Add server</Button>
       </div>
       {error&&!dialog&&!removing&&<p role="alert" className={styles.error}>{error}</p>}
-      {state?filtered.length?filtered.map(server=><ServerCard key={server.id} server={server} busy={!!busy[server.id]}
+      {filtered.length?filtered.map(server=><ServerCard key={server.id} server={server} busy={!!busy[server.id]}
         act={work=>act(server.id,work)} onEdit={()=>void edit(server)} onRemove={()=>{setError('');setRemoving(server)}} />)
-        :<Card variant="outline" className={catalog.list} data-mcp-empty role="region" aria-label="MCP catalog"><div className={catalog.emptyState+' '+styles.emptyState}><h3>{state.servers.length?'No matching servers':'No MCP servers'}</h3><p>{state.servers.length?'Try a different search.':'Add a server to give Tide access to more tools.'}</p></div></Card>
-        :!error&&<p role="status" className={styles.muted}>Loading MCP servers…</p>}
+        :<Card variant="outline" className={catalog.list} data-mcp-empty role="region" aria-label="MCP catalog" aria-busy={pending}>{state&&<div className={catalog.emptyState}><h3>{state.servers.length?'No matching servers':'No MCP servers'}</h3><p>{state.servers.length?'Try a different search.':'Add a server to give Tide access to more tools.'}</p></div>}</Card>}
     </div>
     {dialog&&<McpServerDialog initial={dialog.input} busy={!!busy.dialog} error={error} onClose={()=>{setError('');setDialog(undefined)}}
       onSave={input=>act('dialog',api=>api.save(input,dialog.id))} onImport={json=>act('dialog',api=>api.importJson(json))}/>}

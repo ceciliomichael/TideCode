@@ -44,6 +44,7 @@ export function SkillsSettingsPanel(){
     catch{setError('Could not open skill.')}
     finally{setBusy(false)}
   }
+  const pending=!!api&&!state&&!error
   const skills=state?.skills??[]
   const sourceLabel=(skill:SkillsState['skills'][number])=>skill.source?globalSkillSourceLabels[skill.source]:'TideCode V2'
   const filtered=skills.filter(skill=>(skill.name+' '+skill.description+' '+sourceLabel(skill)+' '+(skill.sourcePath??'')).toLowerCase().includes(query.trim().toLowerCase()))
@@ -60,13 +61,13 @@ export function SkillsSettingsPanel(){
       <div className={catalog.toolbar}>
         <Input variant="outline" className={compact.field} aria-label="Search skills" placeholder="Search skills" leadingIcon={<Search size={16}/>} value={query} onValueChange={setQuery}/>
         <div className={styles.toolbarActions}>
-          <span className={catalog.count}>{skills.filter(skill=>skill.enabled).length} enabled</span>
+          <span className={catalog.count} data-pending={pending||undefined}>{skills.filter(skill=>skill.enabled).length} enabled</span>
           <Tooltip content="Open skills folder"><IconButton label="Open skills folder" size="sm" variant="ghost" disabled={!api||busy} onClick={()=>void openFolder()}><FolderOpen size={17}/></IconButton></Tooltip>
           <Button size="sm" variant="outline" leadingIcon={<Upload size={14}/>} disabled={!api||busy} onClick={()=>{if(api)void update(()=>api.importFolder())}}>Import folder</Button>
           <Button size="sm" variant="primary" leadingIcon={<Plus size={14}/>} disabled={!api||busy} onClick={()=>{setError('');setDialog({})}}>Add skill</Button>
         </div>
       </div>
-      <Card variant="outline" className={catalog.list} role="region" aria-label="Skill catalog">
+      <Card variant="outline" className={catalog.list} role="region" aria-label="Skill catalog" aria-busy={pending}>
         {filtered.length?<><div className={catalog.columns+' '+styles.columns}><span>Skill</span><span aria-hidden="true"/><span>Enabled</span></div>
           {filtered.map(skill=>{
             const id=skill.id??skill.name
@@ -84,8 +85,8 @@ export function SkillsSettingsPanel(){
               </div>
               <div className={catalog.picker}><Checkbox label="" aria-label={'Enable '+accessibleName} checked={skill.enabled} disabled={busy} onCheckedChange={enabled=>{if(api)void update(()=>api.toggle(id,enabled))}}/></div>
             </div>
-          })}</>:<div className={catalog.emptyState+' '+styles.emptyState}>
-            <h3>{!api?'Skills are unavailable':!state?'Loading skills…':skills.length?'No matching skills':'No skills yet'}</h3>
+          })}</>:(!api||state)&&<div className={catalog.emptyState}>
+            <h3>{!api?'Skills are unavailable':skills.length?'No matching skills':'No skills yet'}</h3>
             <p>{skills.length?'Try a different search.':'Add a skill or import a folder containing SKILL.md.'}</p>
           </div>}
       </Card>

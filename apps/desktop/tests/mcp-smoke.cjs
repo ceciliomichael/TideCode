@@ -1,4 +1,4 @@
-const {app,BrowserWindow}=require('electron')
+const {app,BrowserWindow,ipcMain}=require('electron')
 const assert=require('node:assert/strict')
 const {mkdtempSync,mkdirSync,readFileSync,writeFileSync,realpathSync,rmSync}=require('node:fs')
 const path=require('node:path')
@@ -21,6 +21,27 @@ async function until(fn,label){
   for(let i=0;i<250;i++){const result=await fn();if(result)return result;await wait(80)}
   throw Error('Timed out: '+label)
 }
+const held = new Map()
+for (const channel of ['tidecode:ai:refresh-models','tidecode:skills:state','tidecode:mcp:state']) {
+  let release
+  const promise = new Promise(resolve=>{release=resolve})
+  held.set(channel,{promise,release,used:false})
+}
+const register=ipcMain.handle.bind(ipcMain)
+let firstAiState=true
+ipcMain.handle=(channel,handler)=>register(channel,async(...args)=>{
+  if(channel==='tidecode:ai:state'&&firstAiState){
+    firstAiState=false
+    return {ok:true,value:{profiles:[{id:'fixture',label:'Fixture',connected:true,planEnabled:true}],activeId:'fixture',models:[]}}
+  }
+  const gate=held.get(channel)
+  if(gate&&!gate.used){
+    gate.used=true
+    await gate.promise
+    if(channel==='tidecode:ai:refresh-models')return {ok:true,value:{profiles:[],models:[]}}
+  }
+  return handler(...args)
+})
 app.whenReady().then(async()=>{
   await import(pathToFileURL(path.join(__dirname,'../dist-electron/main.cjs')).href)
   const win=await until(()=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html')),'desktop window')
@@ -32,11 +53,26 @@ app.whenReady().then(async()=>{
   await until(()=>js("Array.from(document.querySelectorAll('[data-editor-layout=false] main')).some(el=>getComputedStyle(el).getPropertyValue('--chat-width').trim()==='640px'&&el.querySelector('footer')?.getBoundingClientRect().width===640)"),'Chat View 640px composer')
   await js("document.querySelector('button[aria-label=Settings]').click()")
   await until(()=>js('!!document.querySelector(\'[aria-label="Settings navigation"]\')'),'settings navigation')
+  async function quietPending(label) {
+    const selector = JSON.stringify('[aria-label="'+label+'"]')
+    await until(()=>js('document.querySelector('+selector+')?.getAttribute("aria-busy")==="true"'), 'quiet '+label+' pending')
+    assert.ok(!await js('document.querySelector('+selector+')?.innerText.trim()'),'No loading or premature empty content in '+label)
+  }
   const emptyGeometry=label=>js(`(()=>{const card=document.querySelector('[aria-label="'+${JSON.stringify(label)}+'"]'),header=card?.querySelector('h3'),body=card?.querySelector('p');if(!card||!header||!body)return null;const b=card.getBoundingClientRect(),h=header.getBoundingClientRect(),d=body.getBoundingClientRect();return {height:b.height,center:(h.top+d.bottom)/2-(b.top+b.height/2),bottom:b.bottom}})()`)
   await js("[...document.querySelectorAll('[aria-label=\"Settings navigation\"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Skills')).click()")
+  await quietPending('Skill catalog')
+  held.get('tidecode:skills:state').release()
   await until(()=>js('document.body.innerText.includes("No skills yet")'),'Skills empty state baseline')
   const skillsEmpty=await emptyGeometry('Skill catalog')
+  await js("[...document.querySelectorAll('[aria-label=\"Settings navigation\"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Models')).click()")
+  await quietPending('Model catalog')
+  held.get('tidecode:ai:refresh-models').release()
+  await until(()=>js('document.body.innerText.includes("No connected providers")'),'confirmed empty model catalog')
+  const modelsEmpty=await emptyGeometry('Model catalog')
+  assert.ok(Math.abs(modelsEmpty.center)<2&&Math.abs(modelsEmpty.bottom-skillsEmpty.bottom)<2&&Math.abs(modelsEmpty.height-skillsEmpty.height)<2,JSON.stringify({skillsEmpty,modelsEmpty}))
   await js("[...document.querySelectorAll('[aria-label=\"Settings navigation\"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('MCP')).click()")
+  await quietPending('MCP catalog')
+  held.get('tidecode:mcp:state').release()
   await until(()=>js('document.body.innerText.includes("No MCP servers")'),'MCP empty state')
   const mcpEmpty=await emptyGeometry('MCP catalog')
   assert.ok(Math.abs(mcpEmpty.center)<2&&Math.abs(mcpEmpty.bottom-skillsEmpty.bottom)<2&&Math.abs(mcpEmpty.height-skillsEmpty.height)<2,JSON.stringify({skillsEmpty,mcpEmpty}))

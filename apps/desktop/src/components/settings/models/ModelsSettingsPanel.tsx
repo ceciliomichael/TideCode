@@ -53,17 +53,18 @@ export function ModelsSettingsPanel({ ai }: SettingsPageProps) {
   const filtered = ai.state.models.filter(model => `${model.name} ${model.id} ${providerFor(model).label}`.toLowerCase().includes(needle))
   const active = ai.state.profiles.find(p => p.id === ai.state.activeId)
   const connected = !!active?.planEnabled || !!ai.state.customProviders?.length
+  const pending = !ai.ready || (connected && !ai.state.models.length && ai.initialRefreshing)
   return <SettingsPanel className={styles.panel}>
     <div className={styles.catalog}>
       <div className={styles.toolbar}>
         <Input variant="outline" className={compactField.field} type="text" placeholder="Search models" aria-label="Search models" leadingIcon={<Search size={16} />} value={query} onValueChange={setQuery} />
-        <span className={styles.count}>{ai.state.models.filter(model => model.enabled).length} selected</span>
+        <span className={styles.count} data-pending={pending || undefined}>{ai.state.models.filter(model => model.enabled).length} selected</span>
       </div>
-      <Card variant="outline" className={styles.list} role="region" aria-label="Model catalog">
+      <Card variant="outline" className={styles.list} role="region" aria-label="Model catalog" aria-busy={pending}>
         {connected && filtered.length > 0 ? <>
           <div className={styles.columns}><span>Model</span><span aria-hidden="true" /><span>In picker</span></div>
           {filtered.map(model => <ModelRow key={aiModelKey(model)} model={model} provider={providerFor(model)} disabled={ai.busy} onChange={ai.setModelEnabled} onConfigure={configure} />)}
-        </> : <div className={styles.emptyState}>
+        </> : !pending && <div className={styles.emptyState}>
           <h3>{!connected ? 'No connected providers' : ai.state.models.length ? 'No matching models' : 'No models loaded'}</h3>
           <p>{!connected ? 'Connect a provider in Settings to find available models.' : ai.state.models.length ? 'Try a different search.' : 'The model catalog is not available yet.'}</p>
           {connected && !ai.state.models.length && !ai.busy && <Button variant="outline" size="sm" onClick={() => void ai.refresh()}>Retry</Button>}

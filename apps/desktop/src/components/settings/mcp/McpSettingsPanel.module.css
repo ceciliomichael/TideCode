@@ -24,4 +24,3 @@
 .chip.chip[aria-pressed="false"]:hover:not(:disabled) { --button-background:var(--ss-hover); color:var(--ss-text); }
 .muted { color:var(--ss-muted); font-size:12px; font-weight:400; margin:0; line-height:1.5; }
 .error { color:var(--ss-red); font-size:12px; line-height:1.5; margin:0; padding:8px 16px; overflow-wrap:anywhere; }
-.emptyState { min-height:100%; box-sizing:border-box; align-content:center; }
