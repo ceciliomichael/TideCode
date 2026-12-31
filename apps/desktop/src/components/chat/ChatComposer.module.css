@@ -137,6 +137,15 @@
   line-height: 16px;
   color: var(--ss-muted);
 }
+/* Match the Select primitive's cap-height-centered text in Popover triggers. */
+.selectorLabel {
+  composes: compact from "../ui/styles/typography.module.css";
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .leftControls button.selector.selector:hover:not(:disabled),
 .leftControls button.selector.selector[aria-expanded="true"] { background: var(--ss-hover); color: var(--ss-text); }
 .leftControls .selector:focus-visible:where(:not([data-ss-input="pointer"] *)) { outline: 1px solid var(--ss-focus); outline-offset: 2px; }
