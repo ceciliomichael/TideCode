@@ -1,0 +1,86 @@
+const { app, BrowserWindow, dialog } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { tmpdir } = require('node:os')
+const { pathToFileURL } = require('node:url')
+const { setTimeout: wait } = require('node:timers/promises')
+
+delete process.env.VITE_DEV_SERVER_URL
+const parent = fs.realpathSync(tmpdir())
+const scratch = fs.mkdtempSync(path.join(parent, 'tidecode-default-chat-model-'))
+const home = path.join(scratch, 'home'), profile = path.join(scratch, 'profile'), project = path.join(scratch, 'Sample')
+for (const folder of [home, profile, project]) fs.mkdirSync(folder)
+app.setPath('home', home); app.setPath('userData', profile); app.setName('TideCode Default Model Fixture')
+app.on('browser-window-created', (_, window) => window.setOpacity(0))
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] })
+const requests = []
+global.fetch = async (input, init) => {
+  const href = typeof input === 'string' ? input : input.url || String(input)
+  assert.equal(href, 'http://127.0.0.1:5555/v1/chat/completions')
+  const body = JSON.parse(init.body); requests.push(body.model)
+  const chunk = (delta, finish_reason = null) => ({ id:'default-fixture', object:'chat.completion.chunk', created:1, model:body.model, choices:[{ index:0, delta, finish_reason }] })
+  return new Response([chunk({ role:'assistant', content:'Checked.' }), chunk({}, 'stop')].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') + 'data: [DONE]\n\n', { headers:{ 'content-type':'text/event-stream' } })
+}
+async function until(fn, label) {
+  const end = Date.now() + 20000
+  while (Date.now() < end) { const value = await fn(); if (value) return value; await wait(75) }
+  throw Error('Timed out: ' + label)
+}
+app.once('quit', () => {
+  try { const target = fs.realpathSync(scratch); if (path.dirname(target) === parent && path.basename(target).startsWith('tidecode-default-chat-model-')) fs.rmSync(target, { recursive:true, force:true }) } catch { /* Windows can still retain a fixture handle. */ }
+})
+app.whenReady().then(async () => {
+  await import(pathToFileURL(path.join(__dirname, '../dist-electron/main.cjs')).href)
+  const win = await until(() => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('index.html')), 'main window')
+  win.setSize(1280, 800)
+  const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(...' + JSON.stringify(args) + ')')
+  const click = (selector, text) => until(() => js((s,t) => { const node=[...document.querySelectorAll(s)].find(e => e.getClientRects().length && (!t || e.textContent.trim()===t)); if (!node) return false; node.click(); return true }, selector, text), text || selector)
+  const label = name => click('button[aria-label="' + name + '"]')
+  const nav = name => until(() => js(name => { const item=[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(item=>item.textContent.startsWith(name));if(!item)return false;item.click();return true },name),name)
+  const chosen = () => js(() => [...document.querySelectorAll('button[aria-label="Model"]')].find(e=>e.getClientRects().length)?.innerText)
+  const chooseModel = name => until(()=>js(name=>{const option=[...document.querySelectorAll('[role=option]')].find(e=>e.getClientRects().length&&e.querySelector('[data-model-name]')?.textContent.trim()===name);if(!option)return false;option.click();return true},name),'option '+name)
+  const expectModel = name => until(async () => (await chosen())?.includes(name), 'model ' + name)
+  await until(() => js(() => document.body.innerText.includes('Start a conversation')), 'initial composer')
+  await label('Add project')
+  await until(() => js(() => document.body.innerText.includes('Start a conversation in Sample')), 'sample project')
+  const providerId = await js(async () => {
+    const added=await window.tidecodeAi.saveCustomProvider({ name:'Local', baseURL:'http://127.0.0.1:5555/v1', apiKey:'', discovery:'manual', models:['alternate-model','default-model'] })
+    if(!added.ok)throw Error(added.message)
+    const provider=(await window.tidecodeAi.state()).value.customProviders[0]
+    for(const id of ['alternate-model','default-model']){const result=await window.tidecodeAi.setModelEnabled(id,true,provider.id);if(!result.ok)throw Error(result.message)}
+    return provider.id
+  })
+  win.webContents.reload()
+  await expectModel('alternate-model')
+  await label('Settings'); await nav('Configurations'); await label('Configure default chat model')
+  await click('dialog[open] [role="combobox"][aria-label="Model"]'); await chooseModel('default-model').catch(async error=>{console.error(await js(()=>[...document.querySelectorAll('[role=option],[role=combobox]')].filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.innerText})).slice(0,15)));throw error})
+  await click('dialog[open] button','Save')
+  const configured=await until(()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).defaultChatModel),'default saved')
+  assert.deepEqual(configured,{profileId:providerId,modelId:'default-model',effort:''})
+  await click('button','Back to app'); await expectModel('default-model')
+  // A manual selection overrides only this draft; it doesn't modify the stored default.
+  await label('Model'); await chooseModel('alternate-model'); await expectModel('alternate-model')
+  await js(()=>{const field=[...document.querySelectorAll('textarea[aria-label="Message"]')].find(e=>e.getClientRects().length);field.focus()})
+  await win.webContents.insertText('Use the alternate model once.')
+  await label('Send message')
+  await until(()=>js(()=>document.body.innerText.includes('Checked.')), 'first model response')
+  assert.deepEqual(requests,['alternate-model'])
+  const thread=(await js(async()=> (await window.tidecodeChatHistory.list()).value))[0]
+  await label('New chat'); await click('[data-command-id]','New thread'); await expectModel('default-model')
+  await click('button[aria-label='+JSON.stringify(thread.title)+']'); await expectModel('alternate-model')
+  // Restored conversations retain their last used model even after a reload.
+  win.webContents.reload(); await expectModel('alternate-model')
+  await label('New chat'); await click('[data-command-id]','New thread'); await expectModel('default-model')
+  await label('Settings'); await nav('General'); await click('button','Editor View'); await click('button','Back to app')
+  await label('New chat'); await expectModel('default-model')
+  const saved=await js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).defaultChatModel)
+  assert.deepEqual(saved,configured)
+  // Clear the setting and verify the last-used model becomes the new default again.
+  await label('Settings'); await nav('Configurations'); await label('Configure default chat model'); await label('Clear model'); await click('dialog[open] button','Save')
+  await until(()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).defaultChatModel===null),'default cleared')
+  await click('button','Back to app'); await expectModel('alternate-model')
+  console.log('PASS: default chat model is configurable, applies to new Chat/Editor drafts, survives reload, and allows manual overrides without changing the default')
+  app.quit()
+}).catch(error => { console.error(error); app.exit(1) })
+setTimeout(() => { console.error('Default chat model smoke timed out'); app.exit(1) }, 100000).unref()

@@ -6,6 +6,7 @@ import { ChatWorkspacePanelActions, type ChatWorkspaceTool } from './components/
 import { ChatComposer, type ChatComposerHandle } from './components/chat/ChatComposer'
 import { useAiProvider, type AiProviderController } from './hooks/useAiProvider'
 import { aiModelKey, type AiModelSelection, type ServiceTier } from './shared/ai'
+import { chatModelPreference } from './shared/chatModelPreference'
 import { type ComposerDraft } from './shared/composerMentions'
 import { useContextEstimate } from './hooks/useContextEstimate'
 import { chatHistoryBytes } from './shared/chatMemory'
@@ -91,19 +92,26 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     defaultEffort: model.defaultEffort ?? (model.efforts.includes('medium') ? 'medium' : model.efforts[0] ?? ''),
   }))
   const [threadChoice, setThreadChoice] = useState<{ threadId: string; selection: AiModelSelection } | null>(null)
-  const explicitChoice = threadChoice && threadChoice.threadId === chat.active?.id ? threadChoice.selection : undefined
-  const chosenModel = explicitChoice ?? settings.chatModelSelection
-  const preferredModel = modelOptions.find(model => model.value === chosenModel.model &&
-    (explicitChoice || !boundProfile || model.profileId === boundProfile))
+  const explicitChoice = threadChoice && threadChoice.threadId === chat.composerThreadId ? threadChoice.selection : undefined
+  let recentModelId: string | undefined
+  if (settings.defaultChatModel && chat.active) {
+    for (let index = chat.active.messages.length - 1; index >= 0; index--) {
+      const message = chat.active.messages[index]
+      if (message.role === 'assistant' && message.live?.model) { recentModelId = message.live.model; break }
+    }
+  }
+  const { chosen: chosenModel, preferred: preferredModel, waitingForDefault } = chatModelPreference(
+    modelOptions, settings.chatModelSelection, explicitChoice, settings.defaultChatModel, boundProfile, recentModelId)
   const boundModel = modelOptions.find(model => model.profileId === boundProfile)
   // Keep the last choice until its account and catalog can be validated. Do not
   // paint (or send with) a substitute while a startup refresh can still find it.
   const modelsLoading = (!chat.historyReady && !!startup.state?.activeChatId) ||
-    (ai.initialRefreshing && (!modelOptions.length || (!!chosenModel.model && !preferredModel)))
+    (!!settings.defaultChatModel && !!chat.active && chat.historyLoading && !explicitChoice) ||
+    (ai.initialRefreshing && (waitingForDefault || !modelOptions.length || (!!chosenModel.model && !preferredModel)))
   const selectedModel = modelsLoading ? undefined : preferredModel ?? boundModel ?? modelOptions[0]
   const modelSelection = selectedModel ? { model: selectedModel.value, effort: selectedModel === preferredModel && selectedModel.efforts.includes(chosenModel.effort) ? chosenModel.effort : selectedModel.defaultEffort } : { model: '', effort: '' }
   const setModelSelection = (selection: AiModelSelection) => {
-    if (chat.active) setThreadChoice({ threadId: chat.active.id, selection })
+    setThreadChoice({ threadId: chat.composerThreadId, selection })
     if (settings.chatModelSelection.model !== selection.model || settings.chatModelSelection.effort !== selection.effort) updateAppSettings({ chatModelSelection: selection })
   }
   const serviceTier: ServiceTier = selectedModel?.supportsFastTier ? settings.chatServiceTier : 'standard'

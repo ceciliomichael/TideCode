@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
+import { normalizeTaskModelSelection } from '../shared/chatModelPreference'
 import type { WorkspaceView } from '../shared/workspaceState'
 import { approvalModes, type ApprovalMode, type AiModelSelection, type AiTaskModelSelection, type ServiceTier } from '../shared/ai'
 
@@ -16,6 +17,7 @@ export interface AppSettings {
   editorWordWrap: boolean
   sendMessageOnEnter: boolean
   chatModelSelection: AiModelSelection
+  defaultChatModel: AiTaskModelSelection | null
   gitTaskModel: AiTaskModelSelection | null
   contextCompaction: ContextCompactionSettings
   chatApprovalMode: ApprovalMode
@@ -36,6 +38,7 @@ const defaults: AppSettings = {
   editorWordWrap: true,
   sendMessageOnEnter: true,
   chatModelSelection: { model: '', effort: '' },
+  defaultChatModel: null,
   gitTaskModel: null,
   contextCompaction: defaultContextCompaction,
   chatApprovalMode: 'Manual',
@@ -48,7 +51,6 @@ function loadSettings(): AppSettings {
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
     const selection = stored?.chatModelSelection
-    const git = stored?.gitTaskModel
     const validModel = typeof selection?.model === 'string' && selection.model.length <= 256
     return {
       workspaceView: stored?.workspaceView === 'editor' ? 'editor' : 'chat',
@@ -59,10 +61,8 @@ function loadSettings(): AppSettings {
         ? stored.editorWordWrap : defaults.editorWordWrap,
       sendMessageOnEnter: typeof stored?.sendMessageOnEnter === 'boolean' ? stored.sendMessageOnEnter : defaults.sendMessageOnEnter,
       chatModelSelection: validModel ? { model: selection.model, effort: typeof selection.effort === 'string' && selection.effort.length <= 32 ? selection.effort : '' } : defaults.chatModelSelection,
-      gitTaskModel: typeof git?.profileId === 'string' && git.profileId.length > 0 && git.profileId.length <= 256 &&
-        typeof git.modelId === 'string' && git.modelId.length > 0 && git.modelId.length <= 256 &&
-        typeof git.effort === 'string' && git.effort.length <= 32
-        ? { profileId: git.profileId, modelId: git.modelId, effort: git.effort } : null,
+      defaultChatModel: normalizeTaskModelSelection(stored?.defaultChatModel),
+      gitTaskModel: normalizeTaskModelSelection(stored?.gitTaskModel),
       contextCompaction: normalizeContextCompaction(stored?.contextCompaction),
       chatApprovalMode: approvalModes.find(mode => mode === stored?.chatApprovalMode) ?? defaults.chatApprovalMode,
       chatServiceTier: stored?.chatServiceTier === 'fast' ? 'fast' : 'standard',
