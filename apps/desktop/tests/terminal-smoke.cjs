@@ -7,6 +7,7 @@ const { execFile, execFileSync } = require('node:child_process')
 const { promisify } = require('node:util')
 const profileTerminals = process.argv.includes('--profile-terminals')
 const linkOnly = process.argv.includes('--links-only')
+const adaptiveDockOnly = process.argv.includes('--adaptive-dock-only')
 const externalLinks = []
 if (linkOnly) shell.openExternal = async target => { externalLinks.push(target) }
 const nativeProfileOnly = process.argv.includes('--native-profile-only')
@@ -107,16 +108,19 @@ async function waitFor(check, message, attempts = 120) {
 
 async function run() {
   await app.whenReady()
-  const opened = new Promise(resolve => app.once('browser-window-created', (_event, win) => {
-    win.hide()
-    win.setSize(1280, 800)
-    win.webContents.setBackgroundThrottling(false)
-    const loaded = new Promise((done, reject) => {
-      win.webContents.once('did-finish-load', done)
-      win.webContents.once('did-fail-load', (_event, code, description) => reject(new Error(code + ': ' + description)))
-    })
-    resolve({ win, loaded })
-  }))
+  const opened = new Promise(resolve => {
+    const observe = (_event, win) => {
+      win.hide()
+      win.webContents.once('did-finish-load', () => {
+        if(!win.webContents.getURL().includes('index.html'))return // Skip the tray popup.
+        app.removeListener('browser-window-created', observe)
+        win.setSize(1280, 800)
+        win.webContents.setBackgroundThrottling(false)
+        resolve({win,loaded:Promise.resolve()})
+      })
+    }
+    app.on('browser-window-created',observe)
+  })
   const appRoot = process.env.TIDECODE_TERMINAL_PACKAGE
     ? path.join(path.resolve(process.env.TIDECODE_TERMINAL_PACKAGE), 'resources/app.asar')
     : path.join(__dirname, '..')
@@ -173,25 +177,25 @@ async function run() {
   const closeTo = (actual, expected, why) => assert.ok(Math.abs(actual - expected) < 1, why + ' [' + actual + ', ' + expected + ']')
   async function hideTerminalPanel() {
     const bounds = await js(q => {
-      const button = document.querySelector(q + ' button[aria-label="Hide terminal panel"]')
+      const button = document.querySelector(q + ' button:is([aria-label="Hide terminal panel"],[aria-label="Terminal"])')
       const box = button.getBoundingClientRect()
       const header = button.closest('header').getBoundingClientRect()
       const glyph = button.querySelector('svg').getBoundingClientRect()
       return { x: box.left + box.width / 2, y: box.top + box.height / 2, width: box.width, height: box.height,
         inset: header.right - box.right, center: box.top + box.height / 2 - header.top - header.height / 2,
-        glyph: glyph.width, hit: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('button') === button }
+        glyph: glyph.width, side: button.closest('section').dataset.dock==='side', editor: !!button.closest('header').querySelector('[aria-label="Open AI chat"]'), hit: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('button') === button }
     }, selector)
     closeTo(bounds.width, 26, 'Hide-terminal button width')
     closeTo(bounds.height, 26, 'Hide-terminal button height')
-    closeTo(bounds.inset, 8, 'Hide-terminal button is right-aligned')
+    closeTo(bounds.inset, bounds.side?36:8, 'Terminal toggle stays in its toolbar position')
     closeTo(bounds.center, 0, 'Hide-terminal button is vertically centered')
-    assert.equal(bounds.glyph, 16)
+    assert.equal(bounds.glyph, bounds.editor?18:16)
     assert.ok(bounds.hit)
     const point = { x: bounds.x, y: bounds.y }
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 })
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 })
-    await waitFor(async () => !(await term()), 'The terminal X did not hide its panel')
+    await waitFor(async () => !(await term()), 'The terminal panel toggle did not hide its panel')
   }
 
   // The test uses native Chromium pointer events over the real xterm buffer,
@@ -542,14 +546,78 @@ async function run() {
   await waitFor(async () => !(await term()), 'Choosing a folder should not automatically launch a shell')
   assert.deepEqual(opens, [])
   const appProfileEntries = new Set(readdirSync(path.join(home, '.tidecode')))
+  const toolbarPair = () => js(()=>['Terminal','Open side panel','Open AI chat'].flatMap(label=>{
+    const button=[...document.querySelectorAll('button[aria-label="'+label+'"]')].find(b=>b.getClientRects().length)
+    if(!button)return [];const rect=button.getBoundingClientRect(),icon=button.querySelector('svg').getBoundingClientRect();return [{label,x:rect.x,y:rect.y,width:rect.width,height:rect.height,icon:icon.width,radius:getComputedStyle(button).borderRadius}]
+  }))
+  const originalChatPair=adaptiveDockOnly?await toolbarPair():undefined
   await label('Terminal')
   await waitFor(() => opens.length === 1, 'The Chat Terminal UI did not start Windows PowerShell')
   if (linkOnly) { await checkWebLinks(); return }
+  if(adaptiveDockOnly){
+    await output('PS ')
+    const rects=()=>js(q=>{
+      const panel=document.querySelector(q),frame=panel.parentElement.parentElement
+      const box=e=>e?.getBoundingClientRect().toJSON()
+      const side=frame.dataset.terminalDock==='side'
+      const main=frame.querySelector(frame.className.includes('editorLayout')?'[data-workspace-editor]':'[data-editor-chat=false]')
+      const handle=frame.querySelector('[aria-label="Resize terminal side panel"]')
+      return {dock:panel.dataset.dock,frame:box(frame),terminal:box(panel),main:box(main),handle:box(handle),
+        side, open:!!panel.querySelector('button[aria-label="Terminal"]'),hide:!!panel.querySelector('button[aria-label="Hide terminal panel"]'),max:!!panel.querySelector('button[aria-label="Maximize terminal"]'),
+        heightGrip:!!panel.querySelector('[role=separator]'),opener:!!frame.querySelector('button[aria-label="Open AI chat"]'),actions:[...panel.querySelectorAll('header [class*=tabActions] button')].map(b=>({label:b.getAttribute('aria-label'),box:box(b),icon:box(b.querySelector('svg')),radius:getComputedStyle(b).borderRadius}))}
+    },selector)
+    const check=async(dock,why)=>{
+      await waitFor(async()=>await term()&&(await rects()).dock===dock,why)
+      await wait(200);const r=await rects()
+      assert.equal(r.side,dock==='side');assert.equal(r.open,dock==='side');assert.equal(r.hide,dock==='bottom');assert.equal(r.max,true);assert.equal(r.heightGrip,dock==='bottom')
+      if(dock==='side'){
+        closeTo(r.terminal.right,r.frame.right,why+' terminal is at right edge');closeTo(r.terminal.bottom,r.frame.bottom,why+' terminal spans height');closeTo(r.terminal.top,r.frame.top,why+' terminal starts at top')
+        closeTo(r.terminal.left,r.main.right,why+' terminal beside main surface');assert.ok(r.handle.width>0)
+        const labels=r.actions.map(a=>a.label)
+        assert.deepEqual(labels,['New terminal tab','Maximize terminal','Terminal',r.opener?'Open AI chat':'Open side panel'])
+        for(const [index,action] of r.actions.entries()){
+          closeTo(action.box.width,26,'Side toolbar control width');closeTo(action.box.height,26,'Side toolbar control height')
+          closeTo(action.icon.width,r.opener?18:16,'Side toolbar icon size matches view');closeTo(action.icon.height,action.icon.width,'Square icon')
+          closeTo(action.box.top+action.box.height/2,r.actions[0].box.top+r.actions[0].box.height/2,'Side controls align vertically')
+          if(index)closeTo(action.box.left-r.actions[index-1].box.right,2,'Consistent action spacing')
+        }
+      }else{closeTo(r.terminal.left,r.main.left,why+' terminal below main surface');closeTo(r.terminal.right,r.main.right,why+' terminal shares main width');closeTo(r.terminal.top,r.main.bottom,why+' terminal begins below main')}
+      return r
+    }
+    await check('side','Chat View default')
+    const checkPair=(before,after,view)=>{assert.equal(before.length,2);assert.equal(after.length,2);for(let i=0;i<2;i++){assert.equal(after[i].label,before[i].label);for(const key of ['x','y','width','height','icon'])closeTo(after[i][key],before[i][key],view+' '+after[i].label+' '+key);assert.equal(after[i].radius,before[i].radius)}}
+    checkPair(originalChatPair,await toolbarPair(),'Chat View toolbar')
+    await command("$TideDockFixture = 'KEPT'; Write-Output ('DOCK=' + $TideDockFixture)");await output('DOCK=KEPT')
+    await addTab();await waitFor(()=>opens.length===2,'Second shell created');await output('PS ');await selectTab(1)
+    const originalTabs=await tabOrder(), originalOpens=opens.length, originalEnds=ends.length
+    await js(q=>{window.dockPane=document.querySelector(q)},activePane)
+    const retained=async()=>{assert.deepEqual(await tabOrder(),originalTabs);assert.equal(opens.length,originalOpens);assert.equal(ends.length,originalEnds);assert.ok(await js(q=>window.dockPane===document.querySelector(q),activePane),'Same xterm pane retained across dock changes')}
+    const original=await rects()
+    await js(()=>{const handle=document.querySelector('[aria-label="Resize terminal side panel"]');handle.focus();handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}))})
+    await waitFor(async()=>(await rects()).terminal.width>original.terminal.width+2,'Side width changes with keyboard resize');const resized=(await rects()).terminal.width
+    await label('Maximize terminal');await waitFor(async()=>{const r=await rects();return r.terminal.width>=r.frame.width-1},'Chat terminal maximizes across workspace');await retained()
+    await label('Restore terminal');await check('side','Chat terminal restores to side');await retained()
+    await label('Open side panel');await check('bottom','Chat View workspace opened');await retained()
+    await label('Collapse side panel');const restored=await check('side','Chat View workspace collapsed');closeTo(restored.terminal.width,resized,'Side width preserved');await retained()
+    win.setSize(760,800);await check('bottom','Narrow window fallback');await retained()
+    win.setSize(1280,800);await check('side','Wide window restored');await retained()
+    await hideTerminalPanel();await label('Terminal');await check('side','Collapsed terminal reopened');await retained()
+    await setView('Editor View');await check('bottom','Editor View AI open');await retained()
+    await label('Collapse AI chat');const editorSide=await check('side','Editor View AI collapsed');assert.ok(editorSide.opener);await retained()
+    const editorPair=await toolbarPair();await label('Terminal');const collapsedPair=await toolbarPair();checkPair(collapsedPair,editorPair,'Editor View toolbar');await label('Terminal');await check('side','Editor terminal reopened');await retained()
+    await label('Maximize terminal');await waitFor(async()=>{const r=await rects();return r.terminal.width>editorSide.terminal.width+100},'Editor terminal maximizes beyond side width');await retained()
+    await label('Restore terminal');await check('side','Editor terminal restores to side');await retained()
+    await label('Maximize terminal');await label('Open AI chat');await check('bottom','Editor View AI restored from maximized side');await retained()
+    await command("Write-Output ('CONFIRM=' + $TideDockFixture)");await output('CONFIRM=KEPT')
+    assert.deepEqual(errors,[])
+    console.log('PASS: adaptive Chat and Editor terminal docks, side controls, shared width, narrow fallback, unchanged tabs/PTYs/xterm instance and preserved shell variable.')
+    return
+  }
   assert.equal(await js(pane => /Starting PowerShell/i.test(document.querySelector(pane)?.textContent ?? ''), selector), false)
   assert.deepEqual(await tabOrder(), ['Terminal 1'])
   assert.equal(await activeTab(), 'Terminal 1')
   assert.equal(await js(pane => Boolean(document.querySelector(pane + ' [role="tab"] svg')), selector), false)
-  assert.equal(await js(pane => getComputedStyle(document.querySelector(pane + ' button[aria-label="New terminal tab"]')).borderRadius, selector), '8px')
+  assert.equal(await js(pane => getComputedStyle(document.querySelector(pane + ' button[aria-label="New terminal tab"]')).borderRadius, selector), '10px')
   assert.ok(await js(pane => {
     const add = document.querySelector(pane + ' button[aria-label="New terminal tab"]')
     const max = document.querySelector(pane + ' button[aria-label="Maximize terminal"]')
@@ -681,7 +749,7 @@ async function run() {
   await label('Collapse AI chat')
   assert.ok(await term())
   assert.ok(await js(() => [...document.querySelectorAll('button[aria-label="Terminal"]')].some(button =>
-    button.getClientRects().length && button.closest('main[data-empty="true"]'))))
+    button.getClientRects().length && button.closest('section[aria-label="Terminal"][data-dock="side"]'))))
   await hot('[aria-label="Project files"] button', 'README.txt')
   assert.ok(await js(() => Boolean(document.querySelector('[aria-label="Open files"]'))))
   assert.ok(await term())

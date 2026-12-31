@@ -12,6 +12,8 @@
 
 .panel[hidden] { display: none; }
 .panel[data-maximized="true"] { border-top: 0; }
+.panel[data-dock="side"] { border-top: 0; border-inline-start: 1px solid var(--ss-line); }
+.panel[data-dock="side"][data-maximized="true"] { border-inline-start: 0; }
 .resizeGrip {
   position: absolute;
   inset: 0 0 auto;
@@ -54,6 +56,9 @@
 .closeCell .tabClose.tabClose { width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; color: var(--ss-muted); }
 .closeCell .tabClose.tabClose > svg { width: 14px; height: 14px; }
 .tabActions { display: flex; flex: none; align-items: center; padding-inline: 4px 8px; gap: 2px; background: var(--ss-panel); }
+.panel[data-dock="side"] :is(.tabActions,.promptSideActions) { --ss-control-height-sm: var(--editor-chat-header-control-size, 26px); --ss-icon-size-sm: var(--terminal-side-icon-size, 16px); --ss-icon-button-radius: var(--terminal-side-icon-radius, 8px); }
+.sideActions { display: flex; align-items: center; flex: none; gap: 2px; }
+.promptSideActions { display: flex; align-items: center; margin-inline-start: auto; gap: 2px; }
 .tabAction.tabAction { width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; color: var(--ss-muted); }
 .sessionPane { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .sessionPane[hidden] { display: none; }

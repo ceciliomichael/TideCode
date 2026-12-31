@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Maximize, Minimize, Plus, X } from 'lucide-react'
 import { Button, IconButton } from '../ui/components/button/Button'
 import { Tooltip } from '../ui/components/tooltip/Tooltip'
@@ -19,6 +19,7 @@ interface TerminalTabStripProps {
   active: string | null
   starting: boolean
   maximized: boolean
+  sideActions?: ReactNode
   onToggleMaximize: () => void
   onHide: () => void
   onAdd: () => void
@@ -28,7 +29,7 @@ interface TerminalTabStripProps {
 }
 
 export function TerminalTabStrip({
-  ids, tabs, active, starting, maximized, onToggleMaximize, onHide, onAdd, onSelect, onClose, onReorder,
+  ids, tabs, active, starting, maximized, sideActions, onToggleMaximize, onHide, onAdd, onSelect, onClose, onReorder,
 }: TerminalTabStripProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const buttons = useRef(new Map<string, HTMLButtonElement>())
@@ -151,10 +152,10 @@ export function TerminalTabStrip({
           <IconButton label={maximizeLabel} aria-pressed={maximized} size="sm" variant="ghost" className={styles.tabAction}
             onClick={onToggleMaximize}>{maximized ? <Minimize size={16} /> : <Maximize size={16} />}</IconButton>
         </Tooltip>
-        <Tooltip content="Hide terminal panel" side="bottom">
+        {sideActions ? <div className={styles.sideActions} data-compact-hover>{sideActions}</div> : <Tooltip content="Hide terminal panel" side="bottom">
           <IconButton label="Hide terminal panel" size="sm" variant="ghost" className={styles.tabAction}
             onClick={onHide}><X size={16} /></IconButton>
-        </Tooltip>
+        </Tooltip>}
       </div>
     </header>
   )

@@ -272,22 +272,32 @@ export function EditorWorkspace({
   const terminals = useTerminalDecks(project)
   const terminalVisible = terminals.visible
   const terminalProject = project?.id
-  const [maximizedFor, setMaximizedFor] = useState<string>()
-  if (maximizedFor && (maximizedFor !== terminalProject || !terminalVisible)) setMaximizedFor(undefined)
-  const maximized = maximizedFor !== undefined && maximizedFor === terminalProject && terminalVisible
+  const terminalSlotRef = useRef<HTMLDivElement>(null)
+  const terminalSlotId = useId()
+  const [stacked, setStacked] = useState(() => window.matchMedia('(max-width: 820px)').matches)
+  useLayoutEffect(() => {
+    const media = window.matchMedia('(max-width: 820px)')
+    const sync = () => setStacked(media.matches)
+    sync(); media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+  // The same terminal deck stays mounted; only its grid position changes.
+  const terminalSide = terminalVisible && !stacked && (enabled ? !chatOpen : !chatSideOpen)
+  const [maximizedFor, setMaximizedFor] = useState<{ projectId: string; side: boolean }>()
+  const maximized = maximizedFor !== undefined && maximizedFor.projectId === terminalProject && terminalVisible && maximizedFor.side === terminalSide
+  if (maximizedFor && !maximized) setMaximizedFor(undefined)
 
   const [terminalHeight, setTerminalHeight] = useState(260)
   const [terminalBounds, setTerminalBounds] = useState({ minimum: 180, maximum: 620 })
 
   useLayoutEffect(() => {
     const frame = workspaceLayout.current
-    if (!frame || !terminalVisible) return
-    const stacked = window.matchMedia('(max-width: 820px)')
+    if (!frame || !terminalVisible || terminalSide) return
     const header = enabled ? null : frame.firstElementChild
     function measure() {
       if (!frame?.clientHeight) return
       const available = enabled
-        ? frame.clientHeight / (chatOpen && stacked.matches ? 2 : 1)
+        ? frame.clientHeight / (chatOpen && stacked ? 2 : 1)
         : frame.clientHeight - (header?.getBoundingClientRect().height ?? 0)
       const maximum = Math.max(0, Math.min(620, Math.floor(available * 0.78)))
       const minimum = Math.min(180, maximum)
@@ -297,13 +307,12 @@ export function EditorWorkspace({
     const observer = new ResizeObserver(measure)
     observer.observe(frame)
     if (header) observer.observe(header)
-    stacked.addEventListener('change', measure)
-    return () => { observer.disconnect(); stacked.removeEventListener('change', measure) }
-  }, [chatOpen, enabled, terminalVisible])
+    return () => observer.disconnect()
+  }, [chatOpen, enabled, terminalVisible, terminalSide, stacked])
 
   const resize = { ...terminalBounds, height: Math.min(terminalBounds.maximum, Math.max(terminalBounds.minimum, terminalHeight)),
     onHeight: setTerminalHeight }
-  const toggleMaximize = () => setMaximizedFor(maximized ? undefined : terminalProject)
+  const toggleMaximize = () => setMaximizedFor(maximized || !terminalProject ? undefined : { projectId: terminalProject, side: terminalSide })
   const openProjectId = enabled || chatSideOpen ? project?.id ?? null : null
   const diffProjectId = project?.id ?? null
   const gitReaderProjectId = diffProjectId
@@ -1137,11 +1146,14 @@ export function EditorWorkspace({
     <IconButton label="Terminal" size="sm" variant="ghost" aria-pressed={terminalVisible}
       onClick={terminals.toggle}><Terminal size={17} /></IconButton>
   </Tooltip>
-  const reopenChat = !chatOpen && <div className={hasOpenFiles ? styles.collapsedChatActions : styles.emptyEditorChatAction}>
-    {terminalToggle}
-    <IconButton label="Open AI chat" title="Open AI chat" size="sm" variant="ghost"
+  const openAiChat = <Tooltip content="Open AI chat" side="bottom">
+    <IconButton label="Open AI chat" size="sm" variant="ghost"
       onClick={() => onLayoutChange({ editorChatOpen: true })}><PanelRight size={17} /></IconButton>
+  </Tooltip>
+  const reopenChat = !chatOpen && !terminalSide && <div className={hasOpenFiles ? styles.collapsedChatActions : styles.emptyEditorChatAction}>
+    {terminalToggle}{openAiChat}
   </div>
+  const sideTerminalActions = terminalSide ? <>{terminalToggle}{enabled ? openAiChat : chatViewActions}</> : undefined
 
   const editorActions = <>
     <IconButton label="New chat" title="New chat" size="sm" variant="ghost" onClick={onNewChat}><SquarePen size={17} /></IconButton>
@@ -1153,7 +1165,7 @@ export function EditorWorkspace({
   return (<div className={enabled ? styles.editorFrame : styles.chatFrame}>
     <div ref={workspaceLayout} className={enabled ? styles.editorLayout : styles.chatLayout}
       data-chat-open={chatOpen} data-navigation-open={Boolean(section)}
-      data-terminal-open={terminalVisible} data-terminal-maximized={maximized} data-chat-side-open={chatSideOpen}
+      data-terminal-open={terminalVisible} data-terminal-dock={terminalSide ? 'side' : 'bottom'} data-terminal-maximized={maximized} data-chat-side-open={chatSideOpen}
       style={{ '--editor-sidebar-width': sidebarWidth + 'px', '--editor-chat-width': chatWidth === null ? '36%' : chatWidth + 'px',
         '--terminal-height': resize.height + 'px', '--chat-side-width': chatSideWidth === undefined ? 'min(37%, 340px)' : chatSideWidth + 'px' } as CSSProperties}>
       {enabled && <>
@@ -1196,11 +1208,13 @@ export function EditorWorkspace({
           {documentContent}
           <div ref={editorVisualSlot} className={styles.visualDeckSlot} hidden={!selectedDiff && !activePreviewKey && !selectedDiagram} />
         </main>
-        <SidebarResizeHandle panel={chatPanel} controlsId={chatId} minWidth={280} disabled={!chatOpen} reverse label="Resize AI chat"
+        <SidebarResizeHandle key={terminalSide ? 'terminal:' + (terminalProject ?? 'prompt') : 'chat'}
+          panel={terminalSide ? terminalSlotRef : chatPanel} controlsId={terminalSide ? terminalSlotId : chatId} minWidth={280}
+          disabled={!(chatOpen || terminalSide) || (terminalSide && maximized)} reverse label={terminalSide ? 'Resize terminal side panel' : 'Resize AI chat'}
           previewTarget={workspaceLayout} previewProperty="--editor-chat-preview-width"
           onResize={width => onLayoutChange({ editorChatWidth: Math.round(width) })} />
       </>}
-      {!enabled && <div className={styles.chatWorkspaceHeader}>{renderHeader(!chatSideOpen ? <>{terminalToggle}{chatViewActions}</> : undefined)}</div>}
+      {!enabled && <div className={styles.chatWorkspaceHeader} hidden={terminalSide && maximized}>{renderHeader(!chatSideOpen && !terminalSide ? <>{terminalToggle}{chatViewActions}</> : undefined)}</div>}
       <section ref={chatPanel} id={chatId} className={enabled ? styles.chatPanel : styles.chatContent}
         hidden={enabled ? !chatOpen : maximized} data-editor-chat={enabled} aria-label="AI conversation">
         {enabled && renderHeader(editorActions)}
@@ -1210,8 +1224,10 @@ export function EditorWorkspace({
           </ChatDiffTabHost.Provider>
         </DiagramTabHost.Provider>
       </section>
-      {(chatSideOpen || retainedDiffs.length > 0 || chatSourceOpen) && <>
-        <SidebarResizeHandle panel={chatSideRef} controlsId={chatSideId} minWidth={260} disabled={!chatSideOpen} reverse label="Resize Chat side panel"
+      {(chatSideOpen || retainedDiffs.length > 0 || chatSourceOpen || (!enabled && terminalSide)) && <>
+        <SidebarResizeHandle key={!enabled && terminalSide ? 'terminal:' + (terminalProject ?? 'prompt') : 'workspace'}
+          panel={!enabled && terminalSide ? terminalSlotRef : chatSideRef} controlsId={!enabled && terminalSide ? terminalSlotId : chatSideId} minWidth={260}
+          disabled={!(chatSideOpen || (!enabled && terminalSide)) || (!enabled && terminalSide && maximized)} reverse label={!enabled && terminalSide ? 'Resize terminal side panel' : 'Resize Chat side panel'}
           previewTarget={workspaceLayout} previewProperty="--chat-side-preview-width"
           onResize={width => setChatSideWidth(Math.round(width))} />
         <div className={styles.chatSidePane} ref={chatSideRef} id={chatSideId} hidden={!chatSideOpen}>
@@ -1252,13 +1268,13 @@ export function EditorWorkspace({
       </>}
       {terminals.decks.map(deck => {
         const current = terminalProject === deck.project.id && deck.visible
-        return <div key={deck.project.id} className={styles.terminalSlot} hidden={!current}>
-          <TerminalPanel deck={deck} terminals={terminals} visible={current} maximized={current && maximized}
+        return <div key={deck.project.id} ref={current ? terminalSlotRef : undefined} id={current ? terminalSlotId : undefined} className={styles.terminalSlot} hidden={!current}>
+          <TerminalPanel deck={deck} terminals={terminals} visible={current} maximized={current && maximized} sideDocked={current && terminalSide} sideActions={current ? sideTerminalActions : undefined}
             resize={resize} hasProjects={hasProjects} onChoose={onProjects} onAdd={onAddProject} onToggleMaximize={toggleMaximize} />
         </div>
       })}
-      {terminals.promptOpen && <div className={styles.terminalSlot} hidden={!terminalVisible}>
-        <TerminalPanel terminals={terminals} visible={terminalVisible} maximized={false} resize={resize}
+      {terminals.promptOpen && <div ref={terminalVisible ? terminalSlotRef : undefined} id={terminalVisible ? terminalSlotId : undefined} className={styles.terminalSlot} hidden={!terminalVisible}>
+        <TerminalPanel terminals={terminals} visible={terminalVisible} maximized={false} sideDocked={terminalSide} sideActions={sideTerminalActions} resize={resize}
           hasProjects={hasProjects} onChoose={onProjects} onAdd={onAddProject} onToggleMaximize={toggleMaximize} />
       </div>}
     </div>

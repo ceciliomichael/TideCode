@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { Terminal as TerminalIcon, X } from 'lucide-react'
 import type { TerminalDeck, useTerminalDecks } from '../../hooks/useTerminalDecks'
 import { Button, IconButton } from '../ui/components/button/Button'
@@ -14,6 +14,8 @@ interface TerminalPanelProps {
   terminals: ReturnType<typeof useTerminalDecks>
   visible: boolean
   maximized: boolean
+  sideDocked: boolean
+  sideActions?: ReactNode
   resize: TerminalHeightControls
   hasProjects: boolean
   onChoose: () => void
@@ -22,12 +24,12 @@ interface TerminalPanelProps {
 }
 
 export function TerminalPanel({
-  deck, terminals, visible, maximized, resize, hasProjects, onChoose, onAdd, onToggleMaximize,
+  deck, terminals, visible, maximized, sideDocked, sideActions, resize, hasProjects, onChoose, onAdd, onToggleMaximize,
 }: TerminalPanelProps) {
   const ids = useId()
   const panelId = ids + '-terminal'
   return (
-    <section className={styles.panel} id={panelId} hidden={!visible} data-maximized={maximized} aria-label="Terminal"
+    <section className={styles.panel} id={panelId} hidden={!visible} data-maximized={maximized} data-dock={sideDocked ? 'side' : 'bottom'} aria-label="Terminal"
       onKeyDown={event => {
         if (maximized && event.key === 'Escape' && event.target instanceof HTMLElement && event.target.closest('header')) {
           event.preventDefault()
@@ -35,9 +37,9 @@ export function TerminalPanel({
         }
       }}>
       {deck ? <>
-        {visible && !maximized && <TerminalResizeHandle controlsId={panelId} {...resize} />}
+        {visible && !maximized && !sideDocked && <TerminalResizeHandle controlsId={panelId} {...resize} />}
         <TerminalTabStrip ids={ids} tabs={deck.tabs} active={deck.active} starting={terminals.starting}
-          maximized={maximized} onToggleMaximize={onToggleMaximize} onHide={() => terminals.hide(deck.project.id)} onAdd={() => terminals.add(deck.project.id)}
+          maximized={maximized} sideActions={sideActions} onToggleMaximize={onToggleMaximize} onHide={() => terminals.hide(deck.project.id)} onAdd={() => terminals.add(deck.project.id)}
           onSelect={(id, focusTerminal) => terminals.select(deck.project.id, id, focusTerminal)}
           onClose={(id, focusTerminal) => terminals.close(deck.project.id, id, focusTerminal)}
           onReorder={(source, destination, after) => terminals.reorder(deck.project.id, source, destination, after)} />
@@ -52,10 +54,10 @@ export function TerminalPanel({
       </> : <>
         <header className={styles.header}>
           <span className={styles.title}><TerminalIcon size={16} /> Terminal</span>
-          <Tooltip content="Hide terminal panel" side="bottom">
+          {sideActions ? <div className={styles.promptSideActions} data-compact-hover>{sideActions}</div> : <Tooltip content="Hide terminal panel" side="bottom">
             <IconButton label="Hide terminal panel" size="sm" variant="ghost" className={styles.tabAction}
               onClick={terminals.closePrompt}><X size={16} /></IconButton>
-          </Tooltip>
+          </Tooltip>}
         </header>
         <div className={styles.empty}>
           {window.tidecodeTerminal ? <EmptyState size="compact" title="No project selected"

@@ -53,6 +53,8 @@
 .manageUsage + .documentStatus { margin-inline-start: 0; }
 .documentStatus[aria-hidden="true"] { display: none; }
 .chatLayout, .editorLayout { --terminal-height: 260px; }
+.chatLayout { --terminal-side-icon-size: 16px; --terminal-side-icon-radius: 10px; }
+.editorLayout { --terminal-side-icon-size: var(--editor-chat-header-icon-size); --terminal-side-icon-radius: 8px; }
 .chatLayout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -76,6 +78,7 @@
 .chatLayout[data-terminal-open="true"] { grid-template-rows: auto minmax(0, 1fr) var(--terminal-height); }
 .chatLayout[data-terminal-maximized="true"] { grid-template-rows: auto minmax(0, 1fr) 0; }
 .chatWorkspaceHeader { grid-column: 1; grid-row: 1; min-width: 0; }
+.chatWorkspaceHeader[hidden] { display: none; }
 .chatContent { grid-column: 1; grid-row: 2; overflow: hidden; }
 .chatLayout > [aria-label="Resize Chat side panel"] { grid-column: 2; grid-row: 1 / -1; }
 /* A retained panel must not create an implicit 12px grid column when closed. */
@@ -87,6 +90,14 @@
 .terminalSlot[hidden] { display: none; }
 .chatLayout > .terminalSlot { grid-column: 1; grid-row: 3; }
 .chatLayout[data-terminal-maximized="true"] > .terminalSlot { grid-row: 2 / -1; }
+.chatLayout[data-terminal-dock="side"] {
+  grid-template-columns: minmax(0, 1fr) 0px clamp(min(260px, 50%), var(--chat-side-preview-width, var(--chat-side-width, min(37%, 340px))), 50%);
+  grid-template-rows: auto minmax(0, 1fr) 0;
+}
+.chatLayout[data-terminal-dock="side"] > .terminalSlot { grid-column: 3; grid-row: 1 / -1; }
+.chatLayout[data-terminal-dock="side"][data-terminal-maximized="true"] { grid-template-rows: 0 minmax(0,1fr) 0; }
+.chatLayout[data-terminal-dock="side"][data-terminal-maximized="true"] > .terminalSlot { grid-column: 1 / -1; }
+.chatLayout[data-terminal-dock="side"] > [aria-label="Resize terminal side panel"] { grid-column: 2; grid-row: 1 / -1; }
 .editorLayout, .chatLayout {
   --workspace-git-modified: #8a5a05;
   --workspace-git-untracked: #24783f;
@@ -124,6 +135,16 @@
 .navigation { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; background: var(--ss-panel-2); border-right: 1px solid var(--ss-line); }
 .editorLayout > [role="separator"] { grid-column: 3; grid-row: 1; }
 .editorLayout > [aria-label="Resize AI chat"] { grid-column: 5; }
+.editorLayout[data-terminal-dock="side"][data-chat-open="false"] {
+  grid-template-columns: 48px clamp(180px, var(--editor-sidebar-preview-width, var(--editor-sidebar-width)), 32vw) 0px minmax(0, 1fr) clamp(280px, var(--editor-chat-preview-width, var(--editor-chat-width)), 50%);
+  grid-template-rows: minmax(0, 1fr);
+}
+.editorLayout[data-terminal-dock="side"][data-chat-open="false"][data-navigation-open="false"] {
+  grid-template-columns: 48px 0px 0px minmax(0, 1fr) clamp(280px, var(--editor-chat-preview-width, var(--editor-chat-width)), 50%);
+}
+.editorLayout[data-terminal-dock="side"] > .terminalSlot { grid-column: 5; grid-row: 1; }
+.editorLayout[data-terminal-dock="side"][data-terminal-maximized="true"] > .terminalSlot { grid-column: 4 / -1; }
+.editorLayout[data-terminal-dock="side"] > [aria-label="Resize terminal side panel"] { grid-column: 5; grid-row: 1; }
 .explorerTree {
   --ss-hover: var(--ss-panel-2);
   --explorer-selection: #e9e9e9;
