@@ -47,8 +47,8 @@ app.whenReady().then(async()=>{
  const hasModel=text=>js(async (asset,text)=>{const monaco=await import(new URL('./assets/'+asset,location.href).href);return monaco.editor.getModels().some(model=>model.getValue()===text)},monacoAsset,text)
  await until(()=>hasModel('main content'),'main editor content')
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Git branch: main"]')),'initial branch tooltip trigger')
- const branchGeometry=await js(()=>{const b=document.querySelector('button[aria-label="Git branch: main"]'),l=b.querySelector('span'),i=b.querySelector('svg');const br=b.getBoundingClientRect(),lr=l.getBoundingClientRect(),ir=i.getBoundingClientRect();return {trim:getComputedStyle(l).textBoxTrim,label:lr.top+lr.height/2-br.top-br.height/2,icon:ir.top+ir.height/2-br.top-br.height/2}})
- assert.ok(branchGeometry.trim==='trim-both'&&Math.abs(branchGeometry.label)<.6&&Math.abs(branchGeometry.icon)<.6,JSON.stringify(branchGeometry))
+ const branchGeometry=await js(()=>{const b=document.querySelector('button[aria-label="Git branch: main"]'),l=b.querySelector('span'),i=b.querySelector('svg');const br=b.getBoundingClientRect(),lr=l.getBoundingClientRect(),ir=i.getBoundingClientRect();return {trim:getComputedStyle(l).textBoxTrim,label:lr.top+lr.height/2-br.top-br.height/2,icon:ir.top+ir.height/2-br.top-br.height/2,font:parseFloat(getComputedStyle(l).fontSize),iconSize:ir.width}})
+ assert.ok(branchGeometry.trim==='trim-both'&&Math.abs(branchGeometry.label)<.6&&Math.abs(branchGeometry.icon)<.6&&Math.abs(branchGeometry.font-branchGeometry.iconSize)<.2,JSON.stringify(branchGeometry))
  await js(()=>{const button=document.querySelector('button[aria-label="Git branch: main"]');if(button.hasAttribute('title'))throw Error('Native title remains');button.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse'}))})
  await until(()=>js(()=>[...document.querySelectorAll('[role="tooltip"]')].some(el=>el.textContent==='Switch branch'&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible')),'standard Switch branch tooltip')
  await branch('main');await search()
@@ -104,8 +104,8 @@ app.whenReady().then(async()=>{
  const bell='button[aria-label^="Notifications"]'
  const center='[aria-label="Notification center"]'
  await until(()=>js(()=>document.querySelector('button[aria-label^="Notifications"]')?.getAttribute('aria-label').includes('unread')),'unread notification badge')
- const badgeGeometry=await js(()=>{const b=document.querySelector('button[aria-label^="Notifications"]'),l=b.querySelector('span > span'),i=b.querySelector('svg');const br=b.getBoundingClientRect(),lr=l.getBoundingClientRect(),ir=i.getBoundingClientRect();return {trim:getComputedStyle(l).textBoxTrim,label:lr.top+lr.height/2-br.top-br.height/2,icon:ir.top+ir.height/2-br.top-br.height/2}})
- assert.ok(badgeGeometry.trim==='trim-both'&&Math.abs(badgeGeometry.label)<.6&&Math.abs(badgeGeometry.icon)<.6,JSON.stringify(badgeGeometry))
+ const badgeGeometry=await js(()=>{const b=document.querySelector('button[aria-label^="Notifications"]'),l=b.querySelector('span > span'),i=b.querySelector('svg');const br=b.getBoundingClientRect(),lr=l.getBoundingClientRect(),ir=i.getBoundingClientRect();return {trim:getComputedStyle(l).textBoxTrim,label:lr.top+lr.height/2-br.top-br.height/2,icon:ir.top+ir.height/2-br.top-br.height/2,font:parseFloat(getComputedStyle(l).fontSize),iconSize:ir.width}})
+ assert.ok(badgeGeometry.trim==='trim-both'&&Math.abs(badgeGeometry.label)<.6&&Math.abs(badgeGeometry.icon)<.6&&Math.abs(badgeGeometry.font-badgeGeometry.iconSize)<.2,JSON.stringify(badgeGeometry))
  const order=await js(()=>{const bell=document.querySelector('button[aria-label^="Notifications"]');const branch=document.querySelector('button[aria-label^="Git branch:"]');return bell.getBoundingClientRect().right<=branch.getBoundingClientRect().left})
  assert.ok(order,'bell directly left of branch')
  await js(selector=>document.querySelector(selector).dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse'})),bell)

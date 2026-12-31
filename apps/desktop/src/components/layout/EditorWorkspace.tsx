@@ -214,8 +214,8 @@ function EditorDocumentStatus({ filename, editor, retained }: {
   }, [editor])
   const position = (editor && live?.editor === editor ? live.position : retained) ?? startPosition
   return <div className={styles.documentStatus} aria-hidden={!filename || undefined}>
-    <span>{filename && `Ln ${position.lineNumber}, Col ${position.column}`}</span>
-    <span data-editor-status-language>{filename && getCodeLanguageInfo(undefined, filename).label}</span>
+    <span className={styles.statusLabel}>{filename && `Ln ${position.lineNumber}, Col ${position.column}`}</span>
+    <span className={styles.statusLabel} data-editor-status-language>{filename && getCodeLanguageInfo(undefined, filename).label}</span>
   </div>
 }
 

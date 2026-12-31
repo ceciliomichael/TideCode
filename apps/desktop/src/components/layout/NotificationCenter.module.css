@@ -1,10 +1,10 @@
 .tooltip { flex: none; height: 100%; }
 .tooltip > span:first-child { height: 100%; }
 .root { flex: none; height: 100%; display: flex; align-items: stretch; }
-.root .trigger { height: 100%; min-height: 0; min-width: 28px; border: 0; border-radius: 0; padding: 0 7px; gap: 0; }
-.triggerContent { display: inline-flex; align-items: center; gap: 3px; line-height: 1; }
-.triggerContent svg { flex: none; }
-.badge { composes: compact from "../ui/styles/typography.module.css"; font-size: 10px; font-weight: var(--ss-weight-medium); color: var(--ss-text); font-variant-numeric: tabular-nums; }
+.root .trigger { height: 100%; min-height: 0; min-width: 28px; border: 0; border-radius: 0; padding: 0 7px; gap: 0; font-size: var(--ss-font-size-small); line-height: var(--ss-line-small); }
+.triggerContent { display: inline-flex; align-items: center; gap: 3px; line-height: inherit; }
+.triggerContent svg { display: block; flex: none; width: 1em; height: 1em; }
+.badge { composes: compact from "../ui/styles/typography.module.css"; font-size: inherit; font-weight: var(--ss-weight-medium); color: var(--ss-text); font-variant-numeric: tabular-nums; }
 .root > [data-side] > div { padding: 0; }
 .center { min-width: 0; display: flex; flex-direction: column; }
 .header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 7px 10px 7px 12px; border-bottom: 1px solid var(--ss-line); font-weight: var(--ss-weight-medium); }

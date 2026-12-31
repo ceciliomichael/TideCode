@@ -15,6 +15,8 @@
   height: 24px;
   border-block-start: 1px solid var(--ss-line);
   background: var(--ss-bg);
+  font-size: var(--ss-font-size-small);
+  line-height: var(--ss-line-small);
 }
 .documentStatus {
   display: flex;
@@ -29,10 +31,10 @@
   font-size: var(--ss-font-size-small);
   line-height: var(--ss-line-small);
 }
-.gitBranch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding-inline: 9px; font-family: inherit; font-size: var(--ss-font-size-small); color: var(--ss-muted); border: 0; background: transparent; cursor: pointer; }
+.gitBranch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 100%; padding-inline: 9px; font: inherit; color: var(--ss-muted); border: 0; background: transparent; cursor: pointer; }
 .gitBranch:hover, .gitBranch:focus-visible { background: var(--ss-panel-2); color: var(--ss-text); }
 .gitBranch:focus-visible { outline: 1px solid var(--ss-muted); outline-offset: -1px; }
-.gitBranch svg { flex: none; }
+.gitBranch svg { display: block; flex: none; width: 1em; height: 1em; }
 .statusLabel { composes: compact from "../ui/styles/typography.module.css"; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .statusTooltip { min-width: 0; height: 100%; }
 .statusTooltip > span:first-child { min-width: 0; height: 100%; }

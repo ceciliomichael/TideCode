@@ -14,6 +14,8 @@ for (const folder of [home, profile, project]) fs.mkdirSync(folder)
 fs.writeFileSync(path.join(project, 'sample.txt'), 'Sample text\n')
 app.setPath('home', home)
 app.setPath('userData', profile)
+app.setName('TideCode Usage Status Fixture')
+app.on('browser-window-created',(_,win)=>win.setOpacity(0))
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] })
 const opened = []
 shell.openExternal = async url => { opened.push(url) }
@@ -51,7 +53,7 @@ app.once('quit', () => {
 
 app.whenReady().then(async () => {
   await import(pathToFileURL(path.join(__dirname, '../dist-electron/main.cjs')).href)
-  const win = await until(() => BrowserWindow.getAllWindows()[0], 'desktop window')
+  const win = await until(() => BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html')), 'desktop window')
   const js = (fn, ...args) => win.webContents.executeJavaScript('(' + fn.toString() + ')(...' + JSON.stringify(args) + ')')
   const click = (selector, text) => until(() => js((selector, text) => {
     const node = [...document.querySelectorAll(selector)].find(el => el.getClientRects().length && !el.disabled && (!text || el.textContent.trim() === text))
@@ -83,6 +85,19 @@ app.whenReady().then(async () => {
       && !button.hasAttribute('title')
   })
   assert.ok(aligned, 'Manage usage is on the right, before document status')
+  for(const zoom of [1,1.25,1.5]){
+    win.webContents.setZoomFactor(zoom)
+    await wait(200)
+    const geometry=await js(()=>{
+      const footer=document.querySelector('footer[aria-label="Editor status"]'),bounds=footer.getBoundingClientRect(),center=bounds.top+bounds.height/2+.5
+      const usage=[...footer.querySelectorAll('button')].find(el=>el.textContent.trim()==='Manage usage')
+      const bell=footer.querySelector('button[aria-label^="Notifications"]')
+      return {labels:[usage.querySelector('span'),...footer.querySelector('[data-editor-status-language]').parentElement.children].map(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {trim:s.textBoxTrim,size:parseFloat(s.fontSize),offset:r.top+r.height/2-center}}),
+        icons:[usage,bell].map(el=>{const svg=el.querySelector('svg'),r=svg.getBoundingClientRect();return {size:parseFloat(getComputedStyle(el).fontSize),width:r.width,height:r.height,offset:r.top+r.height/2-center}})}
+    })
+    assert.ok(geometry.labels.every(l=>l.trim==='trim-both'&&Math.abs(l.offset)<.8&&l.size===geometry.labels[0].size)&&geometry.icons.every(i=>Math.abs(i.offset)<.8&&Math.abs(i.width-i.size)<.2&&Math.abs(i.height-i.size)<.2&&i.size===geometry.labels[0].size),JSON.stringify({zoom,geometry}))
+  }
+  win.webContents.setZoomFactor(1)
   await js(selector => {
     const button = [...document.querySelectorAll(selector)].find(el => el.textContent.trim() === 'Manage usage')
     button.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }))
