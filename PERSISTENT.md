@@ -19,7 +19,7 @@ Read [AGENTS.md](AGENTS.md) first. This is a short working handoff, not release 
 
 ## Current checkpoint and next steps
 
-- Dec 31: redesigned TideCode 1.0.0 is published Windows x64 only, and installed on Michael’s PC. Original GitHub repository now has `main`, `develop`, and `legacy` only; all earlier commit histories were preserved and old releases/tags removed. Windows CI and local installer integrity passed. Use the original checkout on `develop`; PR #200 contains the improved README awaiting explicit approval to merge main.
+- Dec 31: redesigned TideCode 1.0.0 is published Windows x64 only, and installed on Michael’s PC. Original GitHub repository now has `main`, `develop`, and `legacy` only; all earlier commit histories were preserved and old releases/tags removed. Windows CI and local installer integrity passed. Use the original checkout on `develop`; Improved README and actual demo screenshots merged into main through PR #201 on explicit user request; future work stays on develop until Michael requests a main update.
 
 - Dec 30: interactive AI terminal and V1-style Git Sync Changes completed (`7118cc6`, `984c04f`). All 218 backend tests and integrated native Windows terminal and Chat/Editor Git sync smokes passed. Production build succeeded; the four former SSUI typecheck warnings were fixed for 2.0.0. Restart is user-controlled. [Verification and design](.memory/2026-12-30/terminal-and-git-sync.md), [desktop architecture](docs/architecture/desktop.md).
 - Live model compaction quality remains user-tested; recent prompt refinements are in [compaction history](.memory/2026-12-30/context-compaction.md). Preserve encrypted provider reasoning; Michael chose not to change the counter for now.
