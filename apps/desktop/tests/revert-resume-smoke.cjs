@@ -35,7 +35,7 @@ async function seed(location) {
   const { ChatStore } = await import('../electron/chat/chatStore.ts')
   const { captureSnapshot } = await import('../electron/ai/codeMode/rollback.ts')
   const root = path.join(location,'project'), home = path.join(location,'home')
-  const settings = path.join(home,'.tidecode','v2')
+  const settings = path.join(home,'.tidecode')
   mkdirSync(settings,{recursive:true});mkdirSync(path.join(root,'src'),{recursive:true})
   writeFileSync(path.join(settings,'projects.json'),JSON.stringify({version:1,projects:[{id:projectId,root}]}))
   writeFileSync(path.join(settings,'workspace-state.json'),JSON.stringify({version:1,view:'editor',layout:{editorChatOpen:true},projectId,projectTabs:[],activeChatId:threadId,editorChatTabs:[{projectId,tabs:[{id:threadId,draft:false},{id:otherThread,draft:false}],active:threadId}]}))
@@ -249,7 +249,7 @@ async function run() {
       console.log('PASS: archive, restore and delete parked revert while peer remains unchanged')
       return
     }
-    const layout=path.join(location,'home','.tidecode','v2','workspace-state.json')
+    const layout=path.join(location,'home','.tidecode','workspace-state.json')
     // The rollback journal remains authoritative even if the last layout
     // snapshot was stale when the device exited.
     await launch(location,'resume')
@@ -258,7 +258,7 @@ async function run() {
     // Simulate a crash after the undo published bytes but before the journal
     // committed the preview state. The previous executable has exited.
     const {DatabaseSync}=require('node:sqlite')
-    const db=new DatabaseSync(path.join(location,'home','.tidecode','v2','chats.sqlite'))
+    const db=new DatabaseSync(path.join(location,'home','.tidecode','chats.sqlite'))
     try{assert.equal(db.prepare("UPDATE code_reverts SET state='undoing',inflight='src/main.ts'").run().changes,1)}finally{db.close()}
     await launch(location,'interrupted')
     await launch(location,'write-again')

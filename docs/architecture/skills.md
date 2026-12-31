@@ -4,10 +4,10 @@ TideCode V2 has a user-managed, provider-independent library at Settings → Ski
 
 ## On-disk layout
 
-The writable V2 library is independent from V1 and other applications. V2 also discovers existing user-installed global skills in `~/.tidecode/skills`, `~/.codex/skills`, `~/.agents/skills` and `~/.claude/skills`. These sources remain read-only in Skills settings. The table shows the source, supports filtering by source, and offers a read-only review dialog and Open Folder. Import an external folder explicitly to create a separate editable V2 copy.
+The writable TideCode library is directly under `~/.tidecode/skills`. It is discovered once as the app-managed library. TideCode also discovers existing user-installed global skills in `~/.codex/skills`, `~/.agents/skills` and `~/.claude/skills`. These external sources remain read-only in Skills settings. The table shows the source, supports filtering by source, and offers a read-only review dialog and Open Folder. Import an external folder explicitly to create a separate editable V2 copy.
 
 ```text
-~/.tidecode/v2/skills/
+~/.tidecode/skills/
   .enabled.json
   brand-design/
     SKILL.md
@@ -19,7 +19,7 @@ The writable V2 library is independent from V1 and other applications. V2 also d
       sample.png
 ```
 
-Each skill has a lowercase, hyphenated name (the installed folder identity) and description in YAML frontmatter. Additional metadata is preserved when editing. Import Folder copies the entire explicitly selected folder, including nested resources, without overwriting an existing folder. Imported and manually discovered folders are disabled until explicitly enabled; a skill created in the editor is enabled. Existing names remain stable so saved references remain meaningful. Changes are loaded from the filesystem; reopening Settings or returning focus refreshes the catalog. Global discovery is bounded per supported root, skips hidden app-internal folders, dependency directories, links and the resource trees of already discovered skills. The V1 source also accepts legacy display names and plain instructions without strict YAML frontmatter, without modifying them. External skills default to disabled; V2 persists their source-qualified selections in its own catalog. Duplicate names never shadow one another. No remote downloads, automatic script execution, or background directory watcher.
+Each skill has a lowercase, hyphenated name (the installed folder identity) and description in YAML frontmatter. Additional metadata is preserved when editing. Import Folder copies the entire explicitly selected folder, including nested resources, without overwriting an existing folder. Imported and manually discovered folders are disabled until explicitly enabled; a skill created in the editor is enabled. Existing names remain stable so saved references remain meaningful. Changes are loaded from the filesystem; reopening Settings or returning focus refreshes the catalog. Global discovery is bounded per supported root, skips hidden app-internal folders, dependency directories, links and the resource trees of already discovered skills. Existing folders with invalid names or missing/malformed YAML are reported but remain untouched and cannot be enabled. External skills default to disabled; V2 persists their source-qualified selections in its own catalog. Duplicate names never shadow one another. No remote downloads, automatic script execution, or background directory watcher.
 
 The host validates UTF-8 and YAML, rejects filesystem links/special files and bounds package import to 64 MiB, 2,048 entries, 24 directory levels and 128 KiB per SKILL.md (long instructions can be split into references). It stores enablement atomically and checks a content revision before replacing instructions. A disabled skill's past tool receipts stay in existing chat history; new skill calls check its current enablement.
 

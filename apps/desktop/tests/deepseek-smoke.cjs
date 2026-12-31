@@ -126,7 +126,7 @@ app.whenReady().then(async()=>{
   assert.equal(snapshot.models.filter(m=>m.profileId===account.id).length,2)
   assert.ok(snapshot.models.filter(m=>m.profileId===account.id).every(m=>m.enabled&&m.defaultEffort==='medium'&&m.contextWindowTokens===1048576&&m.efforts.join(',')==='none,low,medium,max'))
   assert.ok(!JSON.stringify(snapshot).includes(key))
-  const file=fs.readFileSync(path.join(home,'.tidecode','v2','ai','chatgpt.enc'))
+  const file=fs.readFileSync(path.join(home,'.tidecode','ai','chatgpt.enc'))
   assert.ok(!file.includes(Buffer.from(key)),'Encrypted persisted API key')
   await nav('Models')
   await until(()=>js(()=>document.querySelector('[aria-label="Model catalog"]')?.innerText.includes('DeepSeek-V4.1-Flash')),'Official catalog displayed')

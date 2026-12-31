@@ -103,7 +103,7 @@ writeFileSync(path.join(alpha, 'src/binary.dat'), Buffer.from([0, 17, 2]))
 writeFileSync(path.join(alpha, 'src/another-binary.dat'), Buffer.from([0, 21, 3]))
 writeFileSync(path.join(alpha, 'src/large.txt'), 'largePreviewStartsHere\n' + ('sample text '.repeat(8) + '\n').repeat(22000))
 symlinkSync(path.join(beta, 'src'), path.join(alpha, 'linked-folder'), 'junction')
-const catalog = path.join(home, '.tidecode/v2/projects.json')
+const catalog = path.join(home, '.tidecode/projects.json')
 const folderPicks = []
 const directoryRequests = []
 const watchRequests = []
@@ -1908,12 +1908,12 @@ app.whenReady().then(async () => {
       const beforePaste=await composerRect()
       await paste('removed.png');await waitAlias('removed.png')
       assert.deepEqual(await composerRect(),beforePaste,'Single-line paste keeps composer geometry')
-      assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','v2','attachments')),false,'Unsent images have no attachment folder')
+      assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','attachments')),false,'Unsent images have no attachment folder')
       await type('Message','')
       await until("!document.querySelector('textarea[aria-label=Message]').value",'Removed attachment from composer')
       await paste('clipboard.png');await waitAlias('clipboard.png')
       assert.deepEqual(await composerRect(),beforePaste,'Composer still has same geometry')
-      assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','v2','attachments')),false,'No files before send')
+      assert.equal(require('node:fs').existsSync(path.join(home,'.tidecode','attachments')),false,'No files before send')
       assert.equal((await js('window.tidecodeChatHistory.list()')).value.length,beforeThreads,'Pasting does not manufacture a saved chat')
       const verifyImageHover=async(selector,expected)=>{
         const find="Array.from(document.querySelectorAll("+JSON.stringify(selector)+")).find(el=>el.getClientRects().length)"
@@ -1968,7 +1968,7 @@ app.whenReady().then(async () => {
       await until("!document.querySelector('[data-revert-preview=true]')",'Attachment redo completes')
       assert.deepEqual((await js('window.tidecodeChatHistory.listAttachments('+JSON.stringify(first.id)+')')).value,firstAttachments,'Redo restores attachment membership')
 
-      const dbFile=path.join(home,'.tidecode','v2','chats.sqlite')
+      const dbFile=path.join(home,'.tidecode','chats.sqlite')
       const db=new (require('node:sqlite').DatabaseSync)(dbFile,{readOnly:true})
       try{
         const stored=db.prepare('SELECT provider_json FROM turns WHERE thread_id=?').get(first.id)
@@ -3161,7 +3161,7 @@ app.whenReady().then(async () => {
         assert.ok(remote.models.every(model=>!model.enabled),'New automatically discovered models are unchecked')
         assert.ok(remote.models.every(model=>model.contextWindowTokens===16384),'Discovered custom models default to a 16384-token context')
         assert.ok(!JSON.stringify(state).includes('custom-fixture-key'),'Renderer never receives stored API key')
-        const tokenFile=path.join(home,'.tidecode','v2','ai','chatgpt.enc')
+        const tokenFile=path.join(home,'.tidecode','ai','chatgpt.enc')
         assert.ok(existsSync(tokenFile) && !readFileSync(tokenFile).includes(Buffer.from('custom-fixture-key')),'Custom key is encrypted on disk')
         await clickText(`[data-provider="${remote.id}"] button`,'Edit')
         assert.ok(await js(`document.querySelector('dialog[open] input[aria-label="Base URL"]').readOnly && !document.querySelector('dialog[open] [data-custom-reasoning]')`),'Provider editing remains compact and endpoint identity immutable')
@@ -3588,7 +3588,7 @@ app.whenReady().then(async () => {
       await type('Search models','')
       assert.equal(await js(`getComputedStyle(document.querySelector('${panel}')).paddingTop`), '64px')
       assert.ok(await js(`Array.from(document.querySelectorAll('${panel} input[type=checkbox]')).every(input => getComputedStyle(input.nextElementSibling).boxShadow === 'none')`))
-      const tokenFile = path.join(home,'.tidecode','v2','ai','chatgpt.enc')
+      const tokenFile = path.join(home,'.tidecode','ai','chatgpt.enc')
       assert.ok(existsSync(tokenFile)); assert.ok(!readFileSync(tokenFile).includes(Buffer.from('fixture-access-token')), 'Tokens protected at rest')
       const cached = JSON.parse((await require('electron').safeStorage.decryptStringAsync(readFileSync(tokenFile))).result)
       assert.equal(cached.profiles[0].cachedModels[0].id, 'gpt-6.1-sol', 'Verified model catalog persists per account for warm startup')

@@ -71,7 +71,7 @@ app.whenReady().then(async()=>{
   await js('document.querySelector("[aria-label=lookup_weather]").click()')
   await until(()=>js('!!document.querySelector("[aria-label=lookup_weather][aria-pressed=false]")'),'tool disabled')
   assert.equal((await js('window.tidecodeMcp.state()')).value.servers[0].tools.find(tool=>tool.name==='lookup_weather').enabled,false)
-  const encoded=readFileSync(path.join(home,'.tidecode','v2','ai','mcp.enc'))
+  const encoded=readFileSync(path.join(home,'.tidecode','ai','mcp.enc'))
   assert.ok(!encoded.includes(Buffer.from('Native fixture')),'saved connection is encrypted')
   const chipColors=await js(`(()=>{const active=document.querySelector('[aria-label="Available MCP tools"] button[aria-pressed=true]'),inactive=document.querySelector('[aria-label="Available MCP tools"] button[aria-pressed=false]'),card=document.querySelector('[data-mcp-server]'),button=card.querySelector('button[aria-expanded=true]');return {active:getComputedStyle(active).backgroundColor,inactive:getComputedStyle(inactive).backgroundColor,disclosure:button.getBoundingClientRect().width,card:card.getBoundingClientRect().width}})()`)
   assert.notEqual(chipColors.active,chipColors.inactive,'Enabled tool retains filled theme color')

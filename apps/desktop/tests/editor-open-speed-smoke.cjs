@@ -21,7 +21,7 @@ for (const name of ['alpha','beta']) {
   fs.writeFileSync(path.join(project, name+'.ts'), Array.from({length:800}, (_,i)=>'export const '+name+'Probe'+i+' = '+i+';').join('\n'))
 }
 if (restore) {
-  const profileDir=path.join(home,'.tidecode','v2')
+  const profileDir=path.join(home,'.tidecode')
   fs.mkdirSync(profileDir,{recursive:true})
   const projectId='9d11d291-e620-4c43-a712-5d31da7246a0'
   fs.writeFileSync(path.join(profileDir,'projects.json'), JSON.stringify({version:1,projects:[{id:projectId,root:fs.realpathSync(project)}]}))

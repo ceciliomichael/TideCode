@@ -136,7 +136,6 @@ export function validateExtendedChart(model: ExtendedChart) {
     model.palette.forEach(color);
     check(model.palette.every(safeChartColor), "Invalid palette.");
   }
-  const data = model.data;
   switch (model.kind) {
     case "area":
     case "radar": {

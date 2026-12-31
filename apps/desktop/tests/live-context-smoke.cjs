@@ -107,7 +107,7 @@ app.whenReady().then(async()=>{
  // Simulate a saved estimate from the previous app version, which stored
  // only the admitted input (not the last completed output).
  const {DatabaseSync}=require('node:sqlite')
- const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+ const db=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
  const stale={...second,systemTokens:second.systemTokens+second.preflightTokens,usedTokens:first.usedTokens}
  delete stale.preflightTokens
  stale.conversationTokens=stale.usedTokens-stale.systemTokens

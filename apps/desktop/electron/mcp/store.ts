@@ -1,8 +1,6 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
-import path from 'node:path'
 import type { McpServerConfig } from '../../src/shared/mcp.ts'
 import { validateConfig } from './configuration.ts'
+import { readProtectedProfileFile, writeProtectedProfileFile } from '../projects/profileStorage.ts'
 
 export interface McpConfigStore {
   load():Promise<McpServerConfig[]>
@@ -10,8 +8,7 @@ export interface McpConfigStore {
 }
 
 export class EncryptedMcpStore implements McpConfigStore {
-  private file:string
-  constructor(home:string){this.file=path.join(home,'.tidecode','v2','ai','mcp.enc')}
+  constructor(private readonly home:string){}
   private async storage(){
     const {safeStorage}=await import('electron')
     if(!await safeStorage.isAsyncEncryptionAvailable()||(process.platform==='linux'&&safeStorage.getSelectedStorageBackend()==='basic_text'))throw new Error('Secure MCP configuration storage is unavailable.')
@@ -19,7 +16,11 @@ export class EncryptedMcpStore implements McpConfigStore {
   }
   async load(){
     let bytes:Buffer
-    try{bytes=await readFile(this.file)}catch(error){
+    try{
+      const saved=await readProtectedProfileFile(this.home,'mcp.enc')
+      if(saved===null)return []
+      bytes=saved
+    }catch(error){
       if((error as NodeJS.ErrnoException).code==='ENOENT')return []
       throw new Error('Could not load MCP configuration.')
     }
@@ -35,11 +36,6 @@ export class EncryptedMcpStore implements McpConfigStore {
   }
   async save(servers:McpServerConfig[]){
     const storage=await this.storage()
-    await mkdir(path.dirname(this.file),{recursive:true})
-    const temporary=this.file+'.'+randomUUID()+'.tmp'
-    try{
-      await writeFile(temporary,await storage.encryptStringAsync(JSON.stringify({version:1,servers})),{mode:0o600,flag:'wx'})
-      await rename(temporary,this.file)
-    }finally{await unlink(temporary).catch(()=>undefined)}
+    await writeProtectedProfileFile(this.home,'mcp.enc',await storage.encryptStringAsync(JSON.stringify({version:1,servers})))
   }
 }

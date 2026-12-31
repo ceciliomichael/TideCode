@@ -46,7 +46,7 @@ async function main(){
     const {ChatStore}=await import('../electron/chat/chatStore.ts')
     store=new ChatStore(root)
     await store.list();await store.close();store=undefined
-    const db=new DatabaseSync(path.join(root,'.tidecode','v2','chats.sqlite'))
+    const db=new DatabaseSync(path.join(root,'.tidecode','chats.sqlite'))
     if(mode.startsWith('activity-')){
       db.prepare('INSERT INTO threads(id,title,project_id,profile_id,updated_at) VALUES(?,?,?,?,?)').run('chat','Fixture','project','profile',0)
       const insert=db.prepare("INSERT INTO turns(run_id,thread_id,user_text,assistant_text,model,status,owner_pid,started_at,finished_at,thinking_at,reasoning,tool_receipts_json) VALUES(?,?,?,?,?,'completed',0,0,1000,1,?,?)")

@@ -364,7 +364,7 @@ export function createRecycleUndoStore(home: string) {
       const pending = (async () => {
         // Use the current user's existing TideCode profile, not a shared temp
         // directory or a path inside the selected project.
-        const profile = await inspectProjectTarget(await realpath(home), ['.tidecode', 'v2'])
+        const profile = await inspectProjectTarget(await realpath(home), ['.tidecode'])
         const target = await mkdtemp(path.join(profile.target, '.recycle-undo-'))
         return inspectProjectTarget(profile.target, [path.basename(target)])
       })()

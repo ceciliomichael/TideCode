@@ -26,7 +26,7 @@ test('attachment draft is isolated, canonicalized without project reads, branche
     assert.deepEqual(await store.list(),[])
     assert.deepEqual(await store.listAttachments(id),[])
     assert.deepEqual(await store.listAttachments(other),[])
-    await assert.rejects(access(path.join(home,'.tidecode','v2','attachments')))
+    await assert.rejects(access(path.join(home,'.tidecode','attachments')))
     await assert.rejects(store.readAttachment(id,one.path))
     assert.deepEqual(await store.attachmentPreview(id,one.path),{mime:'image/png',bytes:Uint8Array.from(png).buffer})
     await assert.rejects(store.readAttachment(other,one.path))
@@ -85,7 +85,7 @@ test('attachment folder/file links and fake image bytes cannot be read',async()=
     const item=await store.attachImage(id,{name:'x.png',bytes:png})
     const draft=chooseMention({text:'@x',mentions:[]},0,2,item.path).draft
     await store.begin(create(id,'first',messageWithFilePaths(draft).trim(),draft))
-    const parent=path.join(home,'.tidecode','v2','attachments')
+    const parent=path.join(home,'.tidecode','attachments')
     const folder=path.join(parent,createHash('sha256').update(id).digest('hex'))
     const foreign=path.join(home,'foreign');await mkdir(foreign)
     await writeFile(path.join(foreign,'x.png'),png)
@@ -110,7 +110,7 @@ test('archived deletion journal resumes disk cleanup after interruption',async()
     await store.update(id,{archived:true})
     await store.close()
     // Emulate a process exit just after the durable deletion transaction.
-    const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const db=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     try{
       db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE')
       db.prepare('DELETE FROM threads WHERE id=?').run(id)
@@ -153,7 +153,7 @@ test('real JPEG and WebP bytes keep their original image formats',async()=>{
 test('discarded and abandoned images never reach disk; only accepted drafts publish',async()=>{
   const home=await mkdtemp(path.join(tmpdir(),'tidecode-attachment-draft-'))
   let store=new ChatStore(home)
-  const id=randomUUID(),abandoned=randomUUID(),root=path.join(home,'.tidecode','v2','attachments')
+  const id=randomUUID(),abandoned=randomUUID(),root=path.join(home,'.tidecode','attachments')
   try{
     const removed=await store.attachImage(id,{name:'removed.png',bytes:png})
     await store.discardAttachments(id,[removed.path])

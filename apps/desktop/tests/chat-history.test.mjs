@@ -120,7 +120,7 @@ test('a process exit without a clean shutdown preserves the latest checkpoint an
 
 test('schema v1 upgrades without guessing old mentions; v2 restores exact selected ranges', async () => {
   const home = await mkdtemp(path.join(tmpdir(),'tidecode-history-migration-'))
-  const directory = path.join(home,'.tidecode','v2')
+  const directory = path.join(home,'.tidecode')
   await mkdir(directory,{recursive:true})
   const db = new DatabaseSync(path.join(directory,'chats.sqlite'))
   db.exec(`CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT NOT NULL,project_id TEXT NOT NULL,profile_id TEXT NOT NULL,updated_at INTEGER NOT NULL,pinned INTEGER NOT NULL DEFAULT 0,archived INTEGER NOT NULL DEFAULT 0);
@@ -175,7 +175,7 @@ test('confirmed replacement is guarded and atomic; stale, archived, running and 
     await assert.rejects(store.begin({...edit,id:'other'}),/Invalid replacement/)
     await assert.rejects(store.begin(edit,AbortSignal.abort()),/abort/i)
     // Force an actual insert failure after deletion: all removed turns roll back.
-    const fixtureDb = new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const fixtureDb = new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     try {
       fixtureDb.exec("CREATE TRIGGER fail_edit BEFORE INSERT ON turns WHEN NEW.run_id='forced-failure' BEGIN SELECT RAISE(ABORT,'forced insert failure'); END;")
       await assert.rejects(store.begin({...edit,id:'forced-failure'}),/forced insert failure/)
@@ -455,7 +455,7 @@ test('Revert metadata and display paths never hydrate unrelated snapshot bodies'
   try {
     await store.list()
     await store.close()
-    const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const db=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     const bytes=Buffer.alloc(1024*1024,19).toString('base64')
     const change={path:'file.txt',original:[{path:'file.txt',kind:'file',bytes,mode:420,mtime:0,atime:0}],reverted:[]}
     const external={...change,path:'other.txt',root:path.parse(home).root}
@@ -469,7 +469,7 @@ test('Revert metadata and display paths never hydrate unrelated snapshot bodies'
     db.close()
     store=new ChatStore(home)
     const meta=await store.projectRevertStatus('project-a')
-    const migrated=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const migrated=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     migrated.prepare("INSERT INTO code_reverts(id,thread_id,project_id,target_id,tail_id,root,changes_json,state,inflight,owner_pid) VALUES(?,?,?,?,?,NULL,?,'preview',NULL,?)").run('revert-peer','chat-peer','project-a','turn-peer','tail-peer',JSON.stringify([change]),process.pid)
     migrated.close()
     assert.deepEqual((await store.projectRevertStatuses('project-a')).map(item=>item.id).sort(),['revert-a','revert-peer'])
@@ -482,7 +482,7 @@ test('Revert metadata and display paths never hydrate unrelated snapshot bodies'
     assert.equal((await store.revertSummaries()).length,2)
     assert.equal((await store.revertById('revert-a')).changes[0].original[0].bytes,bytes)
     // A damaged unrelated file body cannot prevent scoped metadata or reads.
-    const damaged=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const damaged=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     damaged.prepare("UPDATE code_reverts SET changes_json='not valid JSON' WHERE id='revert-b'").run()
     damaged.close()
     assert.equal((await store.revertStatuses()).length,2)

@@ -532,7 +532,7 @@ async function run() {
   assert.ok(await term())
   assert.ok(await js(q => document.querySelector(q).innerText.includes('No project selected'), selector))
   assert.deepEqual(opens, [])
-  assert.ok(!existsSync(path.join(home, '.tidecode/v2/projects.json')),'Opening an empty terminal does not create the project catalog')
+  assert.ok(!existsSync(path.join(home, '.tidecode/projects.json')),'Opening an empty terminal does not create the project catalog')
   await hideTerminalPanel()
   assert.deepEqual(opens, [])
   await label('Terminal')
@@ -541,7 +541,7 @@ async function run() {
   await hot(selector + ' button', 'Add project')
   await waitFor(async () => !(await term()), 'Choosing a folder should not automatically launch a shell')
   assert.deepEqual(opens, [])
-  const appProfileEntries = new Set(readdirSync(path.join(home, '.tidecode/v2')))
+  const appProfileEntries = new Set(readdirSync(path.join(home, '.tidecode')))
   await label('Terminal')
   await waitFor(() => opens.length === 1, 'The Chat Terminal UI did not start Windows PowerShell')
   if (linkOnly) { await checkWebLinks(); return }
@@ -875,7 +875,7 @@ async function run() {
   const expired = await js((projectId, sessionId) => window.tidecodeTerminal.input(projectId, sessionId, '\r'), firstId, opens[0])
   assert.equal(expired.ok, false)
   assert.deepEqual(await tabOrder(), ['Terminal 2', 'Terminal 3'])
-  assert.ok(readdirSync(path.join(home, '.tidecode/v2')).every(name =>
+  assert.ok(readdirSync(path.join(home, '.tidecode')).every(name =>
     appProfileEntries.has(name) || name === 'projects.json' || name === 'workspace-state.json' || /^workspace-state\.json-.*\.tmp$/.test(name)))
   assert.ok(readFileSync(historyPath,'utf8').includes('Get-TideCodeFixtureMarker'),'Native shell-managed history persisted only in fixture')
   assert.deepEqual(errors, [])

@@ -27,7 +27,7 @@ import { layoutSequence } from "./layout/sequenceLayout";
 import { createTextMetrics } from "./layout/textMetrics";
 import { parseDiagram } from "./parser/parseDiagram";
 import { validateData } from "./parser/validation";
-import type { DiagramData, DiagramLayout, DiagramTextMetrics } from "./types";
+import type { DiagramData, DiagramLayout } from "./types";
 import { copyDiagramImage, saveDiagramImage } from "./utilities/exportSvg";
 import { DiagramViewport } from "./viewer/DiagramViewport";
 import type { ZoomMode } from "./viewer/viewportGeometry";

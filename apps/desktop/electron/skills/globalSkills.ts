@@ -3,7 +3,6 @@ import { inspectProjectTarget, parseProjectReference } from '../projects/project
 import type { GlobalSkillSource } from '../../src/shared/skills.ts'
 
 const sources:Record<GlobalSkillSource,readonly string[]>={
-  v1:['.tidecode','skills'],
   codex:['.codex','skills'],
   agents:['.agents','skills'],
   claude:['.claude','skills'],
@@ -22,7 +21,7 @@ export function globalSkillId(source:GlobalSkillSource,relative:string){
 
 export function globalSkillReference(id:unknown):{source:GlobalSkillSource;relative:string}|undefined{
   if(typeof id!=='string')return undefined
-  const match=/^(v1|codex|agents|claude)--(.+)$/.exec(id)
+  const match=/^(codex|agents|claude)--(.+)$/.exec(id)
   if(!match)return undefined
   const source=match[1] as GlobalSkillSource
   let relative:string
@@ -40,7 +39,7 @@ export async function globalSkillRoot(home:string,source:GlobalSkillSource){
   }catch(error){if(missing(error))return undefined;throw error}
 }
 
-// Bounded breadth-first discovery under the four explicitly supported roots.
+// Bounded breadth-first discovery under the three external roots.
 // Do not inspect app-private folders, symlinks, or supporting trees of a skill.
 export async function discoverGlobalSkillFolders(root:string,source:GlobalSkillSource,signal?:AbortSignal){
   const queue=[''],folders:string[]=[]

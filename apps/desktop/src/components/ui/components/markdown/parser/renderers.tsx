@@ -10,7 +10,7 @@ import {
 import type { Components } from "react-markdown";
 import type { Element, ElementContent } from "hast";
 import type { MarkdownProps, MarkdownHeading } from "../types";
-import { safeMarkdownUrl, allowedValue } from "./security";
+import { allowedValue } from "./security";
 import {
   MarkdownHeading as Heading,
   MarkdownParagraph,

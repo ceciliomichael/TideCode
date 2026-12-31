@@ -416,7 +416,7 @@ function ChartCanvas({
           />
         </g>
       ))}
-      {chart.labels.map((label, i) => (
+      {chart.labels.map((_label, i) => (
         <DiagramText
           key={i}
           lines={geometry.xLabels[i]}

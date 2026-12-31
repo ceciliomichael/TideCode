@@ -76,6 +76,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   let serial = Promise.resolve()
   const customRefreshes = new Map<string, { controller: AbortController; promise: Promise<AiProviderState> }>()
   let closing = false
+  let stoppingWork: Promise<void> | null = null
   // Live status is presentation-only; never rewrite persisted tool receipts.
   const unsubscribeTerminalStatus=terminals.onStatusChange((scope,id,state)=>{
     const owner=scope.owner as WebContents
@@ -154,9 +155,19 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     data = next
   }
   function stopRuns(profileId?: string) {
-    void terminals.stopMatching(scope=>!profileId||scope.profileId===profileId)
     for (const run of runs.values()) if (!profileId || run.profileId === profileId || run.start.contextCompaction?.model?.profileId === profileId) run.controller.abort()
     for (const run of gitRuns.values()) if (!profileId || run.profileId === profileId) run.controller.abort()
+    return terminals.stopMatching(scope=>!profileId||scope.profileId===profileId)
+  }
+  // A tray-hidden window is reusable. Drain active work without closing the
+  // terminal manager, provider services, history or IPC registrations.
+  function stopWork(): Promise<void> {
+    if (stoppingWork) return stoppingWork
+    stoppingWork = (async () => {
+      await Promise.allSettled([stopRuns(), ...pendingStarts])
+      await Promise.allSettled([...pendingRuns, ...pendingGit])
+    })().finally(() => { stoppingWork = null })
+    return stoppingWork
   }
   function clearCatalog() { catalog = []; catalogProfile = undefined }
   function restoreCatalog() { const profile = active(); if (profile && planEnabled(profile.tokens)) { catalog = profile.cachedModels ?? []; catalogProfile = profile.id } else clearCatalog() }
@@ -373,7 +384,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
   handle('generate-git-message', async (event, raw) => {
     const input = raw as GitMessageRequest
     const selection = input?.selection
-    if (closing || !input || !validId(input.id) || !validId(input.projectId) || typeof input.version !== 'string' ||
+    if (closing || stoppingWork || !input || !validId(input.id) || !validId(input.projectId) || typeof input.version !== 'string' ||
         !/^[a-f0-9]{64}$/.test(input.version) || typeof input.branch !== 'string' || input.branch.length > 1024 ||
         !selection || !validId(selection.profileId) || !validId(selection.modelId) || typeof selection.effort !== 'string' || selection.effort.length > 32 ||
         gitRuns.has(input.id) || [...gitRuns.values()].some(run => run.projectId === input.projectId))
@@ -634,6 +645,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     return entry
   })
   handle('start', async (event, input) => {
+    if (closing || stoppingWork) throw new Error('TideCode is stopping active work.')
     const start = input as ChatStartRequest
     if (!start || !validId(start.id) || !validId(start.threadId) || !validId(start.projectId) || !validId(start.profileId) || !validId(start.model) || typeof start.title !== 'string' || !start.title.trim() || start.title.length > 500 || typeof start.text !== 'string' || !start.text.trim() || start.text.length > 2_000_000 || (start.effort !== undefined && typeof start.effort !== 'string') || runs.has(start.id) || [...runs.values()].some(run => run.threadId === start.threadId)) throw new Error('Invalid chat request.')
     if(start.approvalMode!==undefined&&!approvalModes.includes(start.approvalMode))throw new Error('Invalid approval mode.')
@@ -933,5 +945,21 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     run.controller.abort()
     await terminals.stopMatching(scope=>scope.runId===id)
   })
-  return async () => { closing = true; for (const refresh of customRefreshes.values()) refresh.controller.abort(); pendingSignIn?.abort(); stopRuns(); await serial; await Promise.allSettled([...pendingStarts]); await Promise.allSettled([...pendingRuns]); await terminals.close(); unsubscribeTerminalStatus(); await Promise.allSettled([...pendingGit]); await recovery; await Promise.allSettled([...rollbackTasks]); await flushRevertDrafts(); if(pendingDrafts.size)await flushRevertDrafts() }
+  return {
+    stopWork,
+    async close() {
+      closing = true
+      for (const refresh of customRefreshes.values()) refresh.controller.abort()
+      pendingSignIn?.abort()
+      const stopping = stopWork()
+      await serial
+      await stopping
+      await terminals.close()
+      unsubscribeTerminalStatus()
+      await recovery
+      await Promise.allSettled([...rollbackTasks])
+      await flushRevertDrafts()
+      if(pendingDrafts.size)await flushRevertDrafts()
+    },
+  }
 }

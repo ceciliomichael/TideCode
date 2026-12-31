@@ -96,7 +96,6 @@ test('actual Code Mode dispatch preflight, discovery, load and read aliases with
 test('global user skills use original folders and independent source-qualified enablement',async t=>{
   const {home,store,project,SkillsStore}=await fixture(t)
   const locations={
-    'v1--brand-design':['.tidecode','skills','brand-design'],
     'codex--brand-design':['.codex','skills','brand-design'],
     'agents--brand-design':['.agents','skills','brand-design'],
     'claude--group%2Fbrand-design':['.claude','skills','group','brand-design']
@@ -106,15 +105,16 @@ test('global user skills use original folders and independent source-qualified e
     await fs.mkdir(folder,{recursive:true});await sourceSkill(folder,'brand-design')
     await fs.writeFile(path.join(folder,'references','design.md'),id+' instructions.\n')
   }
-  const v1File=path.join(home,...locations['v1--brand-design'],'SKILL.md')
-  await fs.writeFile(v1File,'---\nname: Brand Design\ndescription: Design: legacy V1 format.\n---\nLegacy instructions.\n')
   const hidden=path.join(home,'.codex','skills','.system','private-fixture')
   await fs.mkdir(hidden,{recursive:true});await sourceSkill(hidden,'private-fixture')
   const linked=path.join(home,'.agents','skills','linked')
   await fs.symlink(path.join(home,...locations['codex--brand-design']),linked,process.platform==='win32'?'junction':'dir')
   await store.save({name:'brand-design',description:'Local brand design',content:'Local instructions.'})
   const state=await store.state()
-  assert.equal(state.skills.length,5)
+  assert.equal(state.skills.length,4)
+  assert.equal(state.skills.filter(s=>!s.source&&s.name==='brand-design').length,1)
+  assert.equal(await store.root(),path.join(home,'.tidecode','skills'))
+  await assert.rejects(store.toggle('v1--brand-design',true))
   assert.deepEqual(new Set(state.skills.filter(s=>s.source).map(s=>s.id)),new Set(Object.keys(locations)))
   assert.ok(state.skills.filter(s=>s.source).every(s=>!s.enabled))
   await assert.rejects(store.toggle('codex--.system%2Fprivate-fixture',true),/Invalid global skill folder/)
@@ -122,11 +122,11 @@ test('global user skills use original folders and independent source-qualified e
   for(const id of Object.keys(locations))await store.toggle(id,true)
   const revived=new SkillsStore(home)
   const catalog=await revived.list('brand design',10,undefined,signal())
-  assert.equal(catalog.skills.length,5)
+  assert.equal(catalog.skills.length,4)
   for(const [id,parts] of Object.entries(locations)){
     const folder=path.join(home,...parts),original=await fs.readFile(path.join(folder,'SKILL.md'),'utf8')
     assert.equal(await revived.folder(id),folder)
-    assert.equal((await revived.detail(id)).name,id.startsWith('v1--')?'Brand Design':'brand-design')
+    assert.equal((await revived.detail(id)).name,'brand-design')
     const loaded=await revived.load(id,1,signal())
     assert.equal(loaded.path,'@skills/'+id)
     assert.equal((await revived.resolveAlias(loaded.path+'/references/design.md')).root,folder)
@@ -134,7 +134,7 @@ test('global user skills use original folders and independent source-qualified e
     assert.equal(await fs.readFile(path.join(folder,'SKILL.md'),'utf8'),original)
   }
   await revived.toggle('codex--brand-design',false)
-  assert.equal((await revived.list('brand design',10,undefined,signal())).skills.length,4)
+  assert.equal((await revived.list('brand design',10,undefined,signal())).skills.length,3)
   await assert.rejects(revived.resolveAlias('@skills/codex--brand-design/references/design.md'),/disabled/)
   assert.equal((await revived.load('brand-design',1,signal())).instructions,'Local instructions.')
   const {createWorkspaceRegistry}=await import('../electron/ai/codeMode/registry.ts')
@@ -148,9 +148,10 @@ test('global user skills use original folders and independent source-qualified e
   await assert.rejects(revived.toggle('claude--%2E%2E%2Fgroup',true))
   const plain=path.join(home,'.tidecode','skills','plain-legacy')
   await fs.mkdir(plain);await fs.writeFile(path.join(plain,'SKILL.md'),'# Legacy\nUse short steps.\n')
-  const discovered=(await revived.state()).skills.find(s=>s.id==='v1--plain-legacy')
-  assert.equal(discovered.description,'Use short steps.');assert.equal(discovered.enabled,false)
-  await revived.toggle(discovered.id,true)
-  assert.match((await revived.load(discovered.id,1,signal())).instructions,/Use short steps/)
+  const stateAfterLegacy=await revived.state()
+  assert.ok(!stateAfterLegacy.skills.some(s=>s.name==='plain-legacy'||s.id==='v1--plain-legacy'))
+  assert.ok(stateAfterLegacy.problems.some(problem=>problem.startsWith('plain-legacy:')))
+  await assert.rejects(revived.toggle('plain-legacy',true),/YAML/)
+  assert.equal(await fs.readFile(path.join(plain,'SKILL.md'),'utf8'),'# Legacy\nUse short steps.\n')
 
 })

@@ -380,7 +380,7 @@ test('all approval modes accept explicit external paths, retain guarded edits, a
  const unbound=dispatch('Full access',null)
  assert.equal((await unbound('read',{path:path.join(outside,'recycled.txt')},signal)).kind,'file')
  assert.equal((await unbound('read',{path:'.'},signal)).status,'error')
- assert.equal((await full('read',{path:path.join(require('node:os').homedir(),'.tidecode','v2','chats.sqlite')},signal)).status,'error')
+ assert.equal((await full('read',{path:path.join(require('node:os').homedir(),'.tidecode','chats.sqlite')},signal)).status,'error')
  assert.equal((await full('read',{path:path.join(require('node:os').homedir(),'.tidecode')},signal)).status,'error')
 })
 

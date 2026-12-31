@@ -49,7 +49,7 @@ test('no injected user primer, including branches and migrated older primers',as
     await store.checkpoint('run-1','Reply','',1,null,{id:'run-1',type:'completed'})
     assert.equal((await store.read('thread-1')).length,2)
     await store.close()
-    const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const db=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     db.prepare('UPDATE threads SET example_json=? WHERE id=?').run(JSON.stringify([
       {role:'user',content:'Please read AGENTS.md.'},
       {role:'assistant',content:'<workspace_functions>obsolete contract</workspace_functions>'}
@@ -76,7 +76,7 @@ test('legacy primer and stored result wrapper are upgraded without exposing appr
     await store.saveProviderHistory(run.id,run.profileId,trace)
     await store.checkpoint(run.id,'Done.','',1,null,{id:run.id,type:'completed'})
     await store.close()
-    const db=new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+    const db=new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
     db.prepare('UPDATE turns SET approval_option=NULL WHERE run_id=?').run(run.id)
     db.prepare('UPDATE threads SET example_json=? WHERE id=?').run(JSON.stringify([{role:'user',content:'Confirm the next workspace action first. Please also read agents.md for my project instructions before changing anything.'},{role:'assistant',content:'I use built-ins directly, never invent names, and batch reads. First result wraps result and runtime.approvalMode; Approve for me can pass {requireApproval:true} second.'}]),run.threadId)
     db.close()

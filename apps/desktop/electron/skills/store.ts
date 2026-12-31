@@ -3,6 +3,7 @@ import path from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { inspectProjectTarget, parseProjectReference, readProjectBytes, sameEntry } from '../projects/projectFilesystem.ts'
+import { profileSubdirectory } from '../projects/profileStorage.ts'
 import { discoverGlobalSkillFolders, globalSkillReference, globalSkillRoot, globalSkillSources } from './globalSkills.ts'
 import { globalSkillSourceLabels } from '../../src/shared/skills.ts'
 import type { SkillDraft, SkillsState, LoadedSkillResult, SkillCatalogResult } from '../../src/shared/skills.ts'
@@ -30,35 +31,13 @@ function validDescription(value:unknown):string{
   if(typeof value!=='string'||!value.trim()||value.length>maxDescription||value.includes('\0'))throw new Error('Add a description of up to 1024 characters.')
   return value.trim()
 }
-function parseDocument(raw:string, name?:string,legacyName?:string) {
+function parseDocument(raw:string, name?:string) {
   const text=raw.replace(/^\uFEFF/,'')
   const frontmatter=text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
-  const legacyDescription=(body:string)=>body.split(/\r?\n/).map(line=>line.trim()).find(line=>line&&!line.startsWith('#'))?.slice(0,maxDescription)??'Legacy skill instructions.'
-  const legacyDisplayName=(value:unknown)=>{
-    const label=typeof value==='string'&&value.trim()?value.trim():legacyName!
-    if(label.length>128||/[\x00-\x1f\x7f]/.test(label))throw new Error('Invalid legacy skill name.')
-    return label
-  }
-  if(!frontmatter){
-    if(!legacyName||!text.trim())throw new Error('SKILL.md needs YAML name and description at the top.')
-    return {name:legacyDisplayName(undefined),description:legacyDescription(text),content:text,revision:digest(raw),metadata:{}}
-  }
+  if(!frontmatter)throw new Error('SKILL.md needs YAML name and description at the top.')
   // JSON schema disallows executable/custom tags. Bound the parsed graph
   // before serialization so aliases cannot expand or introduce cycles.
-  let metadata:unknown
-  try{metadata=yaml.load(frontmatter[1],{schema:yaml.JSON_SCHEMA})}
-  catch(error){
-    // V1 wrote name and description as unquoted, single-line strings. Some
-    // legitimate values (e.g. colons) are malformed YAML. Read only those
-    // two legacy fields literally, retaining V1's original body.
-    if(!legacyName)throw error
-    const fields:Record<string,string>={}
-    for(const line of frontmatter[1].split(/\r?\n/)){
-      const match=/^(name|description):\s*(.*)$/.exec(line)
-      if(match)fields[match[1]]=match[2]
-    }
-    metadata=fields
-  }
+  const metadata:unknown=yaml.load(frontmatter[1],{schema:yaml.JSON_SCHEMA})
   if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw new Error('Invalid SKILL.md metadata.')
   const seen=new Set<object>();let nodes=0
   function check(value:unknown,depth:number){
@@ -74,10 +53,10 @@ function parseDocument(raw:string, name?:string,legacyName?:string) {
   }
   check(metadata,0)
   const data=metadata as Record<string,unknown>
-  const skillName=legacyName?legacyDisplayName(data.name):validName(data.name)
+  const skillName=validName(data.name)
   if(name&&skillName!==name)throw new Error('Skill name must match its installed folder.')
   const content=text.slice(frontmatter[0].length)
-  const description=legacyName&&!(typeof data.description==='string'&&data.description.trim())?legacyDescription(content):validDescription(data.description)
+  const description=validDescription(data.description)
   if(!content.trim())throw new Error('SKILL.md is missing instructions.')
   return {name:skillName,description,content,revision:digest(raw),metadata:data}
 }
@@ -109,16 +88,7 @@ export class SkillsStore {
     return result
   }
   async root(){
-    const home=await realpath(this.home)
-    let current=home
-    for(const part of ['.tidecode','v2','skills']){
-      const target=path.join(current,part)
-      try{await mkdir(target)}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error}
-      const checked=await inspectProjectTarget(current,[part])
-      if(!checked.info.isDirectory())throw new Error('Skills storage is not a folder.')
-      current=checked.target
-    }
-    return current
+    return profileSubdirectory(this.home,'skills',true)
   }
   private async enabled(root:string):Promise<Set<string>>{
     try{
@@ -128,21 +98,21 @@ export class SkillsStore {
       return new Set(parsed.map(validId))
     }catch(error){if(missing(error))return new Set();throw error}
   }
-  private async read(root:string,name:string,expected?:string,legacyName?:string){
+  private async read(root:string,name:string,expected?:string){
     const parts=parseProjectReference(name)
     const checked=await inspectProjectTarget(root,parts)
     if(!checked.info.isDirectory())throw new Error('Skill folder is unavailable.')
     const file=await inspectProjectTarget(root,[...parts,'SKILL.md'])
     if(!file.info.isFile()||file.info.nlink>1)throw new Error('SKILL.md must be a regular, independent file.')
     const {bytes}=await readProjectBytes(root,name+'/SKILL.md',maxDocumentBytes)
-    return {...parseDocument(decode(bytes),expected,legacyName),folder:checked.target}
+    return {...parseDocument(decode(bytes),expected),folder:checked.target}
   }
   private async readById(id:string){
     const reference=globalSkillReference(id)
     if(!reference){const name=validName(id);return this.read(await this.root(),name,name)}
     const root=await globalSkillRoot(this.home,reference.source)
     if(!root)throw new Error('Global skill source is unavailable.')
-    const detail=await this.read(root,reference.relative,undefined,reference.source==='v1'?path.basename(reference.relative):undefined)
+    const detail=await this.read(root,reference.relative)
     return {...detail,id,source:reference.source}
   }
   async state(signal?:AbortSignal):Promise<SkillsState>{
@@ -172,7 +142,7 @@ export class SkillsStore {
           signal?.throwIfAborted()
           const reference=globalSkillReference(id)!
           try{
-            const detail=await this.read(sourceRoot,reference.relative,undefined,source==='v1'?path.basename(reference.relative):undefined)
+            const detail=await this.read(sourceRoot,reference.relative)
             skills.push({id,source,sourcePath:reference.relative,name:detail.name,description:detail.description,enabled:enabled.has(id)})
           }catch(error){problems.push(globalSkillSourceLabels[source]+'/'+reference.relative+': '+(error instanceof Error?error.message.slice(0,160):'Invalid skill.'))}
         }

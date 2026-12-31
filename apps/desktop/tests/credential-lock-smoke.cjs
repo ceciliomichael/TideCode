@@ -13,7 +13,7 @@ const temp = mkdtempSync(path.join(realpathSync(tmpdir()), 'tidecode-credential-
 const home = path.join(temp, 'home')
 const profile = path.join(temp, 'profile')
 const project = path.join(temp, 'project')
-const settings = path.join(home, '.tidecode', 'v2')
+const settings = path.join(home, '.tidecode')
 const credentialDirectory = path.join(settings, 'ai')
 const projectId = randomUUID(), threadId = randomUUID()
 mkdirSync(profile)

@@ -28,7 +28,7 @@ function validateFixture(location) {
 }
 
 function statePath(location) {
-  return path.join(location, 'home/.tidecode/v2/workspace-state.json')
+  return path.join(location, 'home/.tidecode/workspace-state.json')
 }
 
 function launch(location, stageName, metadata) {
@@ -403,7 +403,7 @@ async function run() {
     writeFileSync(path.join(location, primary, 'source/feature/nested.txt'), 'nested')
     writeFileSync(path.join(location, primary, 'slow/later.txt'), 'late')
     await launch(location, 'write')
-    const metadata = JSON.parse(readFileSync(path.join(location, 'home/.tidecode/v2/projects.json'), 'utf8'))
+    const metadata = JSON.parse(readFileSync(path.join(location, 'home/.tidecode/projects.json'), 'utf8'))
     assert.equal(metadata.version, 1)
     assert.deepEqual(metadata.projects.map(item => item.root), [primary, secondary].map(name => realpathSync(path.join(location, name))))
     const filename = statePath(location)

@@ -1,13 +1,14 @@
 // @see - https://www.electron.build/configuration/configuration
 {
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
-  "appId": "YourAppID",
+  "appId": "com.tidecode.app",
   "asar": true,
-  "asarUnpack": ["**/node_modules/node-pty/**/*", "**/node_modules/@vscode/ripgrep-*/bin/**/*"],
+  "asarUnpack": ["**/node_modules/node-pty/**/*", "**/node_modules/uiohook-napi/**/*", "**/node_modules/@vscode/ripgrep-*/bin/**/*"],
   // node-pty uses Node-API prebuilds. A rebuild clears the ConPTY helpers installed by its package script.
   "npmRebuild": false,
-  "productName": "YourAppName",
+  "productName": "TideCode",
   "directories": {
+    "buildResources": "build",
     "output": "release/${version}"
   },
   "files": [
@@ -21,6 +22,7 @@
     "artifactName": "${productName}-Mac-${version}-Installer.${ext}"
   },
   "win": {
+    "icon": "build/icons/icon.ico",
     "target": [
       {
         "target": "nsis",

@@ -10,7 +10,7 @@ import { defaultContextCompaction } from '../src/shared/contextCompaction.ts'
 const request=(id,threadId='thread',text=id,profileId='profile')=>({id,threadId,projectId:'project',title:'Fixture',profileId,model:'test',text,approvalMode:'Full access'})
 const marker=(id,summary='Condensed previous work.')=>({id,label:'Context compacted',kind:'compaction',summary,beforeTokens:12000,afterTokens:3500,model:'summary-model',at:Date.now()})
 const done=(store,id,text=id)=>store.checkpoint(id,text,'',2,null,{id,type:'completed'})
-const openRaw=home=>new DatabaseSync(path.join(home,'.tidecode','v2','chats.sqlite'))
+const openRaw=home=>new DatabaseSync(path.join(home,'.tidecode','chats.sqlite'))
 const fixture=async t=>{
  const parent=await realpath(tmpdir()),home=await mkdtemp(path.join(parent,'tidecode-compact-store-'))
  t.after(async()=>{assert.equal(path.dirname(await realpath(home)),parent);assert.ok(path.basename(home).startsWith('tidecode-compact-store-'));await rm(home,{recursive:true,force:true})})

@@ -1,7 +1,7 @@
 import type { AiResult } from './ai'
 
-export type GlobalSkillSource='v1'|'codex'|'agents'|'claude'
-export const globalSkillSourceLabels:Record<GlobalSkillSource,string>={v1:'TideCode V1',codex:'Codex',agents:'Agents',claude:'Claude'}
+export type GlobalSkillSource='codex'|'agents'|'claude'
+export const globalSkillSourceLabels:Record<GlobalSkillSource,string>={codex:'Codex',agents:'Agents',claude:'Claude'}
 export interface SkillSummary { name:string; description:string; enabled:boolean; id?:string; source?:GlobalSkillSource; sourcePath?:string }
 export interface SkillDraft { name:string; description:string; content:string; revision?:string; id?:string; source?:GlobalSkillSource }
 export interface SkillsState { skills:SkillSummary[]; problems:string[] }

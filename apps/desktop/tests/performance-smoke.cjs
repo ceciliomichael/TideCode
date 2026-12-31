@@ -93,7 +93,7 @@ const resizeProjectId='9d11d291-e620-4c43-a712-5d31da7246a0'
 const emptyProjectId='9d11d291-e620-4c43-a712-5d31da7246a1'
 const resizeChat=resizeBenchmark ? {id:'perf-chat-thread',title:'Resize benchmark chat',projectId:resizeProjectId,providerProfileId:'fixture-provider',updatedAt:Date.now(),pinned:false,archived:false} : undefined
 if(resizeBenchmark||longEditor) {
-  const profileDir=path.join(home,'.tidecode','v2')
+  const profileDir=path.join(home,'.tidecode')
   fs.mkdirSync(profileDir,{recursive:true})
   const emptyFolder=path.join(scratch,'Empty fixture')
   fs.mkdirSync(emptyFolder)
