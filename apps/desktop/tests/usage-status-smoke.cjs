@@ -89,13 +89,13 @@ app.whenReady().then(async () => {
     win.webContents.setZoomFactor(zoom)
     await wait(200)
     const geometry=await js(()=>{
-      const footer=document.querySelector('footer[aria-label="Editor status"]'),bounds=footer.getBoundingClientRect(),center=bounds.top+bounds.height/2+.5
+      const footer=document.querySelector('footer[aria-label="Editor status"]'),bounds=footer.getBoundingClientRect(),center=bounds.top+bounds.height/2
       const usage=[...footer.querySelectorAll('button')].find(el=>el.textContent.trim()==='Manage usage')
       const bell=footer.querySelector('button[aria-label^="Notifications"]')
       return {labels:[usage.querySelector('span'),...footer.querySelector('[data-editor-status-language]').parentElement.children].map(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {trim:s.textBoxTrim,size:parseFloat(s.fontSize),offset:r.top+r.height/2-center}}),
         icons:[usage,bell].map(el=>{const svg=el.querySelector('svg'),r=svg.getBoundingClientRect();return {size:parseFloat(getComputedStyle(el).fontSize),width:r.width,height:r.height,offset:r.top+r.height/2-center}})}
     })
-    assert.ok(geometry.labels.every(l=>l.trim==='trim-both'&&Math.abs(l.offset)<.8&&l.size===geometry.labels[0].size)&&geometry.icons.every(i=>Math.abs(i.offset)<.8&&Math.abs(i.width-i.size)<.2&&Math.abs(i.height-i.size)<.2&&i.size===geometry.labels[0].size),JSON.stringify({zoom,geometry}))
+    assert.ok(geometry.labels.every(l=>l.trim==='trim-both'&&Math.abs(l.offset)<.25&&l.size===geometry.labels[0].size)&&geometry.icons.every(i=>Math.abs(i.offset)<.25&&Math.abs(i.width-i.size)<.2&&Math.abs(i.height-i.size)<.2&&i.size===geometry.labels[0].size),JSON.stringify({zoom,geometry}))
   }
   win.webContents.setZoomFactor(1)
   await js(selector => {

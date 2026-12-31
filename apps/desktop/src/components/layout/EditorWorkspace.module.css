@@ -9,14 +9,24 @@
 .chatFrame { display: contents; }
 .editorFrame[hidden], .chatFrame[hidden] { display: none; }
 .workspaceStatus {
+  position: relative;
   display: flex;
   align-items: center;
   flex: none;
   height: 24px;
-  border-block-start: 1px solid var(--ss-line);
+  /* Paint the divider without taking a pixel away from the centered row. */
   background: var(--ss-bg);
   font-size: var(--ss-font-size-small);
   line-height: var(--ss-line-small);
+}
+.workspaceStatus::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--ss-line);
+  pointer-events: none;
+  z-index: 1;
 }
 .documentStatus {
   display: flex;
