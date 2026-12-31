@@ -11,6 +11,8 @@
   margin-top: 4px;
 }
 
+.filterMenu.filterMenu { display: flex; align-items: center; }
+
 .filterMenu :global([role="menu"][data-ss-floating]) {
   --ss-menu-radius: 10px;
   --ss-menu-item-radius: 6px;

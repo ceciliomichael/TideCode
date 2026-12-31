@@ -225,13 +225,23 @@ async function run() {
         const range=document.createRange();range.selectNodeContents(label)
         const r=range.getBoundingClientRect(),b=item.getBoundingClientRect(),i=icon.getBoundingClientRect()
         const center=b.top+b.height/2
-        return {text:item.textContent.trim(),textCenter:r.top+r.height/2-center,iconCenter:i.top+i.height/2-center,trim:getComputedStyle(label).textBoxTrim}
+        return {text:item.textContent.trim(),textCenter:r.top+r.height/2-center,iconCenter:i.top+i.height/2-center,rowCenter:center,trim:getComputedStyle(label).textBoxTrim}
       })
     })()`),'composer alignment')
     assert.equal(metrics[0].text,'Full access')
-    assert.ok(metrics.every(m=>m.trim==='trim-both'&&Math.abs(m.iconCenter)<0.6&&Math.abs(m.textCenter-metrics[0].textCenter)<0.6),JSON.stringify({zoom,metrics}))
-    console.log('Composer alignment',zoom,metrics.map(m=>({text:m.text,center:m.textCenter,icon:m.iconCenter})))
+    assert.ok(metrics.every(m=>m.trim==='trim-both'&&Math.abs(m.iconCenter)<0.6&&Math.abs(m.textCenter-metrics[0].textCenter)<0.6&&Math.abs(m.rowCenter-metrics[0].rowCenter)<0.6),JSON.stringify({zoom,metrics}))
+    console.log('Composer alignment',zoom,metrics.map(m=>({text:m.text,center:m.textCenter,icon:m.iconCenter,rowCenter:m.rowCenter})))
   }
+  // Force the responsive composer overflow without changing any real profile.
+  await js(`(()=>{const form=document.querySelector('textarea[aria-label="Message"]').closest('form');form.style.width='290px';form.style.boxSizing='border-box'})()`)
+  const overflow=await until(()=>js(`(()=>{
+    const button=document.querySelector('button[aria-label="Chat settings"]'),approval=document.querySelector('button[aria-label="Approval mode"]')
+    if(!button||!approval)return null
+    const b=button.getBoundingClientRect(),i=button.querySelector('svg').getBoundingClientRect(),a=approval.getBoundingClientRect()
+    return {height:b.height,width:b.width,approvalHeight:a.height,rowOffset:b.top+b.height/2-a.top-a.height/2,iconOffset:i.top+i.height/2-b.top-b.height/2}
+  })()`),'responsive composer overflow')
+  assert.ok(Math.abs(overflow.rowOffset)<0.6&&Math.abs(overflow.iconOffset)<0.6&&Math.abs(overflow.height-overflow.approvalHeight)<0.6&&Math.abs(overflow.width-overflow.height)<0.6,JSON.stringify(overflow))
+  console.log('Overflow alignment',overflow)
   console.log('PASS: Custom credential lock, ChatGPT background discovery, native reload/resend, and aligned composer popover labels.')
 }
 run().then(()=>app.exit(0),error=>{console.error(error);app.exit(1)})

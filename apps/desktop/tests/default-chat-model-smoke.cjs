@@ -69,6 +69,14 @@ app.whenReady().then(async () => {
   await expectModel('alternate-model')
   await label('Settings'); await nav('Configurations'); await label('Configure default chat model')
   await click('dialog[open] [role="combobox"][aria-label="Model"]'); await chooseModel('default-model').catch(async error=>{console.error(await js(()=>[...document.querySelectorAll('[role=option],[role=combobox]')].filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.innerText})).slice(0,15)));throw error})
+  await wait(200) // Let the dialog's opening transition finish.
+  const pickerAlignment=await js(()=>{
+    const button=document.querySelector('dialog[open] button[aria-label="Model"]')
+    const label=button.querySelector(':scope > span'),icon=button.querySelector('svg')
+    const b=button.getBoundingClientRect(),l=label.getBoundingClientRect(),i=icon.getBoundingClientRect()
+    return {trim:getComputedStyle(label).textBoxTrim,height:b.height,textOffset:l.top+l.height/2-b.top-b.height/2,iconOffset:i.top+i.height/2-b.top-b.height/2}
+  })
+  assert.ok(pickerAlignment.trim==='trim-both'&&Math.abs(pickerAlignment.textOffset)<.6&&Math.abs(pickerAlignment.iconOffset)<.6&&Math.abs(pickerAlignment.height-36)<.6,JSON.stringify(pickerAlignment))
   await click('dialog[open] button','Save')
   const configured=await until(()=>js(async ()=>(await window.tidecodeSettings.read()).value.defaultChatModel),'default saved')
   assert.deepEqual(configured,{profileId:providerId,modelId:'default-model',effort:''})

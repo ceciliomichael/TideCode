@@ -1,4 +1,4 @@
-.picker { min-width: 0; max-width: 160px; }
+.picker.picker { display: flex; align-items: center; min-width: 0; max-width: 160px; }
 .picker button[role="combobox"] { max-width: 160px; min-width: 0; }
 .picker button[role="combobox"] svg { flex-shrink: 0; }
 .picker :has(> .list) { display: flex; flex: 1 1 auto; padding: 0; overflow: hidden; }

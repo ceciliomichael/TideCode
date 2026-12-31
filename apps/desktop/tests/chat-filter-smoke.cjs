@@ -77,6 +77,8 @@ app.whenReady().then(async () => {
   assert.equal(approvalHover.hover,true); assert.equal(modelHover.hover,true)
   assert.deepEqual(approvalHover,modelHover,'Approval and model picker use the same hover color, hitbox, padding, radius and font weight')
 
+  const sidebarCenters=await js(()=>['Filter threads','Projects: Beta','Add project'].map(name=>{const el=[...document.querySelectorAll('button[aria-label="'+name+'"]')].find(e=>e.getClientRects().length),r=el.getBoundingClientRect();return r.top+r.height/2}))
+  assert.ok(sidebarCenters.every(center=>Math.abs(center-sidebarCenters[0])<.6),JSON.stringify(sidebarCenters))
   await label('Projects: Beta')
   const groupOrder=()=>js(()=>[...document.querySelectorAll('dialog[open] [role="group"]')].map(el=>el.getAttribute('aria-label')))
   assert.deepEqual(await groupOrder(),['Actions','Your projects'])

@@ -18,3 +18,4 @@ For unreleased SoftSurfaceUI changes, regenerate the registry in `D:\templates\s
 
 
 Command palettes use the shared SoftSurfaceUI result layout: descriptive rows place their icon beside the title and start the second line at the icon inset; right-side metadata remains aligned, and single-line actions retain their compact geometry.
+For custom dropdown or popover triggers, apply the shared cap-height-centered typography class to custom text labels (including status-bar labels and badges). In horizontal toolbars, use a flex-aligned trigger wrapper instead of an inline-block around an inline-flex button: the latter can introduce a descender gap and offset the entire control. Verify both the internal glyph/text center and the control center relative to its neighbors. Keep the existing SSUI primitives and sizing tokens.

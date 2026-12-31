@@ -10,7 +10,8 @@ delete process.env.VITE_DEV_SERVER_URL
 const tempRoot=fs.realpathSync(os.tmpdir()), scratch=fs.mkdtempSync(path.join(tempRoot,'tidecode-branch-ui-'))
 const home=path.join(scratch,'home'), profile=path.join(scratch,'profile'), project=path.join(scratch,'Fixture')
 fs.mkdirSync(home);fs.mkdirSync(profile);fs.mkdirSync(project)
-app.setPath('home',home);app.setPath('userData',profile)
+app.setPath('home',home);app.setPath('userData',profile);app.setName('TideCode Branch Fixture')
+app.on('browser-window-created',(_,win)=>win.setOpacity(0))
 process.env.HOME=home;process.env.USERPROFILE=home;process.env.XDG_CONFIG_HOME=home
 const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(home,'gitconfig')}
 const git=(...args)=>child.execFileSync('git',['-C',project,...args],{env,encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}).trim()
@@ -26,7 +27,7 @@ async function until(fn,label){const end=performance.now()+20000;while(performan
 app.once('quit',()=>{try{const target=fs.realpathSync(scratch);if(path.dirname(target)===tempRoot&&path.basename(target).startsWith('tidecode-branch-ui-'))fs.rmSync(target,{recursive:true,force:true,maxRetries:3})}catch{}})
 app.whenReady().then(async()=>{
  await import(pathToFileURL(path.join(__dirname,'../dist-electron/main.cjs')).href)
- const win=await until(()=>BrowserWindow.getAllWindows()[0],'desktop window')
+ const win=await until(()=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('index.html')),'desktop window')
  const js=(fn,...args)=>win.webContents.executeJavaScript('('+fn.toString()+')(...'+JSON.stringify(args)+')')
  const click=(selector,text)=>until(()=>js((selector,text)=>{const el=[...document.querySelectorAll(selector)].find(x=>x.getClientRects().length&&!x.disabled&&(!text||x.textContent.trim()===text));if(!el)return false;el.click();return true},selector,text),text??selector)
  const label=name=>click('button[aria-label="'+name+'"]')
@@ -46,6 +47,8 @@ app.whenReady().then(async()=>{
  const hasModel=text=>js(async (asset,text)=>{const monaco=await import(new URL('./assets/'+asset,location.href).href);return monaco.editor.getModels().some(model=>model.getValue()===text)},monacoAsset,text)
  await until(()=>hasModel('main content'),'main editor content')
  await until(()=>js(()=>!!document.querySelector('button[aria-label="Git branch: main"]')),'initial branch tooltip trigger')
+ const branchGeometry=await js(()=>{const b=document.querySelector('button[aria-label="Git branch: main"]'),l=b.querySelector('span'),i=b.querySelector('svg');const br=b.getBoundingClientRect(),lr=l.getBoundingClientRect(),ir=i.getBoundingClientRect();return {trim:getComputedStyle(l).textBoxTrim,label:lr.top+lr.height/2-br.top-br.height/2,icon:ir.top+ir.height/2-br.top-br.height/2}})
+ assert.ok(branchGeometry.trim==='trim-both'&&Math.abs(branchGeometry.label)<.6&&Math.abs(branchGeometry.icon)<.6,JSON.stringify(branchGeometry))
  await js(()=>{const button=document.querySelector('button[aria-label="Git branch: main"]');if(button.hasAttribute('title'))throw Error('Native title remains');button.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse'}))})
  await until(()=>js(()=>[...document.querySelectorAll('[role="tooltip"]')].some(el=>el.textContent==='Switch branch'&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible')),'standard Switch branch tooltip')
  await branch('main');await search()
@@ -101,6 +104,8 @@ app.whenReady().then(async()=>{
  const bell='button[aria-label^="Notifications"]'
  const center='[aria-label="Notification center"]'
  await until(()=>js(()=>document.querySelector('button[aria-label^="Notifications"]')?.getAttribute('aria-label').includes('unread')),'unread notification badge')
+ const badgeGeometry=await js(()=>{const b=document.querySelector('button[aria-label^="Notifications"]'),l=b.querySelector('span > span'),i=b.querySelector('svg');const br=b.getBoundingClientRect(),lr=l.getBoundingClientRect(),ir=i.getBoundingClientRect();return {trim:getComputedStyle(l).textBoxTrim,label:lr.top+lr.height/2-br.top-br.height/2,icon:ir.top+ir.height/2-br.top-br.height/2}})
+ assert.ok(badgeGeometry.trim==='trim-both'&&Math.abs(badgeGeometry.label)<.6&&Math.abs(badgeGeometry.icon)<.6,JSON.stringify(badgeGeometry))
  const order=await js(()=>{const bell=document.querySelector('button[aria-label^="Notifications"]');const branch=document.querySelector('button[aria-label^="Git branch:"]');return bell.getBoundingClientRect().right<=branch.getBoundingClientRect().left})
  assert.ok(order,'bell directly left of branch')
  await js(selector=>document.querySelector(selector).dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse'})),bell)

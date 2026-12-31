@@ -297,7 +297,7 @@ export function ChatComposer({ ref, onSend, sendOnEnter, approvalMode, onApprova
               onValueChange={effort => onModelSelection({ model: model.value, effort })} />
           )}
           {visibleCount < labels.length && (
-            <Popover label="Chat settings" {...menuState('Chat settings')} iconOnly triggerContent={<Ellipsis size={16} />} triggerProps={{ size: 'sm', variant: 'ghost' }}
+            <Popover label="Chat settings" {...menuState('Chat settings')} iconOnly triggerContent={<Ellipsis size={16} />} triggerProps={{ size: 'sm', variant: 'ghost', className: styles.overflowTrigger }}
               side="top" align="start" panelWidth={!modelsLoading && visibleCount < 2 ? 260 : 180} className={styles.settingsPopover}>
               <div className={styles.settingsGroups}>
                 {!modelsLoading && visibleCount < 2 && <section aria-label="Model options">

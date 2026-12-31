@@ -1307,12 +1307,12 @@ export function EditorWorkspace({
       {branchName && <Tooltip content="Switch branch" side="top" className={styles.statusTooltip}>
         <button type="button" className={styles.gitBranch} aria-label={'Git branch: ' + branchName}
           aria-haspopup="dialog" onClick={() => { if (openProjectId) setBranchPicker(openProjectId) }}>
-          <GitBranch size={13} aria-hidden="true" /><span>{branchName}</span>
+          <GitBranch size={13} aria-hidden="true" /><span className={styles.statusLabel}>{branchName}</span>
         </button>
       </Tooltip>}
       {onManageUsage && <Tooltip content="Open ChatGPT usage in your browser" side="top" className={styles.statusTooltip + ' ' + styles.manageUsage}>
         <button type="button" className={styles.gitBranch} onClick={onManageUsage}>
-          <ExternalLink size={13} aria-hidden="true" /><span>Manage usage</span>
+          <ExternalLink size={13} aria-hidden="true" /><span className={styles.statusLabel}>Manage usage</span>
         </button>
       </Tooltip>}
       <EditorDocumentStatus filename={statusFile}

@@ -19,8 +19,8 @@
 .fieldHeader { display: flex; align-items: center; justify-content: space-between; height: 18px; line-height: 18px; }
 .clear.clear { min-height: 0; height: 18px; padding: 0 4px; font-size: 12px; line-height: 16px; border-radius: 4px; }
 .picker { width: 100%; display: block; min-width: 0; }
-.modelTrigger.modelTrigger { width: 100%; justify-content: space-between; font-weight: var(--ss-weight-medium); box-shadow: none; }
-.modelLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.modelTrigger.modelTrigger { display: flex; width: 100%; justify-content: space-between; font-weight: var(--ss-weight-medium); box-shadow: none; }
+.modelLabel { composes: compact from "../../ui/styles/typography.module.css"; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .provider { color: var(--ss-muted); font-weight: var(--ss-weight-regular); }
 .picker :has(> div > :global([role="listbox"])) { padding: 0; }
 .picker :has(> :global([role="listbox"])) > [role="listbox"] { max-height: 190px; }

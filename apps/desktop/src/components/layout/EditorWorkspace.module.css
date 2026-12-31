@@ -33,7 +33,7 @@
 .gitBranch:hover, .gitBranch:focus-visible { background: var(--ss-panel-2); color: var(--ss-text); }
 .gitBranch:focus-visible { outline: 1px solid var(--ss-muted); outline-offset: -1px; }
 .gitBranch svg { flex: none; }
-.gitBranch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.statusLabel { composes: compact from "../ui/styles/typography.module.css"; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .statusTooltip { min-width: 0; height: 100%; }
 .statusTooltip > span:first-child { min-width: 0; height: 100%; }
 .manageUsage { flex: none; margin-inline-start: auto; }
