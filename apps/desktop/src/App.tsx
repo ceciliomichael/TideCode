@@ -178,6 +178,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
 
   function openSettings() {
     setDialog(null)
+    setSettingsPage('general')
     restoreWorkspaceFocus.current = true
     setSettingsOpen(true)
   }
