@@ -194,8 +194,9 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
     setSidebarQuery('')
   }
 
-  function startChat(projectId: string) {
+  function startChat(projectId: string, fromProjectChooser = false) {
     if (!editorView && projectId !== UNASSIGNED_PROJECT && !chat.projects.some(project => project.id === projectId)) return
+    if (!editorView && fromProjectChooser) chat.setProjectId(ALL_PROJECTS)
     chat.newChat(projectId)
     setSidebarQuery('')
     setDialog(null)

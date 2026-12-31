@@ -16,7 +16,7 @@ interface NewChatDialogProps {
   editorView: boolean
   initialPage?: 'commands' | 'history'
   language: AppLanguage
-  onNewChat: (id: string) => void
+  onNewChat: (id: string, fromProjectChooser?: boolean) => void
   onChooseProject: () => void
   onSelectChat: (id: string) => void
   activeThreadId?: string
@@ -78,20 +78,14 @@ export function NewChatDialog({
     }
   }
 
+  const directNewThreadTarget = editorView ? newThreadTarget?.id : projectId === ALL_PROJECTS ? UNASSIGNED_PROJECT : target?.id ?? newThreadTarget?.id
   const items: CommandItem[] = [
-    ...(editorView || newThreadTarget ? [{
+    ...(editorView || directNewThreadTarget ? [{
       id: 'new-thread',
       label: 'New thread',
       icon: <SquarePen />,
       group: 'Actions',
-      onSelect: () => onNewChat(newThreadTarget?.id ?? UNASSIGNED_PROJECT),
-    }] : []),
-    ...(!editorView && projectId === ALL_PROJECTS ? [{
-      id: 'new-thread-unassigned',
-      label: 'New thread without project',
-      icon: <SquarePen />,
-      group: 'Actions',
-      onSelect: () => onNewChat(UNASSIGNED_PROJECT),
+      onSelect: () => onNewChat(directNewThreadTarget ?? UNASSIGNED_PROJECT),
     }] : []),
     ...(!editorView ? [{
       id: 'choose-project',
@@ -116,7 +110,7 @@ export function NewChatDialog({
     group: 'Projects',
     icon: <Folder />,
     trailingContent: projectLocationHint(project, projects),
-    onSelect: () => onNewChat(project.id),
+    onSelect: () => onNewChat(project.id, true),
   }))
   if (choosingProject) {
     projectItems.push({ id: 'add-project', label: 'Add project', icon: <FolderPlus />, group: projects.length ? 'Actions' : 'No projects yet', onSelect: onAddProject })
