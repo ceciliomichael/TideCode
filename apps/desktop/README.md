@@ -1,4 +1,4 @@
-# TideCode V2 desktop
+# TideCode desktop
 
 Electron desktop application with a React and TypeScript renderer and source-owned SoftSurfaceUI components. Chat history, workspace settings and provider configuration are stored locally in `%USERPROFILE%\.tidecode` (without a v2 subdirectory). On Windows, closing the main window stops active AI work and hides it to the TideCode tray; explicit Quit exits the app.
 
