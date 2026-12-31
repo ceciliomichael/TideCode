@@ -590,6 +590,13 @@ async function run() {
     await command("$TideDockFixture = 'KEPT'; Write-Output ('DOCK=' + $TideDockFixture)");await output('DOCK=KEPT')
     await addTab();await waitFor(()=>opens.length===2,'Second shell created');await output('PS ');await selectTab(1)
     const originalTabs=await tabOrder(), originalOpens=opens.length, originalEnds=ends.length
+    const checkTabDivider=async()=>{
+      const result=await js(q=>[...document.querySelectorAll(q+' [data-terminal-tab]')].map(tab=>({selected:tab.dataset.selected,color:getComputedStyle(tab).borderBottomColor,height:tab.getBoundingClientRect().height})),selector)
+      assert.equal(result.find(t=>t.selected==='true').color,'rgba(0, 0, 0, 0)','Active terminal tab has no bottom divider')
+      assert.notEqual(result.find(t=>t.selected==='false').color,'rgba(0, 0, 0, 0)','Inactive tab retains divider')
+      assert.ok(result.every(t=>t.height===40),'Tab header height remains unchanged')
+    }
+    await checkTabDivider();await selectTab(2);await checkTabDivider();await selectTab(1)
     await js(q=>{window.dockPane=document.querySelector(q)},activePane)
     const retained=async()=>{assert.deepEqual(await tabOrder(),originalTabs);assert.equal(opens.length,originalOpens);assert.equal(ends.length,originalEnds);assert.ok(await js(q=>window.dockPane===document.querySelector(q),activePane),'Same xterm pane retained across dock changes')}
     const original=await rects()

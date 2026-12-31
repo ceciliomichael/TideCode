@@ -38,9 +38,11 @@
 
 .title { display: flex; align-items: center; gap: 6px; font-size: var(--ss-font-size-small); }
 .header > [data-ss-tooltip-trigger] { margin-inline-start: auto; }
-.tabHeader { display: flex; flex: none; height: 40px; min-width: 0; box-sizing: border-box; border-bottom: 1px solid var(--ss-line); }
+.tabHeader { display: flex; flex: none; height: 40px; min-width: 0; box-sizing: border-box; box-shadow: inset 0 -1px var(--ss-line); }
 .tabStrip { --ss-scrollbar-size: var(--ss-tab-scrollbar-size, 3px); display: flex; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
-.tab { position: relative; display: flex; flex: none; min-width: 128px; max-width: 320px; border-inline-end: 1px solid var(--ss-line); background: var(--ss-panel); user-select: none; }
+.tab { position: relative; display: flex; flex: none; min-width: 128px; max-width: 320px; border-inline-end: 1px solid var(--ss-line); border-block-end: 1px solid var(--ss-line); background: var(--ss-panel); user-select: none; }
+/* Keep the selected tab continuous with the terminal content, not the header line. */
+.tab[data-selected="true"] { border-block-end-color: transparent; }
 .tab[data-selected="false"]:hover { background: var(--ss-hover); }
 .tab[data-selected="true"]::before { content: ''; position: absolute; z-index: 1; inset-block-start: 0; inset-inline: 0; border-block-start: 2px solid color-mix(in srgb, var(--ss-text) 60%, transparent); pointer-events: none; }
 .tab[data-moving="true"] { opacity: .4; }
@@ -55,7 +57,7 @@
 .closeCell { display: grid; place-items: center; flex: 0 0 36px; }
 .closeCell .tabClose.tabClose { width: 26px; min-width: 0; height: 26px; min-height: 0; padding: 0; color: var(--ss-muted); }
 .closeCell .tabClose.tabClose > svg { width: 14px; height: 14px; }
-.tabActions { display: flex; flex: none; align-items: center; padding-inline: 4px 8px; gap: 2px; background: var(--ss-panel); }
+.tabActions { display: flex; flex: none; align-items: center; padding-inline: 4px 8px; gap: 2px; background: var(--ss-panel); border-block-end: 1px solid var(--ss-line); }
 .panel[data-dock="side"] :is(.tabActions,.promptSideActions) { --ss-control-height-sm: var(--editor-chat-header-control-size, 26px); --ss-icon-size-sm: var(--terminal-side-icon-size, 16px); --ss-icon-button-radius: var(--terminal-side-icon-radius, 8px); }
 .sideActions { display: flex; align-items: center; flex: none; gap: 2px; }
 .promptSideActions { display: flex; align-items: center; margin-inline-start: auto; gap: 2px; }
