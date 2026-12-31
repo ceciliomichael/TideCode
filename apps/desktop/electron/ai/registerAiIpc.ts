@@ -184,16 +184,38 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     if (!planEnabled(profile.tokens) || profile.tokens!.expiresAt <= Date.now()) throw new Error('ChatGPT access needs renewal. Sign in again or retry shortly.')
     return profile.tokens!.access
   }
+  let catalogRefresh: {profileId:string;token:string;controller:AbortController;promise:Promise<AiProviderState>} | undefined
   async function refreshCatalog() {
-    const profile = active()
-    if (!profile || !planEnabled(profile.tokens)) { clearCatalog(); return snapshot() }
-    const models = reconcileModels(profile.cachedModels ?? [], await listModels(await access(profile)))
-    catalog = models; catalogProfile = profile.id; profile.cachedModels = models
-    if (profile.enabledModels) {
-      profile.enabledModels = profile.enabledModels.filter(id => models.some(model => model.id === id))
-    }
-    await persist()
-    return snapshot()
+    const source = await exclusive(async () => {
+      const profile = active()
+      if (!profile || !planEnabled(profile.tokens)) { clearCatalog(); return undefined }
+      return {profileId:profile.id, token:await access(profile)}
+    })
+    if (!source || closing) return snapshot()
+    if (catalogRefresh?.profileId===source.profileId && catalogRefresh.token===source.token) return catalogRefresh.promise
+    catalogRefresh?.controller.abort()
+    const controller=new AbortController()
+    // Model discovery is a network read, not a credential mutation. In
+    // particular, do not lock out the first send/resend after a dev reload.
+    const promise=(async()=>{
+      const discovered=await listModels(source.token,controller.signal)
+      if(closing||controller.signal.aborted)return snapshot()
+      return exclusive(async()=>{
+        // Re-read under the write lock and merge with any changes made while
+        // the request was in flight. Never adopt a different account's result.
+        const profile=active()
+        if(closing||controller.signal.aborted||!profile||profile.id!==source.profileId||profile.tokens?.access!==source.token)return snapshot()
+        const models=reconcileModels(profile.cachedModels??[],discovered)
+        const enabled=profile.enabledModels?.filter(id=>models.some(model=>model.id===id))
+        const changed=JSON.stringify(profile.cachedModels)!==JSON.stringify(models)||JSON.stringify(profile.enabledModels)!==JSON.stringify(enabled)
+        catalog=models;catalogProfile=profile.id;profile.cachedModels=models
+        if(enabled)profile.enabledModels=enabled
+        if(changed)await persist()
+        return snapshot()
+      })
+    })()
+    catalogRefresh={...source,controller,promise}
+    try{return await promise}finally{if(catalogRefresh?.promise===promise)catalogRefresh=undefined}
   }
   function handle<T>(name: string, action: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) {
     ipcMain.handle(`tidecode:ai:${name}`, async (event, ...args): Promise<AiResult<T>> => {
@@ -264,7 +286,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     if (warning) throw new Error('Signed out locally. Remote revocation could not be confirmed; disconnect TideCode in ChatGPT Settings.')
     return snapshot()
   }))
-  handle('refresh-models', async () => exclusive(async () => { await load(); return refreshCatalog() }))
+  handle('refresh-models', async () => refreshCatalog())
   handle('save-custom-provider', async (_event, raw) => exclusive(async () => {
     await load()
     const input = validateCustomInput(raw)
@@ -949,6 +971,7 @@ export function registerAiIpc(rendererUrl: string, history: ChatStore, rootForPr
     stopWork,
     async close() {
       closing = true
+      catalogRefresh?.controller.abort()
       for (const refresh of customRefreshes.values()) refresh.controller.abort()
       pendingSignIn?.abort()
       const stopping = stopWork()
