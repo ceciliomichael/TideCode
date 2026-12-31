@@ -72,3 +72,5 @@ Maintain documentation selectively; read and update only what is relevant. Prefe
 ## TideCode V2 UI rules
 
 - Use SoftSurfaceUI as the default UI component system in TideCode V2. Check `docs/softsurface/llms-quickstart.txt` and the installed component source before introducing a UI primitive. Install missing components through its CLI, then compose or customize the source-owned components and shared tokens when possible. Create project-specific components for real product-specific responsibilities, not duplicate UI primitives.
+
+- Text-adjacent UI icons must match the adjacent label's font size (1em square) and be vertically centered with its text, using the title for multi-line rows. Preserve independent icon-only hit targets and intentionally sized artwork. See [UI conventions](docs/design/styling.md).

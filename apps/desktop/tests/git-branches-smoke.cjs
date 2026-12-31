@@ -57,6 +57,18 @@ app.whenReady().then(async()=>{
  assert.ok(Math.abs(layout.descriptionLeft-layout.iconLeft)<1,'Description aligns beneath icon')
  assert.ok(Math.abs(layout.iconCenter-layout.titleCenter)<1,'Icon aligns with first row')
  assert.ok(layout.titleLeft>layout.iconLeft&&layout.descriptionTop>=layout.iconBottom-.5,'Second row begins below icon and title')
+ for (const zoom of [1, 1.25, 1.5]) {
+   win.webContents.setZoomFactor(zoom)
+   await wait(80)
+   const icons=await js(()=>[...document.querySelectorAll('dialog[open] [data-command-icon] > svg')].map(svg=>{
+     const label=svg.closest('[role="option"]').querySelector('[data-command-label]')
+     const glyph=svg.getBoundingClientRect(),text=label.getBoundingClientRect()
+     return {label:label.textContent,font:parseFloat(getComputedStyle(label).fontSize),width:parseFloat(getComputedStyle(svg).width),height:parseFloat(getComputedStyle(svg).height),offset:glyph.top+glyph.height/2-text.top-text.height/2}
+   }))
+   assert.ok(icons.length>=3)
+   for(const icon of icons) assert.ok(Math.abs(icon.width-icon.font)<.2&&Math.abs(icon.height-icon.font)<.2&&Math.abs(icon.offset)<1,JSON.stringify({zoom,...icon}))
+ }
+ win.webContents.setZoomFactor(1)
 
  assert.equal(await js(()=>!!document.querySelector('[role="group"][aria-label="Remote branches"]')),true)
  assert.equal(await js(()=>!!document.querySelector('[role="option"][aria-label="origin/main"]')),true)

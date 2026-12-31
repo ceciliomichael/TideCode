@@ -90,14 +90,15 @@
   cursor: not-allowed;
 }
 .icon {
-  width: 18px;
-  height: 18px;
+  width: 1em;
+  height: 1em;
   flex: none;
   display: grid;
   place-items: center;
   color: var(--ss-muted);
 }
 .icon > svg {
+  display: block;
   width: 1em;
   height: 1em;
 }
@@ -162,6 +163,8 @@
 }
 .trailing > svg {
   display: block;
+  width: 1em;
+  height: 1em;
 }
 .label mark {
   color: inherit;

@@ -45,23 +45,6 @@
   min-height: 44px;
 }
 
-.palette :global([data-command-icon]:has(svg)) {
-  width: 16px;
-  height: 16px;
-}
-.palette :global([data-command-icon] > svg) {
-  width: 16px;
-  height: 16px;
-}
-/* Descriptive results keep the primary glyph in the title row. */
-.palette :global([data-command-primary] > [data-command-icon]:has(svg)),
-.palette :global([data-command-primary] > [data-command-icon] > svg) {
-  width: 20px;
-  height: 20px;
-}
-
-.palette :global([data-command-trailing] > svg) { width: 16px; height: 16px; }
-
 .palette :global([role="group"] + [role="group"]) {
   margin-top: 8px;
 }
