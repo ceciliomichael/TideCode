@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
   win.webContents.reload(); await filter('Projects: Beta')
   await label('Projects: Beta')
   const groupOrder=()=>js(()=>[...document.querySelectorAll('dialog[open] [role="group"]')].map(el=>el.getAttribute('aria-label')))
-  assert.deepEqual(await groupOrder(),['Actions','Show','Your projects'])
+  assert.deepEqual(await groupOrder(),['Actions','Your projects'])
   await projectPicker(a.id); await filter('Projects: Alpha')
   await click('button','Saved Alpha conversation'); await content('Saved Alpha conversation')
   await label('Filter threads'); await click('[role="menuitem"]','All threads'); await filter('Projects (All threads)'); await content('Saved Alpha conversation')

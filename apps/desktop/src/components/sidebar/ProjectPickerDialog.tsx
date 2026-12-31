@@ -39,7 +39,7 @@ export function ProjectPickerDialog({
       ...filter,
       current: selectedId === filter.id,
       icon: selectedId === filter.id ? <Check /> : filter.icon,
-      group: 'Show',
+      group: 'Actions',
       onSelect: () => onSelect(filter.id),
     })))
   }
