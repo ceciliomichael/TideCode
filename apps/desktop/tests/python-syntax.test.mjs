@@ -107,3 +107,49 @@ test('Python List and Read have disjoint scope; Delete is discoverable and handl
   assert.equal(await readFile(path.join(root,'recycled','hello.txt'),'utf8'),'Hello')
 })
 
+
+
+test('Source-owned parser preserves CRLF, Unicode and exact multiline tool receipts', async () => {
+  const calls = []
+  const dispatch = async (name, args, signal, options) => {
+    calls.push({ name, args, options })
+    return args
+  }
+  const source = [
+    'payload = r"""div { color: red; }',
+    'C:\\Users\\Admin\\notes',
+    '雪 😀',
+    '"""',
+    'decoded = "\\u2603\\U0001f600\\x41\\101"',
+    'for path in ["app.css", "view.tsx"]:',
+    '    tools.create_file(path=path, content=payload)',
+    'return tools.read(path=decoded), tools.read(path="app.css")',
+  ].join('\r\n')
+  const result = await executePythonCodeMode(source, dispatch, signal())
+  assert.deepEqual(result, [{ path: '☃😀AA' }, { path: 'app.css' }])
+  const literal = 'div { color: red; }\nC:\\Users\\Admin\\notes\n雪 😀\n'
+  assert.deepEqual(calls, [
+    { name: 'create_file', args: { path: 'app.css', content: literal }, options: undefined },
+    { name: 'create_file', args: { path: 'view.tsx', content: literal }, options: undefined },
+    { name: 'read', args: { path: '☃😀AA' }, options: undefined },
+    { name: 'read', args: { path: 'app.css' }, options: undefined },
+  ])
+})
+
+test('Source-owned parser rejects malformed final syntax and bounded pathological input before dispatch', async () => {
+  let calls = 0
+  const invalid = [
+    'tools.create_file(path="x", content="ok")\nreturn tools.read(path="x"',
+    'tools.read(path=".")\nreturn ' + '('.repeat(120) + '1' + ')'.repeat(120),
+    'tools.read(path=".")\nreturn ' + '1+'.repeat(300) + '1',
+    'tools.read(path=".")\nreturn tools.read.constructor()',
+    'tools.read(path=".")\nreturn tools.read(**{"path":"a"},path="b")',
+  ]
+  for (const code of invalid) {
+    const result = await executePythonCodeMode(code, async () => { calls++; return {} }, signal())
+    assert.equal(result.status, 'error', code)
+    assert.match(result.message, /Python tool code, line \d+, column \d+:/)
+  }
+  assert.equal(calls, 0)
+})
+

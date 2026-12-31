@@ -15,7 +15,6 @@
     "@ai-sdk/openai": "4.0.143",
     "@ai-sdk/openai-compatible": "3.0.111",
     "@fontsource-variable/google-sans-flex": "^5.3.5",
-    "@lezer/python": "1.1.19",
     "@modelcontextprotocol/client": "2.6.0",
     "@shikijs/langs": "4.6.0",
     "@shikijs/monaco": "4.6.0",
