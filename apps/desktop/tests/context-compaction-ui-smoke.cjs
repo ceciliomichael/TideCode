@@ -88,7 +88,7 @@ app.whenReady().then(async()=>{
     try{await until(()=>js(text=>{const option=[...document.querySelectorAll('[role="option"]')].find(el=>el.getClientRects().length&&el.textContent.trim().includes(text));if(!option)return false;option.click();return true},text),name+' '+text)}
     catch(error){console.log('picker state',await js(()=>({options:[...document.querySelectorAll('[role="option"]')].filter(el=>el.getClientRects().length).map(el=>el.textContent),dialog:document.querySelector('dialog[open]')?.innerText})));throw error}
   }
-  const settings=()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')??'{}'))
+  const settings=()=>js(async ()=>(await window.tidecodeSettings.read()).value)
   const config=async()=>{await nav('Configurations');await label('Configure context compaction')}
   await nav('Configurations')
   const cards=await until(()=>js(()=>{
@@ -120,7 +120,7 @@ app.whenReady().then(async()=>{
   await label('Close dialog')
   await click('button','Back to app')
   await win.webContents.reload()
-  await until(()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')??'{}').contextCompaction?.thresholdTokens===8192),'settings persisted after reload')
+  await until(()=>js(async ()=>(await window.tidecodeSettings.read()).value.contextCompaction?.thresholdTokens===8192),'settings persisted after reload')
   await label('Add project')
   await until(()=>js(()=>document.querySelector('[aria-label="Conversation"]')?.innerText.includes('Start a conversation in Alpha')),'project selected')
   // Measure actual command footer ink at browser zooms in both application themes.

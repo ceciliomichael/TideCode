@@ -56,6 +56,7 @@ async function mainHarness(platform = 'win32', trayAvailable = true, instanceLoc
     './projects/registerProjectIpc': {
       registerProjectIpc: () => ({ flushWorkspaceState: async () => effects.push('flush'), closeTerminals: () => effects.push('closeTerminals') }),
     },
+    './projects/registerAppSettingsIpc': { registerAppSettingsIpc: () => async () => effects.push('flushSettings') },
     './chat/chatStore': { ChatStore: class { close() { effects.push('closeHistory') } } },
     './chat/registerChatIpc': { registerChatIpc() {} },
     './ai/terminal/processes': { AiTerminalProcesses: class {} },
@@ -118,7 +119,7 @@ test('window close stops work then hides without permanently disposing reusable 
   await new Promise(setImmediate)
   await new Promise(setImmediate)
   assert.ok(prevented)
-  for (const step of ['destroyTray', 'closeTerminals', 'flush', 'closeMcp', 'closeAi', 'closeHistory', 'quit']) assert.ok(h.effects.includes(step), step)
+  for (const step of ['destroyTray', 'closeTerminals', 'flush', 'flushSettings', 'closeMcp', 'closeAi', 'closeHistory', 'quit']) assert.ok(h.effects.includes(step), step)
 })
 
 test('failed tray construction does not trap the user in a hidden process', async () => {

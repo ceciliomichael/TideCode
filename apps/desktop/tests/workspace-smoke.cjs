@@ -918,7 +918,7 @@ app.whenReady().then(async () => {
   const selectView = async (label, value) => {
     await click('Settings')
     await clickText('button', label)
-    assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).workspaceView"), value)
+    assert.equal(await js("(async()=>(await window.tidecodeSettings.read()).value.workspaceView )()"), value)
     await clickText('button', 'Back to app')
   }
   const dialogTextHas = value => js(`document.querySelector('dialog[open]').textContent.includes(${JSON.stringify(value)})`)
@@ -1476,7 +1476,7 @@ app.whenReady().then(async () => {
         await mouse('mouseMoved',1,1)
         await until("getComputedStyle("+fastButton+").backgroundColor==="+JSON.stringify(neutral),'Fast hover clears when leaving')
         await clickText(group+' [role="option"]','Fast')
-        await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).chatServiceTier==='fast'",'Fast selection saved')
+        await until("(async()=>(await window.tidecodeSettings.read()).value.chatServiceTier==='fast' )()",'Fast selection saved')
         await win.webContents.reload()
         await until("!!document.querySelector('button[aria-label=\"Reasoning effort\"]')",'Reasoning restores on reload')
         await checkTier('Fast')
@@ -2201,7 +2201,7 @@ app.whenReady().then(async () => {
         await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Debug')).click()`)
         await until(`!!document.querySelector('[aria-label="Show internal discovery"]')`,'Debug settings available')
         await clickText('[aria-label="Show internal discovery"] button',value?'On':'Off')
-        await until(`JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowDiscovery===${value}`,'Debug toggle persists')
+        await until(`(async()=>(await window.tidecodeSettings.read()).value.debugShowDiscovery===${value} )()`,'Debug toggle persists')
         await clickText('button','Back to app')
         await until(`!!${lastActivity}.querySelector('[data-activity-kind=work] > button')`,'Return to chat')
         await js(`(()=>{const button=${lastActivity}.querySelector('[data-activity-kind=work] > button');if(button.getAttribute('aria-expanded')!=='true')button.click()})()`)
@@ -2222,7 +2222,7 @@ app.whenReady().then(async () => {
 
       await win.webContents.reload()
       await until(`document.querySelector('[aria-label=Conversation]')?.textContent.includes('The route was found.')`,'History restored with debug enabled')
-      assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowDiscovery"),true)
+      assert.equal(await js("(async()=>(await window.tidecodeSettings.read()).value.debugShowDiscovery )()"),true)
       await js(`${lastActivity}.querySelector('[data-activity-kind=work] > button').click()`)
       await until(`${lastActivity}.querySelectorAll('[data-activity-kind=discovery]').length===2`,'Discovery visibility restores on reload')
       await debugSetting(false)
@@ -2244,7 +2244,7 @@ app.whenReady().then(async () => {
         await js(`[...document.querySelectorAll('[aria-label="Settings navigation"] [data-sidebar-item]')].find(el=>el.textContent.startsWith('Debug')).click()`)
         await until(`!!document.querySelector('[aria-label="Show failed tool calls"]')`,'Failed-call debug setting available')
         await clickText('[aria-label="Show failed tool calls"] button',value?'On':'Off')
-        await until(`JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).debugShowFailedCalls===${value}`,'Failed-call setting persists')
+        await until(`(async()=>(await window.tidecodeSettings.read()).value.debugShowFailedCalls===${value} )()`,'Failed-call setting persists')
         await clickText('button','Back to app')
         await until(`!!${lastActivity}.querySelector('[data-activity-kind=work] > button')`,'Return from Debug')
         await js(`(()=>{const b=${lastActivity}.querySelector('[data-activity-kind=work] > button');if(b.getAttribute('aria-expanded')!=='true')b.click()})()`)
@@ -2301,18 +2301,18 @@ app.whenReady().then(async () => {
       await click('New chat')
       assert.ok(await js(`!!document.querySelector('[data-command-id="new-thread"]')`),'Active project supplies direct New thread with All threads filter')
       await clickText('[data-command-id]','New thread')
-      await until(`!!document.querySelector('button[aria-label="Projects: Alpha"]') && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'Direct New thread creates an empty composer in Alpha')
+      await until(`!!document.querySelector('button[aria-label="Projects (All threads)"]') && document.body.innerText.includes("Start a conversation in Alpha") && ![...document.querySelectorAll('[aria-label="You"]')].some(el=>el.getClientRects().length)`,'Direct New thread creates an Alpha draft and preserves the All threads filter')
       assert.deepEqual(errors,[])
       console.log('PASS: Code Mode real Windows UI, chronological receipts, hidden discovery with merged Thinking, readable MCP field lists, provider loop and history')
       app.exit(0);return
     }
     if (process.argv.includes('--editor-wrap-default-only')) {
-      const stored=()=>js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1'))")
+      const stored=()=>js("(async()=>(await window.tidecodeSettings.read()).value )()")
       assert.equal((await stored()).editorWordWrap,true,'Fresh launch wraps by default before any file opens')
-      // Simulate an older auto-persisted Off default. The migration runs once.
-      await js("(()=>{const s=JSON.parse(localStorage.getItem('tidecode.app-settings.v1'));s.editorWordWrap=false;delete s.editorWordWrapPreferenceVersion;localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(s))})()")
+      // The old renderer-local setting must never override the canonical fresh profile.
+      await js("localStorage.setItem('tidecode.app-settings.v1',JSON.stringify({editorWordWrap:false,editorWordWrapPreferenceVersion:1}))")
       await win.webContents.reload()
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===true",'Old default migrates to On before opening a file')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.editorWordWrap===true )()",'Legacy localStorage cannot override the fresh profile before opening a file')
       await until("!!Array.from(document.querySelectorAll('button[aria-label=\x22Settings\x22]')).find(el=>el.getClientRects().length)",'Workspace ready after migration')
       await selectView('Editor View','editor')
       writeFileSync(path.join(alpha,'wrap-fixture.ts'),'const value = "'+'wrap text '.repeat(180)+'end";')
@@ -2325,11 +2325,11 @@ app.whenReady().then(async () => {
       await until("document.querySelectorAll("+JSON.stringify(rendered)+").length>1",'First mounted code editor wraps the long logical line')
       await click('Settings')
       await clickText('[aria-label="Word wrap"] button','Off')
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===false",'Explicit Off saved')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.editorWordWrap===false )()",'Explicit Off saved')
       await clickText('button','Back to app')
       await until("document.querySelectorAll("+JSON.stringify(rendered)+").length===1",'Turning Off unwraps the open editor')
       await win.webContents.reload()
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).editorWordWrap===false",'Explicit Off persists after restart')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.editorWordWrap===false )()",'Explicit Off persists after restart')
       await until("!!Array.from(document.querySelectorAll('button[aria-label=\x22Settings\x22]')).find(el=>el.getClientRects().length)",'Workspace ready after restart')
       await until("!!document.querySelector("+JSON.stringify(row)+")",'Project after reload')
       if(!await js("!!document.querySelector("+JSON.stringify(rendered)+")"))await js("document.querySelector("+JSON.stringify(row)+").click()")
@@ -3609,7 +3609,7 @@ app.whenReady().then(async () => {
       await clickText('dialog[open] [role=option]','Medium')
       await clickText('dialog[open] button','Save')
       await until("document.querySelector('[aria-label=\"Configure Git commit and pull request\"]').textContent.includes('ChatGPT · GPT-6.1 Sol · Medium')", 'Configuration card reflects independent model and effort')
-      const config = await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel")
+      const config = await js("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel )()")
       assert.deepEqual(config,{profileId:afterFailure.profiles[0].id,modelId:'gpt-6.1-sol',effort:'medium'})
       await nav('Models'); await nav('Configurations')
       await until("document.querySelector('[aria-label=\"Configure Git commit and pull request\"]').textContent.includes('GPT-6.1 Sol')", 'Task choice survives navigating settings')
@@ -3732,7 +3732,7 @@ app.whenReady().then(async () => {
         await type('Search models','Git fixture custom')
         await clickText('[role=option]','fixture/model')
         await clickText('dialog[open] button','Save')
-        await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel.profileId==="+JSON.stringify(customId),'Custom configuration saved')
+        await until("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel.profileId==="+JSON.stringify(customId)+" )()",'Custom configuration saved')
         await click('Back to app')
         await click('Refresh source control');await waitCommit()
         await click('Commit actions')
@@ -3832,10 +3832,10 @@ app.whenReady().then(async () => {
         app.exit(0);return
       }
       await click('Clear model')
-      assert.deepEqual(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel"),config,'Clear stays a draft until Save')
+      assert.deepEqual(await js("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel )()"),config,'Clear stays a draft until Save')
       assert.deepEqual(await js("document.querySelector('dialog[open]').getBoundingClientRect().toJSON()"),setupBounds,'Clearing model keeps dialog geometry')
       await clickText('dialog[open] button','Save')
-      await until("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).gitTaskModel === null",'Clear action saves an unconfigured model without Reset')
+      await until("(async()=>(await window.tidecodeSettings.read()).value.gitTaskModel === null )()",'Clear action saves an unconfigured model without Reset')
       if (process.argv.includes('--configuration-preview-only')) {
         assert.deepEqual(errors, [])
         console.log('PASS: Configuration preview with real model catalog, independent saved settings, dialog and no AI generation')
@@ -3850,7 +3850,7 @@ app.whenReady().then(async () => {
         return label('Model')==='GPT-6.2 Astra' && label('Reasoning effort')==='Extra High' && label('Approval mode')==='Approve for me';
       })()`
       await until(savedComposer,'Non-default composer choices selected')
-      await until(`(() => {const saved=JSON.parse(localStorage.getItem('tidecode.app-settings.v1'));return saved.chatModelSelection.model==='gpt-6.2-astra'&&saved.chatModelSelection.effort==='xhigh'&&saved.chatApprovalMode==='Approve for me'})()`,'Composer preferences persisted')
+      await until(`(async () => {const saved=(await window.tidecodeSettings.read()).value;return saved.chatModelSelection.model==='gpt-6.2-astra'&&saved.chatModelSelection.effort==='xhigh'&&saved.chatApprovalMode==='Approve for me'})()`,'Composer preferences persisted')
       let releaseModels
       modelRefreshHold = new Promise(resolve => { releaseModels=resolve })
       try {
@@ -4090,10 +4090,10 @@ app.whenReady().then(async () => {
       const settingsScale = await settingsGeometry()
       assert.deepEqual(settingsScale.fonts, ['17px', '14px', '13px', '14px'])
       assert.ok(settingsScale.tabHeight >= 26 && settingsScale.tabHeight <= 28 && settingsScale.languageHeight >= 32 && settingsScale.languageHeight <= 34 && settingsScale.fit, 'Settings controls use compact consistent geometry')
-      const appearanceBefore = await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1') || '{}').appearance || 'system'")
+      const appearanceBefore = await js("(async()=>(await window.tidecodeSettings.read()).value.appearance || 'system' )()")
       for (const theme of ['Dark', 'Light']) {
         await clickText('[aria-label="Settings content"] button', theme)
-        assert.equal(await js("JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).appearance"), theme.toLowerCase())
+        assert.equal(await js("(async()=>(await window.tidecodeSettings.read()).value.appearance )()"), theme.toLowerCase())
         assert.deepEqual(await settingsGeometry(), settingsScale, 'Settings scale is stable across themes')
       }
       await clickText('[aria-label="Settings content"] button', appearanceBefore[0].toUpperCase() + appearanceBefore.slice(1))

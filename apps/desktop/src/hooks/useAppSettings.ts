@@ -1,78 +1,6 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
-import { normalizeTaskModelSelection } from '../shared/chatModelPreference'
-import type { WorkspaceView } from '../shared/workspaceState'
-import { approvalModes, type ApprovalMode, type AiModelSelection, type AiTaskModelSelection, type ServiceTier } from '../shared/ai'
-
-import { defaultContextCompaction, normalizeContextCompaction, type ContextCompactionSettings } from '../shared/contextCompaction'
-
-export type Appearance = 'light' | 'dark' | 'system'
-export type AppLanguage = 'en-US' | 'en-GB' | 'fil-PH'
-export type FollowUpBehavior = 'queue' | 'steer'
-
-export interface AppSettings {
-  workspaceView: WorkspaceView
-  appearance: Appearance
-  language: AppLanguage
-  followUpBehavior: FollowUpBehavior
-  editorWordWrap: boolean
-  sendMessageOnEnter: boolean
-  chatModelSelection: AiModelSelection
-  defaultChatModel: AiTaskModelSelection | null
-  gitTaskModel: AiTaskModelSelection | null
-  contextCompaction: ContextCompactionSettings
-  chatApprovalMode: ApprovalMode
-  chatServiceTier: ServiceTier
-  debugShowDiscovery: boolean
-  debugShowFailedCalls: boolean
-}
-
-const STORAGE_KEY = 'tidecode.app-settings.v1'
-// Old releases persisted the default Off even without an explicit selection.
-// Apply the new default once, then retain deliberate On/Off choices.
-const editorWordWrapPreferenceVersion = 1
-const defaults: AppSettings = {
-  workspaceView: 'chat',
-  appearance: 'light',
-  language: 'en-US',
-  followUpBehavior: 'queue',
-  editorWordWrap: true,
-  sendMessageOnEnter: true,
-  chatModelSelection: { model: '', effort: '' },
-  defaultChatModel: null,
-  gitTaskModel: null,
-  contextCompaction: defaultContextCompaction,
-  chatApprovalMode: 'Manual',
-  chatServiceTier: 'standard',
-  debugShowDiscovery: false,
-  debugShowFailedCalls: false,
-}
-
-function loadSettings(): AppSettings {
-  try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')
-    const selection = stored?.chatModelSelection
-    const validModel = typeof selection?.model === 'string' && selection.model.length <= 256
-    return {
-      workspaceView: stored?.workspaceView === 'editor' ? 'editor' : 'chat',
-      appearance: ['light', 'dark', 'system'].includes(stored?.appearance) ? stored.appearance : defaults.appearance,
-      language: ['en-US', 'en-GB', 'fil-PH'].includes(stored?.language) ? stored.language : defaults.language,
-      followUpBehavior: ['queue', 'steer'].includes(stored?.followUpBehavior) ? stored.followUpBehavior : defaults.followUpBehavior,
-      editorWordWrap: stored?.editorWordWrapPreferenceVersion === editorWordWrapPreferenceVersion && typeof stored.editorWordWrap === 'boolean'
-        ? stored.editorWordWrap : defaults.editorWordWrap,
-      sendMessageOnEnter: typeof stored?.sendMessageOnEnter === 'boolean' ? stored.sendMessageOnEnter : defaults.sendMessageOnEnter,
-      chatModelSelection: validModel ? { model: selection.model, effort: typeof selection.effort === 'string' && selection.effort.length <= 32 ? selection.effort : '' } : defaults.chatModelSelection,
-      defaultChatModel: normalizeTaskModelSelection(stored?.defaultChatModel),
-      gitTaskModel: normalizeTaskModelSelection(stored?.gitTaskModel),
-      contextCompaction: normalizeContextCompaction(stored?.contextCompaction),
-      chatApprovalMode: approvalModes.find(mode => mode === stored?.chatApprovalMode) ?? defaults.chatApprovalMode,
-      chatServiceTier: stored?.chatServiceTier === 'fast' ? 'fast' : 'standard',
-      debugShowDiscovery: stored?.debugShowDiscovery === true,
-      debugShowFailedCalls: stored?.debugShowFailedCalls === true,
-    }
-  } catch {
-    return defaults
-  }
-}
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { defaultAppSettings, normalizeAppSettings, type AppSettings, type Appearance } from '../shared/appSettings'
+export type { AppSettings, Appearance, AppLanguage, FollowUpBehavior } from '../shared/appSettings'
 
 declare global {
   interface Window {
@@ -81,9 +9,28 @@ declare global {
 }
 
 export function useAppSettings() {
-  const [settings, setSettings] = useState(loadSettings)
+  const [settings, setSettings] = useState(defaultAppSettings)
+  const [settingsReady, setSettingsReady] = useState(!window.tidecodeSettings)
+  const current = useRef(settings)
+
+  useEffect(() => {
+    const bridge = window.tidecodeSettings
+    if (!bridge) return // Browser previews use fresh, session-only settings.
+    let active = true
+    void bridge.read().then(result => {
+      if (!active) return
+      if (result.ok) {
+        current.current = result.value
+        setSettings(result.value)
+      } else console.error(result.message)
+    }).catch(error => { console.error('Failed to load settings', error) }).finally(() => {
+      if (active) setSettingsReady(true)
+    })
+    return () => { active = false }
+  }, [])
 
   useLayoutEffect(() => {
+    if (!settingsReady) return
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const root = document.documentElement
     function apply() {
@@ -109,19 +56,16 @@ export function useAppSettings() {
       media.removeEventListener('change', apply)
       delete root.dataset.themeSwitching
     }
-  }, [settings.appearance])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, editorWordWrapPreferenceVersion }))
-    } catch {
-      // Settings remain usable for this session if storage is unavailable.
-    }
-  }, [settings])
+  }, [settings.appearance, settingsReady])
 
   function updateSettings(patch: Partial<AppSettings>) {
-    setSettings((previous) => ({ ...previous, ...patch }))
+    const next = normalizeAppSettings({ ...current.current, ...patch })
+    current.current = next
+    setSettings(next)
+    void window.tidecodeSettings?.write(next).then(result => {
+      if (!result.ok) console.error(result.message)
+    }).catch(error => console.error('Failed to save settings', error))
   }
 
-  return { settings, updateSettings }
+  return { settings, updateSettings, settingsReady }
 }

@@ -107,6 +107,8 @@ function normalize(value: unknown, known: ReadonlySet<string>): WorkspaceState {
       ? state.activeChatId : null,
   }
 
+  const filter = state.chatFilterId
+  if (typeof filter === 'string' && (filter === 'all' || filter === 'archived' || known.has(filter))) normalized.chatFilterId = filter
   const chatTabs = normalizeChatTabs(state.editorChatTabs, known, normalized.projectId)
   if (chatTabs) normalized.editorChatTabs = chatTabs
 

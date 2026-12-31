@@ -47,7 +47,7 @@ const streamPaintInterval = 33
 const maxBufferedStreamDeltas = 256
 const maxBufferedStreamCharacters = 64 * 1024
 interface StreamPaintBatch { runId: string; events: ChatStreamDelta[] }
-export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void, approvalMode:ApprovalMode='Manual', contextCompaction:ContextCompactionSettings=defaultContextCompaction) {
+export function useConversations(initialProjects: ChatProject[], initialProjectId: string | null, editorView = false, initialChatId?: string | null, initialChatTabs = emptyChatTabs, editorChatOpen = true, onLastTabClosed?: () => void, approvalMode:ApprovalMode='Manual', contextCompaction:ContextCompactionSettings=defaultContextCompaction, initialChatFilterId?: string) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const history = window.tidecodeChatHistory
   const [historyReady, setHistoryReady] = useState(!history)
@@ -106,8 +106,12 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   const retainedHistories = useRef(new Map<string, readonly ChatMessage[]>())
   const selectedHistory = useRef<string | null>(null)
   const [projects, setProjects] = useState(initialProjects)
-  const [projectId, setProjectId] = useState(() =>
-    initialProjectId && initialProjects.some(project => project.id === initialProjectId) ? initialProjectId : ALL_PROJECTS)
+  const [projectId, setProjectId] = useState(() => {
+    const initialFilter = initialChatFilterId ?? initialProjectId
+    return initialFilter && (initialFilter === ARCHIVED_PROJECT || initialFilter === ALL_PROJECTS || initialProjects.some(project => project.id === initialFilter)) ? initialFilter : ALL_PROJECTS
+  })
+  const [workspaceProjectId, setWorkspaceProjectId] = useState(() =>
+    initialProjectId && initialProjects.some(project => project.id === initialProjectId) ? initialProjectId : UNASSIGNED_PROJECT)
   const [activeId, setActiveId] = useState<string | null>(initialChatId ?? null)
   const branching = useRef(false)
   const branchLocation = useRef({activeId,editorView})
@@ -138,12 +142,13 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       if (location.activeId === (initialChatId ?? null)) {
         const project = saved?.projectId ?? initialProjectId ?? UNASSIGNED_PROJECT
         setActiveId(saved?.id ?? (location.editorView ? restored[project]?.active ?? null : null))
-        if (saved?.archived && !location.editorView) setProjectId(ARCHIVED_PROJECT)
+        if (saved?.archived && !location.editorView && initialChatFilterId === undefined) setProjectId(ARCHIVED_PROJECT)
+        if (saved) setWorkspaceProjectId(saved.projectId)
       }
       setHistoryReady(true); setHistoryError(undefined)
     }).catch(() => { if (live) setHistoryError('Chat history could not be loaded.') })
     return () => { live = false }
-  }, [history,historyReady,retryVersion,initialChatId,initialProjectId,initialChatTabs,editorTabs.restore])
+  }, [history,historyReady,retryVersion,initialChatId,initialProjectId,initialChatTabs,initialChatFilterId,editorTabs.restore])
   useEffect(() => {
     if (!history || !activeId || active?.loaded !== false) return
     let live = true
@@ -182,9 +187,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   useLayoutEffect(() => () => historyRetention.clear(), [historyRetention])
 
   // Chat sidebar filters are not workspaces. An open thread owns its Editor context.
-  const currentProjectId = active?.projectId ?? (
-    projectId === ALL_PROJECTS || projectId === ARCHIVED_PROJECT ? UNASSIGNED_PROJECT : projectId
-  )
+  const currentProjectId = active?.projectId ?? workspaceProjectId
 
   const activeExample = codeModeExample
   const deck = editorTabs.decks[currentProjectId]
@@ -219,7 +222,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
 
   function activateEditorTab(id: string, targetProjectId = currentProjectId) {
     editorTabs.open(targetProjectId, id)
-    setProjectId(targetProjectId === UNASSIGNED_PROJECT ? ALL_PROJECTS : targetProjectId)
+    setWorkspaceProjectId(targetProjectId)
     setActiveId(id)
   }
 
@@ -231,6 +234,8 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
 
   function switchProject(id: string) {
     if (id === currentProjectId) return
+    // Explicit project activation (e.g. Add project) is not a list-filter action.
+    if (!editorView) setProjectId(id)
     const previous = editorTabs.decks[id]
     if (editorView && previous) {
       activateEditorTab(previous.active, id)
@@ -240,7 +245,6 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       .filter(conversation => conversation.projectId === id && !conversation.archived)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
     if (latest) {
-      setProjectId(id)
       selectChat(latest.id)
     } else {
       newChat(id)
@@ -257,7 +261,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
     const queued = recovered.current.get(bucket)
     setBlankId(queued?.shift() ?? crypto.randomUUID())
     if (queued && !queued.length) recovered.current.delete(bucket)
-    setProjectId(targetProjectId === UNASSIGNED_PROJECT ? ALL_PROJECTS : targetProjectId)
+    setWorkspaceProjectId(bucket)
     setActiveId(null)
     setChatDraftTitle('')
     setDraftVersion((version) => version + 1)
@@ -271,6 +275,8 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       else if (deck?.tabs.includes(id)) activateEditorTab(id)
       return
     }
+    const conversation = conversations.find(item => item.id === id)
+    if (conversation) setWorkspaceProjectId(conversation.projectId)
     setActiveId(id)
     setChatDraftTitle('')
     setDraftVersion((version) => version + 1)
@@ -289,7 +295,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       if (branchLocation.current.activeId !== id || branchLocation.current.editorView !== editorView) return
       if (editorView) activateEditorTab(thread.id,thread.projectId)
       else {
-        setProjectId(thread.projectId === UNASSIGNED_PROJECT ? ALL_PROJECTS : thread.projectId)
+        setWorkspaceProjectId(thread.projectId)
         setActiveId(thread.id); setChatDraftTitle(''); setDraftVersion(version => version + 1)
       }
       setFocusComposer(value => value + 1)
@@ -321,7 +327,6 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
   async function toggleArchive(id: string) {
     const thread = conversations.find(item => item.id === id)
     if (!thread || !await updateThread(id,{archived:!thread.archived})) return
-    if (thread.archived && !editorView && projectId === ARCHIVED_PROJECT && activeId === id) setProjectId(thread.projectId === UNASSIGNED_PROJECT ? ALL_PROJECTS : thread.projectId)
     if (!thread.archived) {
       if (editorView && deck?.tabs.includes(id)) closeEditorTab(id)
       else if (activeId === id) { setActiveId(current => current === id ? null : current); setChatDraftTitle(''); setDraftVersion(version => version + 1) }
@@ -356,7 +361,7 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
       }))
     if (threadRemoved && !run.editor) {
       if (!editorView && activeId === run.threadId) {
-        setBlankId(run.threadId); setActiveId(null); setChatDraftTitle(run.title)
+        setBlankId(run.threadId); setWorkspaceProjectId(run.projectId); setActiveId(null); setChatDraftTitle(run.title)
       } else {
         const queue = recovered.current.get(run.projectId) ?? []
         if (!queue.includes(run.threadId)) recovered.current.set(run.projectId, [...queue, run.threadId])
@@ -481,7 +486,6 @@ export function useConversations(initialProjects: ChatProject[], initialProjectI
         setConversations(previous => [{ id, title, projectId: currentProjectId, providerProfileId: profileId, codeModeExample: activeExample, updatedAt: now, messages: pair(text), loaded: true, pinned: false, archived: false }, ...previous])
         if (editorView) { editorTabs.open(currentProjectId, id); editorTabs.updateDraft(id, { title: '' }) }
         setActiveId(id)
-        if (projectId === ARCHIVED_PROJECT) setProjectId(ALL_PROJECTS)
       }
     }
     const fail = (message: string) => {

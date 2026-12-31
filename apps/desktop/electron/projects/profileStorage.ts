@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
-type ProfileFile = 'projects.json' | 'workspace-state.json'
+type ProfileFile = 'projects.json' | 'workspace-state.json' | 'settings.json'
 type ProtectedProfileFile = 'chatgpt.enc' | 'mcp.enc'
 type ProfileSubdirectory = 'ai' | 'skills'
 const protectedFileLimit = 64 * 1024 * 1024

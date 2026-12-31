@@ -12,6 +12,7 @@ interface NewChatDialogProps {
   conversations: Conversation[]
   projects: ChatProject[]
   projectId: string
+  currentProjectId?: string
   editorView: boolean
   initialPage?: 'commands' | 'history'
   language: AppLanguage
@@ -28,7 +29,7 @@ interface NewChatDialogProps {
 }
 
 export function NewChatDialog({
-  conversations, projects, projectId, language, editorView, initialPage = 'commands',
+  conversations, projects, projectId, currentProjectId, language, editorView, initialPage = 'commands',
   onNewChat, onChooseProject, onSelectChat, activeThreadId, onPinThread, onArchiveThread, onDeleteThread, onAddProject, onOpenSettings, onClose,
 }: NewChatDialogProps) {
   const [page, setPage] = useState<Page>(initialPage)
@@ -39,7 +40,7 @@ export function NewChatDialog({
   const target = projects.find(project => project.id === projectId)
   // In Chat View the sidebar filter is not the open thread's workspace.
   const activeProjectId = conversations.find(thread => thread.id === activeThreadId)?.projectId
-  const newThreadTarget = editorView ? target : projects.find(project => project.id === (activeProjectId ?? projectId))
+  const newThreadTarget = editorView ? target : projects.find(project => project.id === (activeProjectId ?? (currentProjectId && currentProjectId !== UNASSIGNED_PROJECT ? currentProjectId : projectId)))
   const historySearchLabel = target ? 'Search chat history in ' + target.name : 'Search chat history'
   const launcherSearchLabel = editorView ? 'Search commands and threads' : 'Search commands, projects, and threads'
   const recent = conversations.filter(conversation => !conversation.archived &&

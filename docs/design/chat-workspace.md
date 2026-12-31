@@ -8,6 +8,8 @@ Chat View and the Editor AI panel share V1's centered TideCode wordmark in the t
 
 Settings → Configurations → Default chat model stores an optional enabled provider/model and reasoning effort. Both Chat and Editor View start new conversations with that choice, while a manual selection overrides only the current draft. Existing conversations use their last model within the bound provider; an explicit provider switch still requires the existing history-transfer confirmation. Clearing the default restores the last-selected-model behavior. If the configured model is unavailable after catalog refresh, the normal enabled-model fallback applies without deleting the configured preference.
 
+The Chat View thread filter is independent of the conversation and draft workspace. Choosing All threads, Archived, or a project changes the sidebar list only. Starting a new thread in a project keeps the current filter and uses the selected project for attachments and tools. The filter and workspace project are saved separately. Editor project switching still changes the editor workspace and its chat tabs.
+
 ## Editor project switching
 
 The shared Projects picker uses the same compact SoftSurfaceUI palette appearance as the Editor's New Chat and History: centered rows, 44px height, and 12px corners. **Add project** opens the operating system's native folder chooser in either view. Choosing a folder adds it under its folder name and selects it immediately; choosing the same folder again reuses its project. Distinct folders with the same name show a location hint. Cancel leaves the selection and catalog unchanged. An unsent message is kept unless the user confirms switching to the newly chosen project.

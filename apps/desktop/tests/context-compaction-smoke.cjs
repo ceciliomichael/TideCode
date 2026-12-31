@@ -135,9 +135,9 @@ app.whenReady().then(async()=>{
     if(!enabled.ok)throw Error(enabled.message)
     const summaryEnabled=await window.tidecodeAi.setModelEnabled('summary-fixture',true,summary.id)
     if(!summaryEnabled.ok)throw Error(summaryEnabled.message)
-    const settings=JSON.parse(localStorage.getItem('tidecode.app-settings.v1')||'{}')
+    const settings=(await window.tidecodeSettings.read()).value
     Object.assign(settings,{chatModelSelection:{model:main.id+':'+mainModel,effort:deepSeek?'medium':''},contextCompaction:{enabled:true,thresholdMode:'tokens',thresholdPercent:80,thresholdTokens:deepSeek?5500:4800,retainTokens:deepSeek?3200:1024,model:sameModel?null:{profileId:summary.id,modelId:'summary-fixture',effort:''}}})
-    localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(settings))
+    { const saved = await window.tidecodeSettings.write(settings); if (!saved.ok) throw Error(saved.message) }
     return {main:main.id,summary:summary.id}
   },deepSeek,mainModel,sameModel)
   assert.ok(setup.main&&setup.summary)

@@ -42,6 +42,20 @@ app.whenReady().then(async () => {
   const chooseModel = name => until(()=>js(name=>{const option=[...document.querySelectorAll('[role=option]')].find(e=>e.getClientRects().length&&e.querySelector('[data-model-name]')?.textContent.trim()===name);if(!option)return false;option.click();return true},name),'option '+name)
   const expectModel = name => until(async () => (await chosen())?.includes(name), 'model ' + name)
   await until(() => js(() => document.body.innerText.includes('Start a conversation')), 'initial composer')
+  const settingsFile=path.join(home,'.tidecode','settings.json')
+  const readProfileSettings=()=>JSON.parse(fs.readFileSync(settingsFile,'utf8'))
+  const initial=readProfileSettings()
+  assert.equal(initial.version,1)
+  assert.equal(initial.defaultChatModel,null)
+  assert.equal(initial.appearance,'light')
+  assert.equal(initial.contextCompaction.thresholdMode,'percent')
+  // Simulate stale V2 values in the existing Chromium profile. A new profile's
+  // configuration is authoritative even if Electron retained this old key.
+  await js(()=>localStorage.setItem('tidecode.app-settings.v1', JSON.stringify({appearance:'dark',defaultChatModel:{profileId:'old',modelId:'old',effort:''},contextCompaction:{thresholdMode:'tokens',thresholdTokens:9999,retainTokens:700}})))
+  win.webContents.reload()
+  await until(()=>js(()=>document.body.innerText.includes('Start a conversation')&&document.documentElement.dataset.theme==='light'),'fresh profile overrides stale Chromium values')
+  assert.deepEqual(readProfileSettings(),initial)
+
   await label('Add project')
   await until(() => js(() => document.body.innerText.includes('Start a conversation in Sample')), 'sample project')
   const providerId = await js(async () => {
@@ -56,8 +70,9 @@ app.whenReady().then(async () => {
   await label('Settings'); await nav('Configurations'); await label('Configure default chat model')
   await click('dialog[open] [role="combobox"][aria-label="Model"]'); await chooseModel('default-model').catch(async error=>{console.error(await js(()=>[...document.querySelectorAll('[role=option],[role=combobox]')].filter(e=>e.getClientRects().length).map(e=>({role:e.getAttribute('role'),label:e.getAttribute('aria-label'),text:e.innerText})).slice(0,15)));throw error})
   await click('dialog[open] button','Save')
-  const configured=await until(()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).defaultChatModel),'default saved')
+  const configured=await until(()=>js(async ()=>(await window.tidecodeSettings.read()).value.defaultChatModel),'default saved')
   assert.deepEqual(configured,{profileId:providerId,modelId:'default-model',effort:''})
+  assert.deepEqual(readProfileSettings().defaultChatModel,configured)
   await click('button','Back to app'); await expectModel('default-model')
   // A manual selection overrides only this draft; it doesn't modify the stored default.
   await label('Model'); await chooseModel('alternate-model'); await expectModel('alternate-model')
@@ -74,11 +89,13 @@ app.whenReady().then(async () => {
   await label('New chat'); await click('[data-command-id]','New thread'); await expectModel('default-model')
   await label('Settings'); await nav('General'); await click('button','Editor View'); await click('button','Back to app')
   await label('New chat'); await expectModel('default-model')
-  const saved=await js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).defaultChatModel)
+  const saved=await js(async ()=>(await window.tidecodeSettings.read()).value.defaultChatModel)
   assert.deepEqual(saved,configured)
+  assert.deepEqual(readProfileSettings().defaultChatModel,configured)
   // Clear the setting and verify the last-used model becomes the new default again.
   await label('Settings'); await nav('Configurations'); await label('Configure default chat model'); await label('Clear model'); await click('dialog[open] button','Save')
-  await until(()=>js(()=>JSON.parse(localStorage.getItem('tidecode.app-settings.v1')).defaultChatModel===null),'default cleared')
+  await until(()=>js(async ()=>(await window.tidecodeSettings.read()).value.defaultChatModel===null),'default cleared')
+  assert.equal(readProfileSettings().defaultChatModel,null)
   await click('button','Back to app'); await expectModel('alternate-model')
   console.log('PASS: default chat model is configurable, applies to new Chat/Editor drafts, survives reload, and allows manual overrides without changing the default')
   app.quit()

@@ -6,6 +6,12 @@ contextBridge.exposeInMainWorld('tidecodeAppearance', {
   setTheme: (theme: 'light' | 'dark' | 'system') => ipcRenderer.invoke('tidecode:appearance', theme),
 })
 
+const settings: import('../src/shared/appSettings').AppSettingsBridge = {
+  read: () => ipcRenderer.invoke('tidecode:settings:read'),
+  write: value => ipcRenderer.invoke('tidecode:settings:write', value),
+}
+contextBridge.exposeInMainWorld('tidecodeSettings', settings)
+
 const mcp: import('../src/shared/mcp').McpBridge = {
   state:()=>ipcRenderer.invoke('tidecode:mcp:state'),
   edit:id=>ipcRenderer.invoke('tidecode:mcp:edit',id),

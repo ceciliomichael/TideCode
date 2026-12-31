@@ -118,10 +118,10 @@ app.whenReady().then(async()=>{
    if(!result.ok)throw Error(result.message)
    const provider=result.value.customProviders.find(p=>p.name==='Skills fixture')
    const enabled=await window.tidecodeAi.setModelEnabled(model,true,provider.id);if(!enabled.ok)throw Error(enabled.message)
-   const settings=JSON.parse(localStorage.getItem('tidecode.app-settings.v1')||'{}')
+   const settings=(await window.tidecodeSettings.read()).value
    settings.chatModelSelection={model:provider.id+':'+model,effort:''}
    settings.contextCompaction={enabled:false,thresholdMode:'percent',thresholdPercent:80,thresholdTokens:12000,retainTokens:5000,model:null}
-   localStorage.setItem('tidecode.app-settings.v1',JSON.stringify(settings))
+   { const saved = await window.tidecodeSettings.write(settings); if (!saved.ok) throw Error(saved.message) }
  },model)
  win.webContents.reload();picked=project;await label('Add project')
  await until(()=>js(()=>document.querySelector('[aria-label="Conversation"]')?.textContent.includes('Start a conversation in project')),'project selected')
