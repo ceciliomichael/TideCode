@@ -16,6 +16,26 @@
 
 TideCode is a desktop AI workspace that brings conversation, project files, a code editor, terminals and Git into one focused application. Use it as your everyday AI assistant, or open a project and work directly with your code. Choose the models and tools that fit the job, with control over how the assistant acts.
 
+<p align="center">
+  <img src="docs/images/tidecode-editor.png" alt="TideCode Editor View in dark mode, showing a project explorer, TypeScript editor, and AI assistant side by side" width="100%" />
+  <br />
+  <em>Editor View — your project, code, and AI conversation together.</em>
+</p>
+
+## Two ways to work
+
+**Editor View** brings the AI into your project. Browse files, write and review code, and use the terminal or source control without leaving the task.
+
+**Chat View** gives conversations their own space, with projects and threads organized in the sidebar. Use it for planning, questions, and project work alike.
+
+<p align="center">
+  <img src="docs/images/tidecode-chat.png" alt="TideCode Chat View in light mode with a project sidebar, AI answer, and an expanded tool activity receipt" width="100%" />
+  <br />
+  <em>Chat View — a focused place for conversations, with inspectable tool activity.</em>
+</p>
+
+Both views support light and dark themes. Screenshots show the actual Windows app using a sample workspace and demo conversation.
+
 ## What you can do
 
 ### Work with AI, with or without a project
