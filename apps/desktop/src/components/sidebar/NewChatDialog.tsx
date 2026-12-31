@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Archive, ArchiveRestore, Trash2, ChevronRight, Folder, FolderPlus, History, MessageSquareText, Pin, PinOff, Settings, SquarePen } from 'lucide-react'
-import { UNASSIGNED_PROJECT, type ChatProject, type Conversation } from '../../hooks/useConversations'
+import { ALL_PROJECTS, UNASSIGNED_PROJECT, type ChatProject, type Conversation } from '../../hooks/useConversations'
 import type { AppLanguage } from '../../hooks/useAppSettings'
 import { projectLocationHint } from '../../shared/projectWorkspace'
 import { CommandPalette, type CommandItem } from '../ui/components/command-palette/CommandPalette'
@@ -85,6 +85,13 @@ export function NewChatDialog({
       icon: <SquarePen />,
       group: 'Actions',
       onSelect: () => onNewChat(newThreadTarget?.id ?? UNASSIGNED_PROJECT),
+    }] : []),
+    ...(!editorView && projectId === ALL_PROJECTS ? [{
+      id: 'new-thread-unassigned',
+      label: 'New thread without project',
+      icon: <SquarePen />,
+      group: 'Actions',
+      onSelect: () => onNewChat(UNASSIGNED_PROJECT),
     }] : []),
     ...(!editorView ? [{
       id: 'choose-project',

@@ -23,7 +23,7 @@ import { Card } from './components/ui/components/card/Card'
 import identity from './shared/IdentityCard.module.css'
 import { SettingsScreen } from './components/settings/SettingsScreen'
 import { SettingsSidebar } from './components/settings/SettingsSidebar'
-import { ALL_PROJECTS, useConversations } from './hooks/useConversations'
+import { ALL_PROJECTS, UNASSIGNED_PROJECT, useConversations } from './hooks/useConversations'
 import { useAppSettings, type AppSettings } from './hooks/useAppSettings'
 import { useSaveWorkspace, useWorkspaceStartup, useWorkspaceState } from './hooks/useWorkspaceState'
 import { useTabRetention } from './hooks/useTabRetention'
@@ -195,7 +195,7 @@ function AppWorkspace({ startup, ai, settings: appSettings, updateSettings: upda
   }
 
   function startChat(projectId: string) {
-    if (!editorView && !chat.projects.some(project => project.id === projectId)) return
+    if (!editorView && projectId !== UNASSIGNED_PROJECT && !chat.projects.some(project => project.id === projectId)) return
     chat.newChat(projectId)
     setSidebarQuery('')
     setDialog(null)
