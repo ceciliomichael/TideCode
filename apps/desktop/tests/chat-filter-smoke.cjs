@@ -68,6 +68,15 @@ app.whenReady().then(async () => {
     await until(()=>js(async id=>{const result=await window.tidecodeChatHistory.read(id);return result.ok&&result.value.some(message=>message.live?.status==='completed')},id),'saved '+project.name)
   }
   win.webContents.reload(); await filter('Projects: Beta')
+  const controlStyle = async name => {
+    const box=await until(()=>js(name=>{const el=document.querySelector('button[aria-label="'+name+'"]');const r=el?.getBoundingClientRect();return r?.width?{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}:null},name),name+' bounds')
+    win.webContents.sendInputEvent({type:'mouseMove',...box});await wait(250)
+    return js(name=>{const el=document.querySelector('button[aria-label="'+name+'"]'),s=getComputedStyle(el);return {hover:el.matches(':hover'),background:s.backgroundColor,color:s.color,height:el.getBoundingClientRect().height,radius:s.borderRadius,padding:s.padding,fontWeight:s.fontWeight}},name)
+  }
+  const approvalHover=await controlStyle('Approval mode'),modelHover=await controlStyle('Model')
+  assert.equal(approvalHover.hover,true); assert.equal(modelHover.hover,true)
+  assert.deepEqual(approvalHover,modelHover,'Approval and model picker use the same hover color, hitbox, padding, radius and font weight')
+
   await label('Projects: Beta')
   const groupOrder=()=>js(()=>[...document.querySelectorAll('dialog[open] [role="group"]')].map(el=>el.getAttribute('aria-label')))
   assert.deepEqual(await groupOrder(),['Actions','Your projects'])

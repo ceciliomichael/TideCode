@@ -119,7 +119,9 @@
   font: var(--ss-weight-strong) 14px / 16px var(--ss-font);
   padding-inline: calc(17px + 0.5em);
 }
-.leftControls .selector {
+/* Select and Popover use different primitive size rules. Keep the composer
+   trigger geometry and state styling identical regardless of primitive. */
+.leftControls button.selector.selector {
   width: max-content;
   min-height: 24px;
   --ss-dropdown-chevron-size: 12px;
@@ -135,8 +137,8 @@
   line-height: 16px;
   color: var(--ss-muted);
 }
-.leftControls .selector:hover,
-.leftControls .selector[aria-expanded="true"] { background: var(--ss-hover); color: var(--ss-text); }
+.leftControls button.selector.selector:hover:not(:disabled),
+.leftControls button.selector.selector[aria-expanded="true"] { background: var(--ss-hover); color: var(--ss-text); }
 .leftControls .selector:focus-visible:where(:not([data-ss-input="pointer"] *)) { outline: 1px solid var(--ss-focus); outline-offset: 2px; }
 .leftControls [role="listbox"] { width: max-content; min-width: min(max(var(--composer-menu-width, 0px), var(--ss-floating-anchor-width, 0px)), calc(100vw - 16px)); }
 .leftControls [role="listbox"][aria-label="Reasoning effort"] { min-width: min(max(108px, var(--composer-menu-width, 0px)), calc(100vw - 16px)); }
@@ -168,7 +170,7 @@
   --ss-control-height-md: 32px;
 }
 
-[data-editor-chat="true"] .leftControls .selector {
+[data-editor-chat="true"] .leftControls button.selector.selector {
   min-height: 24px;
   --ss-dropdown-chevron-size: 12px;
   font-size: var(--editor-chat-font-size);
