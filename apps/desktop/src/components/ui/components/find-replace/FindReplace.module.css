@@ -1,0 +1,173 @@
+.root.root {
+  --find-padding: 4px;
+  --find-border: 1px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--find-padding);
+  border-radius: var(--ss-group-radius);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-line-control) var(--ss-font);
+  color: var(--ss-text);
+  container-type: inline-size;
+}
+.root[data-presentation="inline"] {
+  border: 1px solid var(--ss-line);
+  box-shadow: none;
+}
+.root[data-presentation="floating"] {
+  border: 1px solid var(--ss-line);
+  /* Keep the explicit border without Card's additional 1px shadow outline. */
+  box-shadow:
+    0 2px 6px #00000014,
+    0 4px 12px #0000000d;
+}
+.root[data-presentation="floating"][data-background="secondary"] {
+  --ss-hover: color-mix(in srgb, var(--ss-panel-2), var(--ss-text) 8%);
+}
+.layout {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+.disclosure {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  margin-block: calc(-1 * var(--find-padding));
+  margin-inline-start: calc(-1 * var(--find-padding));
+}
+.disclosure > .disclosureButton.disclosureButton {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  min-height: 0;
+  padding: 0;
+  width: 28px;
+  height: auto;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border-start-start-radius: calc(var(--ss-group-radius) - 1px);
+  border-end-start-radius: calc(var(--ss-group-radius) - 1px);
+}
+.root[data-size="md"] .disclosureButton.disclosureButton {
+  width: 34px;
+}
+.root[data-size="lg"] .disclosureButton.disclosureButton {
+  width: 40px;
+}
+.separator {
+  align-self: stretch;
+}
+.fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--find-padding);
+}
+.fields :is(button, input) {
+  --ss-control-radius: max(
+    0px,
+    calc(var(--ss-group-radius) - var(--find-padding) - var(--find-border))
+  );
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.row[hidden] {
+  display: none;
+}
+.input.input {
+  border-radius: 8px;
+  --ss-field-shadow: none;
+  --ss-field-hover-shadow: none;
+  --ss-field-focus: var(--ss-input);
+  flex: 1 1 110px;
+  width: auto;
+  min-width: min(100%, 80px);
+}
+.input.input:not([aria-invalid="true"]) {
+  border-color: var(--ss-line);
+}
+.actions.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.root[data-size="sm"] .input.input {
+  min-height: 28px;
+  --ss-native-block-padding: 4px;
+  padding-inline: 8px;
+}
+.actions button {
+  border-radius: var(--ss-icon-button-radius, 8px);
+}
+.root .actions button[aria-pressed="true"],
+.root .actions button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--find-option-active, #dedede);
+  border-color: transparent;
+  box-shadow: none;
+}
+:global([data-theme="dark"]) .root {
+  --find-option-active: #3b3b3b;
+  --find-option-hover: #2f2f2f;
+}
+.root .actions button:not([aria-pressed="true"]):hover:not(:disabled) {
+  background: var(--find-option-hover, #e8e8e8);
+  border-color: transparent;
+  box-shadow: none;
+}
+@media (forced-colors: active) {
+  .root .actions button[aria-pressed="true"] { outline: 1px solid Highlight; }
+}
+.root[data-size="sm"] .actions button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+.root[data-size="sm"] :is(.actions button, .disclosureButton) > svg {
+  width: 16px;
+  height: 16px;
+}
+.status {
+  composes: compact from "../../styles/typography.module.css";
+  flex: none;
+  color: var(--ss-muted);
+  font-size: var(--ss-font-size-small);
+  font-variant-numeric: tabular-nums;
+  padding-inline: 4px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.status[data-error="true"] {
+  color: var(--ss-red);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 480px) {
+  .row .input.input {
+    flex-basis: 100%;
+  }
+  .row .status {
+    margin-inline-start: auto;
+  }
+}
+@container (max-width: 300px) {
+  .layout {
+    gap: 4px;
+  }
+  .row {
+    gap: 2px;
+  }
+  .row .status {
+    margin-inline-start: 0;
+  }
+}

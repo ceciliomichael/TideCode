@@ -1,0 +1,71 @@
+.host {
+  position: relative;
+  --diagram-floating-button-size: var(--ss-control-height-sm);
+  --diagram-floating-padding: 4px;
+  --diagram-floating-bottom: max(16px, calc(env(safe-area-inset-bottom) + 8px));
+}
+.navigation {
+  --gallery-button-size: var(
+    --diagram-floating-button-size,
+    var(--ss-control-height-sm)
+  );
+  --gallery-padding: var(--diagram-floating-padding, 4px);
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 50%;
+  inset-block-end: var(--diagram-floating-bottom, 16px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--gallery-padding);
+  border: 0;
+  border-radius: var(--ss-card-radius);
+  background: var(--ss-panel);
+  box-shadow: var(--ss-floating-shadow);
+  color: var(--ss-text);
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.position {
+  min-width: 52px;
+  text-align: center;
+  font-size: var(--ss-font-size-small);
+  font-weight: var(--ss-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ss-line-small);
+  text-box: trim-both cap alphabetic;
+}
+.navigation button {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--gallery-button-size);
+  height: var(--gallery-button-size);
+  min-width: var(--gallery-button-size);
+  min-height: var(--gallery-button-size);
+  padding: 0;
+  border-radius: max(0px, calc(var(--ss-card-radius) - var(--gallery-padding)));
+}
+.navigation button > svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.previous > svg {
+  transform: translateX(-1px);
+}
+.next > svg {
+  transform: translateX(1px);
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .host {
+    --diagram-floating-button-size: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .navigation {
+    border: 1px solid CanvasText;
+  }
+}

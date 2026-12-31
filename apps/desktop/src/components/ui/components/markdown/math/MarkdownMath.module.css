@@ -1,0 +1,14 @@
+.math {
+  max-width: 100%;
+}
+.math[data-display] {
+  display: block;
+  overflow: auto;
+  padding: 8px 0;
+  text-align: center;
+}
+.math[data-error] {
+  color: var(--ss-red);
+  font-family: var(--ss-font-code, monospace);
+  overflow-wrap: anywhere;
+}

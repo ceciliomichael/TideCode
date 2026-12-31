@@ -2,47 +2,39 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
-    # Release metadata is validated by the tag-driven packaging workflow.
-    # Avoid starting a second CI run that only supersedes the product commit.
-    paths-ignore:
-      - CHANGELOG.md
-      - package.json
-      - package-lock.json
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
   validate:
     name: Validate
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
-
+      - name: Install pnpm
+        run: npm install --global pnpm@12.23.0
       - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
+        run: pnpm install --frozen-lockfile
+      - name: Check types
+        run: pnpm exec tsc --noEmit
+      - name: Test backend
+        run: |
+          $tests = @(Get-ChildItem tests -File -Filter '*.test.*' | ForEach-Object FullName)
+          node --test --test-concurrency=1 $tests
+      - name: Build renderer and Electron entry points
+        run: pnpm exec vite build

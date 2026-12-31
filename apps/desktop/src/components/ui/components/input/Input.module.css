@@ -1,0 +1,142 @@
+.outline {
+  composes: outline from "../../styles/fields.module.css";
+}
+.ghost {
+  composes: ghost from "../../styles/fields.module.css";
+}
+.field {
+  composes: native from "../../styles/typography.module.css";
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ss-control-radius);
+  background: var(--ss-input);
+  color: var(--ss-text);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-line-control) var(--ss-font);
+  box-shadow: var(--ss-field-shadow);
+  transition:
+    background var(--ss-motion),
+    box-shadow var(--ss-motion);
+}
+.field::placeholder {
+  color: var(--ss-muted);
+  font: inherit;
+  opacity: 1;
+}
+input.field {
+  display: block;
+  min-height: var(--ss-control-height-md);
+  --ss-native-block-padding: max(
+    0px,
+    calc((var(--ss-control-height-md) - var(--ss-line-control) - 2px) / 2)
+  );
+  padding-block: calc(
+      var(--ss-native-block-padding) -
+      var(--ss-native-text-shift, var(--ss-native-text-shift-auto))
+    )
+    calc(
+      var(--ss-native-block-padding) +
+      var(--ss-native-text-shift, var(--ss-native-text-shift-auto))
+    );
+}
+input.field.sm {
+  min-height: var(--ss-control-height-sm);
+  --ss-native-block-padding: max(
+    0px,
+    calc((var(--ss-control-height-sm) - var(--ss-line-control) - 2px) / 2)
+  );
+}
+input.field.lg {
+  min-height: var(--ss-control-height-lg);
+  --ss-native-block-padding: max(
+    0px,
+    calc((var(--ss-control-height-lg) - var(--ss-line-control) - 2px) / 2)
+  );
+}
+.field:hover:not(:disabled) {
+  box-shadow: var(--ss-field-hover-shadow);
+}
+.field:focus {
+  outline: none;
+  background: var(--ss-field-focus);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--ss-red);
+}
+.field:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.field[readonly] {
+  background: var(--ss-panel-2);
+}
+.textarea {
+  resize: vertical;
+  min-height: 84px;
+}
+
+.field[readonly]:focus {
+  background: var(--ss-panel-2);
+}
+.field[readonly]:focus-visible:where(:not([data-ss-input="pointer"] *)) {
+  background: var(--ss-focus-surface);
+}
+.wrap {
+  position: relative;
+  display: block;
+  min-width: 0;
+  width: 100%;
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) /
+    var(--ss-line-control) var(--ss-font);
+}
+.wrap .leading {
+  padding-inline-start: calc(20px + 1em);
+}
+.wrap .trailing {
+  padding-inline-end: calc(20px + 1em);
+}
+.icon {
+  position: absolute;
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ss-muted);
+  width: 1em;
+  pointer-events: none;
+}
+.icon svg {
+  display: block;
+  width: 100%;
+  height: 1em;
+}
+.start {
+  inset-inline-start: 12px;
+}
+.end {
+  inset-inline-end: 12px;
+}
+.wrap:has(:disabled) .icon {
+  opacity: 0.45;
+}
+@media (forced-colors: active) {
+  .field:focus {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+input.field:not(:focus) {
+  text-overflow: ellipsis;
+}
+input.field:focus {
+  text-overflow: clip;
+}
+.textarea {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

@@ -1,0 +1,15 @@
+.segmented {
+  width: auto;
+  --ss-group-radius: 10px;
+  --ss-tab-group-padding: 3px;
+  --ss-tab-group-gap: 3px;
+  --ss-tab-padding-block: 3px;
+}
+.segmented button {
+  min-width: 52px;
+  padding-inline: 10px;
+}
+.language {
+  width: 240px;
+  max-width: 100%;
+}

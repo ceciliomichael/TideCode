@@ -1,0 +1,77 @@
+.alert {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--ss-group-radius, 10px);
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) / var(--ss-line-body)
+    var(--ss-font);
+  box-shadow: var(--ss-field-shadow);
+}
+.neutral {
+  background: var(--ss-panel);
+  color: var(--ss-text);
+}
+.success {
+  background: var(--ss-green-bg);
+  color: var(--ss-green);
+}
+.warning {
+  background: var(--ss-amber-bg);
+  color: var(--ss-amber);
+}
+.danger {
+  background: var(--ss-red-bg);
+  color: var(--ss-red);
+}
+
+.alert {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.alert > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--ss-line-control);
+}
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.title {
+  composes: compact from "../../styles/typography.module.css";
+  min-width: 0;
+  line-height: var(--ss-line-control);
+}
+.alert[data-variant="outline"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.alert[data-variant="solid"] {
+  background: var(--ss-text);
+  color: var(--ss-bg);
+  box-shadow: none;
+}
+.success[data-variant="solid"] {
+  background: var(--ss-green-solid);
+  color: white;
+}
+.warning[data-variant="solid"] {
+  background: var(--ss-amber-solid);
+  color: white;
+}
+.danger[data-variant="solid"] {
+  background: var(--ss-red-solid);
+  color: white;
+}

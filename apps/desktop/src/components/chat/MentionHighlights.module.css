@@ -1,0 +1,10 @@
+.mark {
+  --mention-fill: rgb(29 95 145 / 14%);
+  color: transparent;
+  background: var(--mention-fill);
+  border-radius: 4px;
+  box-decoration-break: clone;
+}
+.mark[data-kind="directory"] { --mention-fill: color-mix(in srgb, var(--ss-amber) 17%, transparent); }
+:global([data-theme="dark"]) .mark { --mention-fill: rgb(52 123 183 / 22%); }
+:global([data-theme="dark"]) .mark[data-kind="directory"] { --mention-fill: rgb(187 138 58 / 22%); }

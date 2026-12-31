@@ -1,0 +1,48 @@
+.field.field.field.field,
+.multiline.multiline.multiline.multiline {
+  --ss-font-size-control: 14px;
+  --ss-line-control: 18px;
+  --ss-control-height-md: var(--compact-field-height, 36px);
+  --ss-control-radius: 10px;
+  --ss-hover: var(--workspace-sidebar-raised);
+  --ss-field-focus: var(--workspace-sidebar-raised);
+  --ss-field-hover-shadow: none;
+  --ss-field-shadow: none;
+  --ss-dropdown-weight: var(--ss-weight-regular);
+  border-radius: 10px;
+  background: var(--workspace-sidebar-raised);
+  box-shadow: none;
+}
+
+.field.field.field.field {
+  height: var(--compact-field-height, 36px);
+}
+
+.multiline.multiline.multiline.multiline { padding-block: 8px; }
+
+.field.field::placeholder,
+.multiline.multiline::placeholder {
+  color: var(--workspace-subtle);
+}
+
+/* Neutral disclosure styling matches the Search Replace control, not a model selection. */
+.disclosure {
+  --disclosure-active: #dedede;
+  --disclosure-hover: #e8e8e8;
+  border-radius: var(--ss-icon-button-radius, 8px);
+}
+:global([data-theme="dark"]) .disclosure {
+  --disclosure-active: #3b3b3b;
+  --disclosure-hover: #2f2f2f;
+}
+.disclosure.disclosure.disclosure[aria-pressed="true"],
+.disclosure.disclosure.disclosure[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--disclosure-active);
+  border-color: transparent;
+  box-shadow: none;
+}
+.disclosure.disclosure.disclosure:not([aria-pressed="true"]):hover:not(:disabled) {
+  background: var(--disclosure-hover);
+  border-color: transparent;
+  box-shadow: none;
+}

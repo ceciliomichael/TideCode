@@ -1,0 +1,51 @@
+.root {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 24px;
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) / var(--ss-line-body)
+    var(--ss-font);
+  color: var(--ss-text);
+}
+.root h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.root p {
+  color: var(--ss-muted);
+  line-height: 1.6;
+  margin: 0;
+  max-width: 320px;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: var(--ss-panel);
+  border-radius: var(--ss-menu-radius, 12px);
+  box-shadow: var(--ss-panel-shadow);
+  color: var(--ss-muted);
+  margin-bottom: 4px;
+}
+.action {
+  margin-top: 8px;
+}
+
+.root {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.root[data-size="compact"] {
+  padding: 12px;
+  gap: 4px;
+}
+.root[data-size="compact"] .icon {
+  width: 40px;
+  height: 40px;
+}
+.root[data-size="compact"] .action {
+  margin-top: 4px;
+}

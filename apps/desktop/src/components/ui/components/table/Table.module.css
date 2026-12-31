@@ -1,0 +1,83 @@
+.wrap {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ss-card-radius);
+  background: var(--ss-panel);
+  box-shadow: var(--ss-panel-shadow);
+}
+.scroll {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  flex: 1 1 auto;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  white-space: nowrap;
+  font:
+    var(--ss-weight-regular) var(--ss-font-size-control) / var(--ss-line-body)
+    var(--ss-font);
+  color: var(--ss-text);
+}
+.table caption {
+  text-align: left;
+  padding: 16px;
+  font-weight: 600;
+}
+.table th {
+  background: var(--ss-panel-2);
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--ss-muted);
+  font-weight: 600;
+}
+.table th,
+.table td {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--ss-line);
+}
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.table tbody tr {
+  transition: background-color var(--ss-motion);
+}
+.table tbody tr:hover {
+  background: var(--ss-hover);
+}
+
+.wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.table caption {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wrap[data-variant="outline"] {
+  box-shadow: 0 0 0 1px var(--ss-line);
+}
+.wrap[data-variant="flat"] {
+  background: transparent;
+  box-shadow: none;
+}
+.wrap[data-variant="striped"] tbody tr:nth-child(even) {
+  background: var(--ss-panel-2);
+}
+.wrap[data-variant="striped"] tbody tr:hover {
+  background: var(--ss-hover);
+}
+.table[data-density="compact"] :is(th, td) {
+  padding: 8px 12px;
+}
+.table[data-align="center"] {
+  text-align: center;
+}
+.table[data-align="end"] {
+  text-align: end;
+}

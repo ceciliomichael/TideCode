@@ -1,0 +1,37 @@
+.card {
+  box-sizing: border-box;
+  background: var(--ss-panel);
+  color: var(--ss-text);
+  border: 1px solid transparent;
+  border-radius: var(--ss-card-radius);
+  box-shadow: var(--ss-panel-shadow);
+  padding: 18px;
+  min-width: 0;
+  font-family: var(--ss-font);
+}
+
+.card {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.card[data-variant="outline"] {
+  border-color: var(--ss-line);
+  box-shadow: none;
+}
+.card[data-variant="flat"] {
+  background: transparent;
+  box-shadow: none;
+}
+.card[data-variant="recessed"] {
+  background: var(--ss-input);
+  box-shadow: var(--ss-field-shadow);
+}
+.card[data-background="default"] {
+  background-color: var(--ss-panel);
+}
+.card[data-background="secondary"] {
+  background-color: var(--ss-panel-2);
+}
+.card[data-background="transparent"] {
+  background-color: transparent;
+}

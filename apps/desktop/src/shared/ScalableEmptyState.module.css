@@ -1,0 +1,18 @@
+.centered {
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding-inline: 10px;
+  pointer-events: none;
+  container-type: inline-size;
+}
+.centered > div {
+  /* Preserve one intrinsic layout; shrink the whole group instead of rewrapping. */
+  box-sizing: border-box;
+  width: 228px;
+  scale: min(1, calc(100cqi / 228px));
+}
+.centered button { pointer-events: auto; }

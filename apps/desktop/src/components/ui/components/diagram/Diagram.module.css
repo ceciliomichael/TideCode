@@ -1,0 +1,473 @@
+.diagram {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  font-family: var(--ss-font);
+}
+.header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: -4px;
+  margin-inline: -4px;
+  container: diagram-header / inline-size;
+}
+.header > strong {
+  padding-inline-start: 7px;
+  flex: 1 1 auto;
+  min-width: min(3ch, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ss-font-size-control);
+  font-weight: var(--ss-weight-medium);
+}
+.toolbar {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.header > .toolbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.inlineActions {
+  display: contents;
+}
+.toolbar .overflowActions {
+  --ss-icon-size-sm: 16px;
+  display: none;
+}
+/* A few toolbar commands need a compact action menu, not a full-size list. */
+.overflowActions > [role="menu"] {
+  --menu-padding: 4px;
+  width: max-content;
+  min-width: 0;
+  gap: 2px;
+}
+.overflowActions > [role="menu"] [role="presentation"] {
+  gap: 2px;
+}
+.overflowActions > [role="menu"] [role="menuitem"] {
+  min-height: 26px;
+  box-sizing: border-box;
+  padding: 3px 7px;
+  font-size: 14px;
+  line-height: 20px;
+}
+@container diagram-header (max-width: 354px) {
+  .header .inlineActions {
+    display: none;
+  }
+  .header .toolbar .overflowActions {
+    display: block;
+  }
+}
+@container diagram-header (max-width: 215px) {
+  .header > strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    padding-inline-start: 0;
+    clip-path: inset(50%);
+  }
+}
+.toolbar > * {
+  flex-shrink: 0;
+}
+.zoomValue {
+  min-width: 44px;
+  text-align: center;
+  font:
+    var(--ss-weight-medium) var(--ss-font-size-small) / var(--ss-line-small)
+    var(--ss-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--ss-muted);
+  text-decoration: none;
+}
+.viewport {
+  min-width: 0;
+  max-width: 100%;
+  max-height: 640px;
+  position: relative;
+  overflow: clip;
+  touch-action: none;
+  direction: ltr;
+  cursor: grab;
+  border-radius: var(--ss-control-radius);
+  background: var(--ss-panel);
+}
+.viewport[hidden] {
+  display: none;
+}
+.viewport:focus,
+.viewport :focus {
+  outline: none;
+}
+@media (forced-colors: active) {
+  .viewport:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  contain: strict;
+  background: inherit;
+  --ss-diagram-pan-x: 0px;
+  --ss-diagram-pan-y: 0px;
+}
+.stage > .canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(
+    calc(-50% + var(--ss-diagram-pan-x)),
+    calc(-50% + var(--ss-diagram-pan-y))
+  );
+  margin: 0;
+}
+.viewport[data-space-held] {
+  cursor: grab;
+}
+.viewport[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+}
+/* Keep keyboard feedback inside the canvas, away from the toolbar and
+   surface edges. Modifier keys alone must not activate this indicator. */
+@media (forced-colors: none) {
+  .viewport:focus-visible:where(:not([data-ss-input="pointer"] *))::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 10px;
+    inset-inline-start: 10px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ss-muted);
+    z-index: 1;
+    pointer-events: none;
+  }
+  .canvas
+    [data-timeline-task]:focus-visible:where(:not([data-ss-input="pointer"] *))
+    .taskBar {
+    fill-opacity: 0.65;
+  }
+}
+.canvas {
+  display: block;
+  margin-inline: auto;
+  flex: none;
+  color: var(--ss-text);
+  font-family: var(--ss-font);
+  user-select: none;
+}
+.nodeShape,
+.surface {
+  fill: var(--ss-panel-2);
+  stroke: var(--ss-line);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.nodeShape,
+.nodeElevation {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 8%));
+}
+.dfdShape {
+  fill: var(--ss-panel-2);
+  stroke: var(--ss-line);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.dfdStoreLine {
+  fill: none;
+  stroke: var(--ss-line);
+  stroke-width: 1;
+}
+.nodeShape:is(rect) {
+  rx: var(--ss-card-radius);
+  ry: var(--ss-card-radius);
+}
+.headerClip {
+  rx: var(--ss-card-radius);
+  ry: var(--ss-card-radius);
+}
+.divider,
+.gridLine {
+  fill: none;
+  stroke: var(--ss-line);
+  stroke-width: 1;
+}
+.actor,
+.edge,
+.endRing,
+.lifeline,
+.dependency,
+.timelineDependency {
+  stroke: var(--ss-text);
+  stroke: color-mix(in srgb, var(--ss-text) 85%, var(--ss-muted));
+}
+.actor,
+.edge,
+.endRing,
+.lifeline,
+.dependency,
+.timelineDependency,
+.relationshipMarker {
+  stroke-width: var(--ss-stroke-width, 1.5px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  shape-rendering: geometricPrecision;
+}
+.solidNode {
+  fill: var(--ss-text);
+}
+.endRing {
+  fill: var(--ss-panel);
+}
+.group {
+  fill: var(--ss-panel-2);
+  fill-opacity: 0.45;
+  stroke: var(--ss-line);
+  stroke-width: 1;
+  rx: var(--ss-card-radius);
+  ry: var(--ss-card-radius);
+}
+.node[data-node-type="object"] .nodeShape,
+.node[data-node-type="class"] .nodeShape,
+.canvas[data-diagram-kind="sequence"] .nodeShape,
+.canvas[data-diagram-kind="usecase"] .group,
+[data-group-kind] > .group {
+  rx: 0;
+  ry: 0;
+}
+.canvas[data-diagram-kind="class"] .nodeShape,
+.canvas[data-diagram-kind="sequence"] .nodeShape,
+.canvas[data-diagram-kind="deployment"] .nodeShape,
+.canvas[data-diagram-kind="activity"] .nodeShape,
+.canvas[data-diagram-kind="state"] .nodeShape,
+.canvas[data-diagram-kind="usecase"] .nodeShape {
+  filter: none;
+}
+.label {
+  fill: var(--ss-text);
+}
+.mutedText {
+  fill: var(--ss-muted);
+}
+.edge {
+  fill: none;
+}
+.markerSurface {
+  fill: var(--ss-panel);
+}
+.badgeBase {
+  fill: var(--ss-panel);
+  rx: var(--ss-control-radius);
+  ry: var(--ss-control-radius);
+}
+.badge {
+  fill: var(--ss-panel-2);
+  stroke: var(--ss-line);
+  stroke-width: 1;
+  rx: var(--ss-control-radius);
+  ry: var(--ss-control-radius);
+}
+.badgeText {
+  fill: var(--ss-text);
+}
+.canvas [data-tone="success"] .badge {
+  fill: var(--ss-green-bg);
+  stroke: var(--ss-green);
+  stroke-opacity: 0.45;
+}
+.canvas [data-tone="success"] .badgeText {
+  fill: var(--ss-green);
+}
+.canvas [data-tone="danger"] .badge {
+  fill: var(--ss-red-bg);
+  stroke: var(--ss-red);
+  stroke-opacity: 0.45;
+}
+.canvas [data-tone="danger"] .badgeText {
+  fill: var(--ss-red);
+}
+.lifeline {
+  stroke: var(--ss-muted);
+  stroke-opacity: 0.55;
+  stroke-width: 1;
+  stroke-dasharray: 4 5;
+  fill: none;
+}
+.taskBar {
+  fill: var(--ss-selected);
+  stroke: var(--ss-muted);
+  stroke-width: 1;
+}
+.taskBar[data-status="done"] {
+  fill: var(--ss-green-bg);
+  stroke: var(--ss-green);
+}
+.taskBar[data-status="crit"] {
+  fill: var(--ss-red-bg);
+  stroke: var(--ss-red);
+}
+.taskBar[data-status="active"] {
+  fill: var(--ss-accent);
+  stroke: var(--ss-accent);
+}
+.dependency {
+  fill: none;
+  stroke-dasharray: none;
+}
+.timelineHeader,
+.chartPlot {
+  fill: var(--ss-panel-2);
+}
+.timelineSection {
+  fill: var(--ss-panel-2);
+  fill-opacity: 0.65;
+}
+.timelineWeekend {
+  fill: var(--ss-muted);
+  fill-opacity: 0.075;
+  pointer-events: none;
+}
+.timelineDuration {
+  fill: var(--ss-text);
+}
+.timelineDuration[data-status="active"] {
+  fill: var(--ss-panel);
+}
+.timelineDependency {
+  fill: none;
+}
+.chartBar {
+  fill-opacity: 0.78;
+}
+.chartPoint {
+  stroke: var(--ss-panel);
+  stroke-width: 1.5;
+}
+.chartSeries {
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.multiplicity {
+  fill: var(--ss-panel-2);
+  stroke: var(--ss-line);
+  stroke-width: 1;
+  rx: 6;
+  ry: 6;
+}
+.pieSlice {
+  stroke: var(--ss-panel);
+  stroke-width: 1.5;
+}
+/* Fullscreen sizing must win over Dialog's size variant in either CSS order. */
+dialog.expandedDialog[data-size="full"] {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  --ss-dialog-offset: none;
+}
+.expandedDialog > div {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.expandedDialog > div > header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.expandedDialog > div > header + div {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.expanded {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.expanded > .toolbar {
+  --diagram-toolbar-padding: 4px;
+  position: absolute;
+  z-index: 2;
+  top: var(--diagram-toolbar-top, 16px);
+  left: var(--diagram-toolbar-left, 50%);
+  translate: var(--diagram-toolbar-translate, -50% 0);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  justify-content: center;
+  padding: var(--diagram-toolbar-padding);
+  border-radius: var(--ss-card-radius);
+  background: var(--ss-panel);
+  box-shadow: var(--ss-floating-shadow);
+  user-select: none;
+}
+.toolbar .viewerAction {
+  border-radius: var(--ss-icon-button-radius, 8px);
+}
+.expanded > .toolbar button {
+  border-radius: max(
+    0px,
+    calc(var(--ss-card-radius) - var(--diagram-toolbar-padding))
+  );
+}
+.toolbar .toolbarGrip {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.toolbar .toolbarGrip[data-dragging] {
+  cursor: grabbing;
+  background: transparent;
+  color: var(--ss-muted);
+  transition: none;
+}
+.expanded > .toolbar .closeAction {
+  margin-inline-start: 0;
+}
+@media (forced-colors: active) {
+  .expanded > .toolbar {
+    border: 1px solid CanvasText;
+  }
+}
+.closeAction {
+  margin-inline-start: auto;
+  display: flex;
+}
+.expanded .viewport {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+}

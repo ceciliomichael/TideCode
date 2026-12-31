@@ -1,0 +1,42 @@
+.panel {
+  width: min(100%, 840px);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.section h2 {
+  margin: 0;
+  color: var(--ss-accent);
+  font-size: 17px;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  font-weight: var(--ss-weight-strong);
+}
+.section .group {
+  padding: 0;
+  width: 100%;
+  border: 1px solid var(--ss-line);
+  border-radius: var(--ss-card-radius);
+  background: var(--ss-panel);
+  box-shadow: none;
+  overflow: visible;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+.row + .row { border-top: 1px solid var(--ss-line); }
+.copy { flex: 1 1 230px; min-width: 0; }
+.copy h3 { margin: 0; font-size: var(--ss-font-size-body); font-weight: var(--ss-weight-medium); }
+.copy p { margin: 3px 0 0; color: var(--ss-muted); font-size: 13px; line-height: 1.5; }
+.control { flex: 0 1 auto; min-width: 0; max-width: 100%; }

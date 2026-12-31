@@ -1,0 +1,74 @@
+/* Compact Markdown scale shared by chat and workspace document previews. */
+.prose.prose.prose {
+  --ss-font-size-control: var(--compact-markdown-font-size, var(--chat-message-font-size, 14px));
+  --ss-font-size-small: var(--compact-markdown-font-size, var(--chat-message-font-size, 14px));
+  --ss-line-control: 20px;
+  --ss-line-small: 20px;
+  --ss-line-body: 20px;
+  --ss-control-height-sm: 24px;
+  /* Document surfaces are part of the text flow, never floating cards.
+   * Leave the overlay/floating token alone for menus and dialogs. */
+  --ss-panel-shadow: none;
+  --ss-field-shadow: none;
+  --ss-field-hover-shadow: none;
+  --ss-hover-shadow: none;
+  line-height: 20px;
+}
+.prose :is(table[data-density] th, table[data-density] td) {
+  font-size: var(--compact-markdown-font-size, var(--chat-message-font-size, 14px));
+  line-height: 20px;
+  padding: 5px 8px;
+}
+.prose span:is([data-variant="soft"], [data-variant="solid"], [data-variant="outline"], [data-variant="ghost"]) {
+  padding-block: 0;
+  padding-inline: 6px;
+}
+.prose :is(kbd, :not(pre) > code, figcaption) { font-size: 1em; }
+.prose li { margin-block: 2px; }
+.prose [role="note"] { padding: 8px 10px; gap: 4px; }
+.container :is([data-code-block] > :has(> [data-language-icon]), [data-diff-header]) {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding-block: 2px;
+  font-size: var(--compact-markdown-font-size, var(--chat-message-font-size, 14px));
+}
+.container :is([data-code-block] > :has(> [data-language-icon]), [data-diff-header]) button:not([aria-expanded]) {
+  min-height: 24px;
+  height: 24px;
+  width: 24px;
+}
+.container [data-diff-header] button[aria-expanded] { padding-block: 0; }
+
+/* SoftSurfaceUI's table wrapper owns rounded corners and clips its scroll
+ * viewport. Use a true flat outline instead of its default raised shadow. */
+.prose div[data-variant]:has(> div > table[data-density]) {
+  box-sizing: border-box;
+  border: 1px solid var(--ss-line);
+  box-shadow: none;
+}
+/* The inline diagram/chart renderer is a SoftSurfaceUI Card with its own
+ * header title. Expanded workspace canvases do not have this Card/header. */
+.prose [data-variant]:has(> div > [data-diagram-title]) {
+  border: 1px solid var(--ss-line);
+  box-shadow: none;
+}
+
+
+/* Chat block boundaries use the painted content edge. Trim only the first
+   text line, not subsequent Markdown paragraphs, and give text and framed
+   blocks the same optical inset from the preceding activity row (matching the text inset in a 20px activity header). */
+.chatBoundary.chatBoundary { padding-block-start: var(--chat-markdown-boundary-inset, 5px); }
+.chatBoundary > p:first-child,
+.chatBoundary > :is(h1, h2, h3, h4, h5, h6):first-child > span:first-child,
+.chatBoundary > :is(ul, ol):first-child > li:first-child:not(:has(> p:first-child)),
+.chatBoundary > :is(ul, ol):first-child > li:first-child > p:first-child,
+.chatBoundary > dl:first-child > dt:first-child {
+  text-box-trim: trim-start;
+  text-box-edge: cap alphabetic;
+}
+.chatBoundary > :is(ul, ol):first-child > li:first-child,
+.chatBoundary > :is(ul, ol):first-child > li:first-child > p:first-child {
+  margin-block-start: 0;
+}
+.chatBoundary > [data-display]:first-child { padding-block-start: 0; }
+.chatBoundary > [data-display]:first-child :global(.katex-display) { margin-block-start: 0; }

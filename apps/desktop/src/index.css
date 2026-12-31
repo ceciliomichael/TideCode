@@ -1,0 +1,183 @@
+@import "@fontsource-variable/google-sans-flex";
+@import "./components/ui/styles/globals.css";
+
+:root {
+  --ss-font: "Google Sans Flex Variable", "Google Sans Flex", sans-serif;
+  font-family: var(--ss-font);
+  --ss-font-size-control: 15px;
+  --ss-line-control: 20px;
+  --ss-font-size-small: 12px;
+  --ss-line-small: 16px;
+  --ss-font-size-body: 16px;
+  --ss-line-body: 1.55;
+  --ss-weight-option: 500;
+  --ss-button-weight: 600;
+  --ss-button-shadow: none;
+  --ss-checkbox-shadow: none;
+  --ss-checkbox-border: 1px solid var(--ss-line);
+  --ss-dropdown-weight: 600;
+  --ss-sidebar-weight: 600;
+  --ss-tab-weight: 600;
+  --ss-control-height-sm: 32px;
+  --ss-control-height-md: 40px;
+  --ss-control-height-lg: 48px;
+  --ss-icon-size-sm: 16px;
+  --ss-icon-size-md: 20px;
+  --ss-icon-size-lg: 24px;
+  --ss-dropdown-chevron-size: 1em;
+  --ss-native-text-shift: 0px;
+  --chat-width: 780px;
+  --chat-surface-padding: 8px 11px;
+  --chat-floating-shadow: 0 1px 3px #00000014, 0 2px 4px #00000008;
+  --workspace-motion: 300ms ease-out;
+  --ss-primary-disabled: color-mix(in srgb, var(--ss-primary) 28%, var(--ss-panel));
+  --ss-primary-disabled-text: color-mix(in srgb, var(--ss-accent) 62%, var(--ss-muted));
+}
+
+:root[data-theme="light"] {
+  --ss-bg: #f6f7f6;
+  --ss-panel: #ffffff;
+  --ss-panel-2: #f0f2f0;
+  --ss-input: #f0f2f0;
+  --ss-field-focus: #ffffff;
+  --ss-text: #202221;
+  --ss-muted: #666b68;
+  --ss-line: #d4d9d5;
+  --ss-hover: #e9ecea;
+  --ss-selected: #d9e9e6;
+  --ss-accent: #315f59;
+  --ss-focus: #315f59;
+  --ss-primary: #d9e9e6;
+  --ss-primary-hover: #cfe2de;
+  --ss-primary-text: #315f59;
+  --ss-switch-off-track: #8b918d;
+  --ss-switch-off-thumb: #ffffff;
+  --ss-switch-on-track: #315f59;
+  --ss-switch-on-thumb: #ffffff;
+  --ss-switch-on-hover: #284f4a;
+  --ss-red: #b4232d;
+  --ss-red-bg: #fff0f1;
+  --ss-red-solid: #b4232d;
+  --ss-green: #24783f;
+  --ss-green-bg: #e7f6ec;
+  --ss-green-solid: #24783f;
+  --ss-amber: #8a5a05;
+  --ss-amber-bg: #fff5db;
+  --ss-amber-solid: #8a5a05;
+  --ss-overlay: rgb(0 0 0 / 0.32);
+  --ss-scrollbar-thumb: oklch(0.86 0 0 / 1);
+  --ss-scrollbar-thumb-hover: oklch(0.48 0 0 / 0.6);
+  --workspace-shell: #eef1ef;
+  --workspace-sidebar-raised: #ffffff;
+  --workspace-hover: #e4e8e5;
+  --workspace-subtle: #8a908c;
+  --workspace-active-border: color-mix(in srgb, var(--ss-accent) 26%, #e1e5e2);
+}
+
+:root[data-theme="dark"] {
+  --ss-bg: #0f0f10;
+  --ss-panel: #171718;
+  --ss-panel-2: #202022;
+  --ss-input: #202022;
+  --ss-field-focus: #242426;
+  --ss-text: #e9e9ea;
+  --ss-muted: #b5b5b8;
+  --ss-line: #38383d;
+  --ss-hover: #2a2a2d;
+  --ss-selected: #223630;
+  --ss-accent: #87aea4;
+  --ss-focus: #87aea4;
+  --ss-primary: #223630;
+  --ss-primary-hover: #2a443d;
+  --ss-primary-text: #ffffff;
+  --ss-primary-disabled: color-mix(in srgb, var(--ss-primary) 38%, var(--ss-panel-2));
+  --ss-primary-disabled-text: color-mix(in srgb, var(--ss-accent) 58%, var(--ss-muted));
+  --ss-switch-off-track: #68686e;
+  --ss-switch-off-thumb: #ffffff;
+  --ss-switch-on-track: #87aea4;
+  --ss-switch-on-thumb: #171718;
+  --ss-switch-on-hover: #9abbb3;
+  --ss-red: #f48771;
+  --ss-red-bg: rgb(95 34 41 / 0.28);
+  --ss-green: #8bd6a1;
+  --ss-green-bg: #193322;
+  --ss-amber: #e8c56a;
+  --ss-amber-bg: #352d18;
+  --ss-overlay: rgb(0 0 0 / 0.62);
+  --ss-scrollbar-thumb: rgb(124 124 129 / 0.5);
+  --ss-scrollbar-thumb-hover: rgb(146 146 153 / 0.55);
+  --workspace-shell: #131314;
+  --workspace-sidebar-raised: #242426;
+  --workspace-hover: #2a2a2d;
+  --workspace-subtle: #8f8f95;
+  --workspace-active-border: transparent;
+  --chat-floating-shadow: 0 1px 3px #00000035, 0 2px 4px #00000020;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  min-width: 0;
+}
+
+/* Theme changes are immediate; ordinary interaction transitions remain enabled. */
+:root[data-theme-switching],
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}
+
+body {
+  font-family: var(--ss-font);
+  overflow: hidden;
+}
+
+/* Native scroll areas get both edge cues without scroll listeners or overlays. */
+@property --workspace-edge-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --workspace-edge-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes workspace-edge-top {
+  from { --workspace-edge-top: 0px; }
+  to { --workspace-edge-top: 12px; }
+}
+@keyframes workspace-edge-bottom {
+  from { --workspace-edge-bottom: 12px; }
+  to { --workspace-edge-bottom: 0px; }
+}
+@supports (animation-timeline: scroll(self block)) {
+  @media (forced-colors: none) {
+    [data-workspace-edge-fade], [data-workspace-fade-tree] > [data-empty="false"] {
+      animation: workspace-edge-top linear both, workspace-edge-bottom linear both;
+      animation-timeline: scroll(self block), scroll(self block);
+      animation-range: 0px 12px, calc(100% - 12px) 100%;
+    }
+    [data-workspace-edge-fade] {
+      mask-image: linear-gradient(to bottom, transparent, #000 var(--workspace-edge-top),
+        #000 calc(100% - var(--workspace-edge-bottom)), transparent), linear-gradient(#000, #000);
+      mask-size: 100% 100%, 8px 100%;
+      mask-repeat: no-repeat;
+      mask-position: center, right;
+    }
+    [data-workspace-fade-tree] > [data-empty="false"] {
+      /* Soften the rows, not the surface behind them. No unmasked gutter seam. */
+      mask-image: linear-gradient(to bottom, #0006, #000 var(--workspace-edge-top),
+        #000 calc(100% - var(--workspace-edge-bottom)), #0006);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --workspace-motion: 0ms;
+  }
+}

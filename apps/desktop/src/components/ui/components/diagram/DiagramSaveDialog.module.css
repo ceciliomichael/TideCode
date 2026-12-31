@@ -1,0 +1,29 @@
+.form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.form label {
+  color: var(--ss-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.form input {
+  width: 100%;
+  min-width: 0;
+}
+.error {
+  margin: 0;
+  color: var(--ss-text);
+  font-size: 13px;
+}
+@media (max-width: 768px) {
+  .dialog input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  .dialog button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

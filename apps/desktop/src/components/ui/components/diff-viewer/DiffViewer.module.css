@@ -1,0 +1,65 @@
+.root {
+  min-width: 0;
+}
+.root[data-layout="stacked"] {
+  border: 0;
+  border-radius: 0;
+  border-block-end: 1px solid var(--ss-line);
+}
+.loading {
+  overflow: auto;
+  padding: var(--ss-code-padding-block) var(--ss-code-padding-inline);
+  font-size: var(--ss-font-size-control);
+}
+.loading pre {
+  font: inherit;
+  font-family: var(--ss-font-code, monospace);
+  margin: 4px 0 0;
+}
+.engine :global(.monaco-diff-editor) {
+  background: var(--ss-code-surface);
+}
+.engine :global(.monaco-diff-editor:not(.side-by-side) .original-in-monaco-diff-editor .scrollbar) {
+  display: none;
+}
+.engine :global(.monaco-editor .diff-unchanged-lines) {
+  background: transparent;
+}
+.engine
+  :global(
+    .monaco-editor
+    .diff-hidden-lines:not(.diff-hidden-lines-disclosure)
+    .center
+  ),
+.engine :global(.monaco-editor .noModificationsOverlay) {
+  background: var(--ss-code-surface);
+  color: var(--ss-muted);
+  box-shadow: none;
+}
+/* The standard Monaco fold reserves a 24px view zone. Keep both
+ * reveal handles inside it, with the icon and label centered between them. */
+.engine :global(.monaco-editor .diff-hidden-lines:not(.diff-hidden-lines-disclosure)) {
+  display: grid;
+  grid-template-rows: 4px 16px 4px;
+  height: 24px;
+  transform: none;
+}
+.engine :global(.monaco-editor .diff-hidden-lines:not(.diff-hidden-lines-disclosure) > :is(.top, .bottom)) {
+  box-sizing: border-box;
+  height: 4px;
+  border: 0;
+  transform: none;
+}
+.engine :global(.monaco-editor .diff-hidden-lines:not(.diff-hidden-lines-disclosure) > .center) {
+  align-items: center;
+  height: 16px;
+}
+.engine :global(.monaco-editor .diff-hidden-lines:not(.diff-hidden-lines-disclosure) .default-control) {
+  display: flex;
+}
+/* On a compact replacement row, distinguish removed text from the
+ * modified line's green background without adding another gutter. */
+.engine :global(.inline-deleted-text) {
+  color: var(--ss-red);
+  text-decoration: line-through;
+}
